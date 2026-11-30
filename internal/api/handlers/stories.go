@@ -159,12 +159,19 @@ func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 	var req struct {
 		utils.StoryUpdateRequest
 		DeletedAt *string `json:"deleted_at"`
+		// Optional so an explicit null fails instead of restoring unconditionally.
+		DeleteEventID utils.Optional[int64] `json:"delete_event_id"`
 	}
 	if !utils.BindJSON(c, &req) {
 		return
 	}
 
 	if !utils.RequireAnyField(c, req) {
+		return
+	}
+
+	if fieldErr := deleteEventIDError(req.DeleteEventID, req.DeletedAt); fieldErr != nil {
+		utils.ProblemValidationError(c, "The request contains invalid data", *fieldErr)
 		return
 	}
 
@@ -185,7 +192,7 @@ func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 		}
 		utils.Success(c, updated)
 	case *req.DeletedAt == "":
-		restored, err := h.storySvc.Restore(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c)))
+		restored, err := h.storySvc.Restore(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c)), req.DeleteEventID.Value)
 		if err != nil {
 			handleServiceError(c, err, "Story")
 			return
@@ -204,6 +211,19 @@ func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 		}
 		utils.NoContent(c)
 	}
+}
+
+// deleteEventIDError rejects a delete_event_id that is null, below 1 or sent without a restore.
+func deleteEventIDError(id utils.Optional[int64], deletedAt *string) *apperrors.FieldError {
+	switch {
+	case !id.Set:
+		return nil
+	case id.Value == nil || *id.Value < 1:
+		return &apperrors.FieldError{Field: "delete_event_id", Code: apperrors.CodeOutOfRange, Message: "must be at least 1"}
+	case deletedAt == nil || *deletedAt != "":
+		return &apperrors.FieldError{Field: "delete_event_id", Code: apperrors.CodeUnsupported, Message: "delete_event_id requires deleted_at \"\" (restore)"}
+	}
+	return nil
 }
 
 // GenerateStoryTTS generates audio for a story using text-to-speech.
