@@ -25,6 +25,10 @@ func TestUpdateStoryStatusRejectsInvalidRequestsBeforeCallingService(t *testing.
 		{name: "invalid status", body: `{"deleted_at":"","status":"invalid"}`, field: "status", code: "invalid_choice"},
 		{name: "invalid weekdays", body: `{"deleted_at":"","weekdays":128}`, field: "weekdays", code: "out_of_range"},
 		{name: "blank normalized title", body: `{"deleted_at":"","title":"&#32;"}`, field: "title", code: "blank"},
+		{name: "delete event without restore", body: `{"status":"active","delete_event_id":1}`, field: "delete_event_id", code: "unsupported"},
+		{name: "delete event with delete", body: `{"deleted_at":"now","delete_event_id":1}`, field: "delete_event_id", code: "unsupported"},
+		{name: "null delete event", body: `{"deleted_at":"","delete_event_id":null}`, field: "delete_event_id", code: "out_of_range"},
+		{name: "zero delete event", body: `{"deleted_at":"","delete_event_id":0}`, field: "delete_event_id", code: "out_of_range"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

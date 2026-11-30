@@ -13,6 +13,7 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
+	"gorm.io/gorm"
 )
 
 func TestStoryRepositoryIntegration_AudioWriteAfterDeletion(t *testing.T) {
@@ -243,5 +244,89 @@ func assertStoryDateJSON(t *testing.T, story any, want string) {
 	}
 	if fields["start_date"] != want || fields["end_date"] != want {
 		t.Fatalf("story dates = %v/%v, want %s", fields["start_date"], fields["end_date"], want)
+	}
+}
+
+// A deleted story without a delete event, such as one deleted before auditing, is not restored.
+func TestStoryRepositoryIntegration_ConditionalRestoreFailsClosed(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	repo := NewStoryRepository(db)
+	id := createIntegrationStory(t, db)
+	if err := db.Model(&models.Story{}).Where("id = ?", id).Update("deleted_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	eventID := int64(math.MaxInt64)
+	if err := repo.Restore(t.Context(), id, nil, &eventID); !errors.Is(err, ErrDeleteEventMismatch) {
+		t.Fatalf("Restore = %v, want ErrDeleteEventMismatch", err)
+	}
+	assertStoryDeleted(t, db, id, true)
+}
+
+// A delete committed after the transaction's snapshot must still stop a stale conditional restore.
+func TestStoryRepositoryIntegration_ConditionalRestoreIgnoresEarlierSnapshot(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	repo := NewStoryRepository(db)
+	id := createIntegrationStory(t, db)
+	if err := repo.SoftDelete(t.Context(), id, nil); err != nil {
+		t.Fatal(err)
+	}
+	staleEvent := lastStoryAuditEvent(t, db, id, 1, models.AuditActionDelete).ID
+	if err := repo.Restore(t.Context(), id, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	err := NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
+		if _, err := repo.GetByID(ctx, id); err != nil { // Starts the snapshot.
+			return err
+		}
+		if err := repo.SoftDelete(t.Context(), id, nil); err != nil { // Commits outside the transaction.
+			return err
+		}
+		return repo.Restore(ctx, id, nil, &staleEvent)
+	})
+	if !errors.Is(err, ErrDeleteEventMismatch) {
+		t.Fatalf("transaction = %v, want ErrDeleteEventMismatch", err)
+	}
+	assertStoryDeleted(t, db, id, true)
+}
+
+// A repeated delete in a transaction whose snapshot predates a newer delete records no event,
+// so the latest delete event stays the current deletion.
+func TestStoryRepositoryIntegration_RepeatedDeleteIgnoresEarlierSnapshot(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	repo := NewStoryRepository(db)
+	id := createIntegrationStory(t, db)
+	// An hour ago, so the newer deletion differs at deleted_at's second precision.
+	if err := db.Model(&models.Story{}).Where("id = ?", id).Update("deleted_at", time.Now().Add(-time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	err := NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.GetByIDForWrite(ctx, id) // Starts the snapshot.
+		if _, ok := errors.AsType[*StoryDeletedError](err); !ok {
+			return fmt.Errorf("GetByIDForWrite = %w, want StoryDeletedError", err)
+		}
+		if err := repo.Restore(t.Context(), id, nil, nil); err != nil { // Commits outside the transaction.
+			return err
+		}
+		if err := repo.SoftDelete(t.Context(), id, nil); err != nil {
+			return err
+		}
+		return repo.SoftDelete(ctx, id, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastStoryAuditEvent(t, db, id, 2, models.AuditActionDelete)
+}
+
+func assertStoryDeleted(t *testing.T, db *gorm.DB, id int64, want bool) {
+	t.Helper()
+	var story models.Story
+	if err := db.Unscoped().Select("deleted_at").First(&story, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if story.DeletedAt.Valid != want {
+		t.Fatalf("story %d deleted = %v, want %v", id, story.DeletedAt.Valid, want)
 	}
 }

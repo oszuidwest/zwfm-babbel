@@ -310,6 +310,11 @@ describe('OpenAPI Contract', () => {
           return apiCall('DELETE', '/api/v1/stories/{id}', `/stories/${story.id}`);
         }),
       apiScenario('PATCH', '/api/v1/stories/{id}', () => `/stories/${ctx.story.id}`, { status: 'active' }),
+      scenario('PATCH', '/api/v1/stories/{id}', async () => {
+          const response = await apiCall('PATCH', '/api/v1/stories/{id}', `/stories/${ctx.story.id}`, { deleted_at: '', delete_event_id: 1 });
+          expect(response.status).toBe(200);
+          return response;
+        }, 'PATCH /api/v1/stories/{id} conditional restore of a live story'),
       scenario('PUT', '/api/v1/stories/{id}', async () => {
           const story = await global.helpers.createStory(global.resources, storyBody('Contract Deleted Story'));
           expect((await global.api.apiCall('DELETE', `/stories/${story.id}`)).status).toBe(204);
