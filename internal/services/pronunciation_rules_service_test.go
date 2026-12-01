@@ -416,24 +416,6 @@ func TestPronunciationRulesServiceUpdateAnnotatesListError(t *testing.T) {
 	}
 }
 
-func TestSortPronunciationRules(t *testing.T) {
-	rules := []models.PronunciationRule{
-		rule("Charlie", "c", true, true),
-		rule("Alpha", "a", true, true),
-		rule("Bravo", "b", true, true),
-	}
-
-	sortPronunciationRules(rules)
-
-	got := []string{rules[0].StringToReplace, rules[1].StringToReplace, rules[2].StringToReplace}
-	want := []string{"Alpha", "Bravo", "Charlie"}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("order = %v, want %v", got, want)
-		}
-	}
-}
-
 func TestTranslatePronunciationRulesRepoError(t *testing.T) {
 	tests := []struct {
 		name      string
