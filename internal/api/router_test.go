@@ -16,31 +16,27 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 )
 
-func TestCORSMiddlewareAllowedOrigin(t *testing.T) {
+func TestCORSMiddlewareAllowOriginHeader(t *testing.T) {
 	t.Parallel()
-	recorder := performCORSRequest(t, "https://app.example.com", "https://app.example.com/")
-
-	if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example.com" {
-		t.Fatalf("Access-Control-Allow-Origin = %q, want https://app.example.com", got)
+	tests := []struct {
+		name           string
+		origin         string
+		allowedOrigins string
+		wantACAO       string
+	}{
+		{name: "allowed origin with trailing slash in allowlist", origin: "https://app.example.com", allowedOrigins: "https://app.example.com/", wantACAO: "https://app.example.com"},
+		{name: "prefix attack rejected", origin: "https://app.example.com.evil.test", allowedOrigins: "https://app.example.com", wantACAO: ""},
+		{name: "empty allowlist without origin", origin: "", allowedOrigins: "", wantACAO: ""},
+		{name: "empty allowlist rejects origin", origin: "https://app.example.com", allowedOrigins: "", wantACAO: ""},
 	}
-}
-
-func TestCORSMiddlewareRejectsPrefixAttack(t *testing.T) {
-	t.Parallel()
-	recorder := performCORSRequest(t, "https://app.example.com.evil.test", "https://app.example.com")
-
-	if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "" {
-		t.Fatalf("Access-Control-Allow-Origin = %q, want empty", got)
-	}
-}
-
-func TestCORSMiddlewareEmptyAllowlist(t *testing.T) {
-	t.Parallel()
-	for _, origin := range []string{"", "https://app.example.com"} {
-		recorder := performCORSRequest(t, origin, "")
-		if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "" {
-			t.Fatalf("origin %q: Access-Control-Allow-Origin = %q, want empty", origin, got)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			recorder := performCORSRequest(t, tt.origin, tt.allowedOrigins)
+			if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != tt.wantACAO {
+				t.Fatalf("Access-Control-Allow-Origin = %q, want %q", got, tt.wantACAO)
+			}
+		})
 	}
 }
 

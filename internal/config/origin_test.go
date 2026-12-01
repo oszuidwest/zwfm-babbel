@@ -83,7 +83,7 @@ func TestOriginCheckerAllowed(t *testing.T) {
 		{name: "configured trailing slash tolerated", origin: "https://app.example.com", allowedOrigins: "https://app.example.com/", want: true},
 		{name: "multiple origins with whitespace", origin: "http://localhost:3000", allowedOrigins: "https://app.example.com, http://localhost:3000", want: true},
 		{name: "prefix attack rejected", origin: "https://app.example.com.evil.test", allowedOrigins: "https://app.example.com", want: false},
-		{name: "userinfo rejected", origin: "https://app.example.com@evil.test", allowedOrigins: "https://app.example.com", want: false},
+		{name: "userinfo rejected", origin: "https://evil.test@app.example.com", allowedOrigins: "https://app.example.com", want: false},
 		{name: "allowed path rejected", origin: "https://app.example.com", allowedOrigins: "https://app.example.com/callback", want: false},
 		{name: "subdomain is not same origin", origin: "https://admin.app.example.com", allowedOrigins: "https://app.example.com", want: false},
 		{name: "matches valid entry after malformed entry", origin: "https://good.test", allowedOrigins: "app.example.com, https://good.test", want: true},
@@ -130,15 +130,6 @@ func TestOriginChecker(t *testing.T) {
 				t.Fatalf("Allowed(%q) = %v, want %v", tt.origin, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestOriginCheckerEmptyConfig(t *testing.T) {
-	t.Parallel()
-
-	checker := NewOriginChecker("")
-	if checker.Allowed("https://app.example.com") {
-		t.Fatal("empty configuration must reject every origin")
 	}
 }
 

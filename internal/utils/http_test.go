@@ -588,65 +588,6 @@ func TestSaveAudioUpload_StorageFailure(t *testing.T) {
 	}
 }
 
-func TestSaveAudioUpload(t *testing.T) {
-	tests := []struct {
-		name       string
-		field      string
-		filename   string
-		wantOK     bool
-		wantStatus int
-		wantField  string
-		wantCode   string
-	}{
-		{name: "missing file", field: "audio", wantStatus: 422, wantField: "audio", wantCode: "required"},
-		{name: "unsupported extension", field: "audio", filename: "notes.txt", wantStatus: 422, wantField: "audio", wantCode: "unsupported"},
-		{name: "valid audio", field: "audio", filename: "clip.WAV", wantOK: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var body bytes.Buffer
-			writer := multipart.NewWriter(&body)
-			if tt.filename != "" {
-				part, err := writer.CreateFormFile(tt.field, tt.filename)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := io.WriteString(part, "audio bytes"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := writer.Close(); err != nil {
-				t.Fatal(err)
-			}
-
-			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
-			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/upload", &body)
-			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
-
-			path, cleanup, ok := SaveAudioUpload(c, t.TempDir(), tt.field, "upload_contract_test")
-			if tt.wantOK {
-				if !ok || cleanup == nil {
-					t.Fatalf("SaveAudioUpload() = %q, %v, want success", path, ok)
-				}
-				t.Cleanup(func() {
-					if err := cleanup(); err != nil {
-						t.Errorf("cleanup: %v", err)
-					}
-				})
-				// #nosec G304 -- path is created by SaveAudioUpload in the test temp directory.
-				data, err := os.ReadFile(path)
-				if err != nil || string(data) != "audio bytes" {
-					t.Fatalf("stored upload = %q, %v", data, err)
-				}
-				return
-			}
-			checkBindResult(t, w, ok, bindExpect{status: tt.wantStatus, field: tt.wantField, code: tt.wantCode})
-		})
-	}
-}
-
 func TestSaveAudioUpload_StreamsToSingleFile(t *testing.T) {
 	for _, size := range []int64{1 << 20, 33 << 20, maxAudioUploadBytes} {
 		t.Run(fmt.Sprintf("%d bytes", size), func(t *testing.T) {

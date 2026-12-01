@@ -28,14 +28,7 @@ func TestStoryAfterFind(t *testing.T) {
 			wantAudioURL: "/stories/1/audio",
 		},
 		{
-			name:         "leaves plain text unchanged",
-			story:        Story{ID: 1, Title: "Plain title", Text: "Plain text content"},
-			wantTitle:    "Plain title",
-			wantText:     "Plain text content",
-			wantAudioURL: "/stories/1/audio",
-		},
-		{
-			name:         "is idempotent on already-decoded text",
+			name:         "leaves literal ampersands and angle brackets unchanged",
 			story:        Story{ID: 1, Title: "Tom & Jerry", Text: "Text with < and > symbols"},
 			wantTitle:    "Tom & Jerry",
 			wantText:     "Text with < and > symbols",

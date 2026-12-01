@@ -21,7 +21,10 @@ describe('Query fixture mutation models', () => {
   });
 
   test('ambiguous search fields cannot silently produce a weak test', () => {
-    expect(() => isolatedSearchCase([{ id: 1, title: 'same', text: 'same' }], ['title', 'text'], 'title')).toThrow(/isolated/);
+    // Each inner term is selective but also matches the other field, so only
+    // the cross-field check rejects these rows.
+    const ambiguous = [{ id: 1, title: 'same', text: 'same' }, { id: 2, title: 'other', text: 'other' }];
+    expect(() => isolatedSearchCase(ambiguous, ['title', 'text'], 'title')).toThrow(/isolated/);
   });
 
   test('dropping either combined filter changes the exact expected set', () => {

@@ -398,19 +398,23 @@ describe('OpenApiContractValidator', () => {
 
   test('when header parameter name differs in case, then validateRequestParameters matches it', () => {
     const validator = new OpenApiContractValidator(documentWithParameters([
-      { name: 'Range', in: 'header', required: false, schema: { type: 'string' } }
+      // Required, so a missed match reports the header as absent. The key
+      // differs in case from both the declared name and its lowercase form.
+      { name: 'Range', in: 'header', required: true, schema: { type: 'string' } }
     ]));
 
     expect(() => validator.validateRequestParameters({
       method: 'GET',
       operationPath: '/things',
-      headers: { range: 'bytes=0-99' }
+      headers: { RANGE: 'bytes=0-99' }
     })).not.toThrow();
   });
 
   test('when deepObject parameter is declared, then validateRequestParameters skips it', () => {
     const validator = new OpenApiContractValidator(documentWithParameters([
-      { name: 'filter', in: 'query', style: 'deepObject', explode: true, schema: { type: 'object' } }
+      // Required, so validating it would fail: real requests send only
+      // bracketed keys like filter[name], never a plain filter key.
+      { name: 'filter', in: 'query', required: true, style: 'deepObject', explode: true, schema: { type: 'object' } }
     ]));
 
     expect(() => validator.validateRequestParameters({

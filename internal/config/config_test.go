@@ -23,32 +23,33 @@ func TestValidateRequiresFFprobe(t *testing.T) {
 	assertErrorContains(t, cfg.Validate(), "FFprobe binary not found", cfg.Audio.FFprobePath, "install the tool or fix PATH")
 }
 
-func TestValidateAcceptsConfiguredAudioTools(t *testing.T) {
+func TestValidateAcceptsAudioTools(t *testing.T) {
 	// Keep tests that create executables sequential. A concurrent fork can inherit
 	// their writable descriptor and make an immediate exec fail with ETXTBSY.
-	dir := t.TempDir()
-	ffmpegPath := writeVersionExecutable(t, filepath.Join(dir, "ffmpeg"))
-	ffprobePath := writeVersionExecutable(t, filepath.Join(dir, "ffprobe"))
-	cfg := validConfigWithAudioTools(ffmpegPath, ffprobePath)
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	tests := []struct {
+		name     string
+		fromPATH bool
+	}{
+		{name: "configured absolute paths"},
+		{name: "binaries from PATH", fromPATH: true},
 	}
-	assertVersionCheckRan(t, cfg.Audio.FFmpegPath)
-	assertVersionCheckRan(t, cfg.Audio.FFprobePath)
-}
-
-func TestValidateAcceptsBinariesFromPATH(t *testing.T) {
-	dir := t.TempDir()
-	ffmpegPath := writeVersionExecutable(t, filepath.Join(dir, "ffmpeg"))
-	ffprobePath := writeVersionExecutable(t, filepath.Join(dir, "ffprobe"))
-	t.Setenv("PATH", dir)
-
-	cfg := validConfigWithAudioTools("ffmpeg", "ffprobe")
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ffmpegPath := writeVersionExecutable(t, filepath.Join(dir, "ffmpeg"))
+			ffprobePath := writeVersionExecutable(t, filepath.Join(dir, "ffprobe"))
+			cfg := validConfigWithAudioTools(ffmpegPath, ffprobePath)
+			if tt.fromPATH {
+				t.Setenv("PATH", dir)
+				cfg = validConfigWithAudioTools("ffmpeg", "ffprobe")
+			}
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			assertVersionCheckRan(t, ffmpegPath)
+			assertVersionCheckRan(t, ffprobePath)
+		})
 	}
-	assertVersionCheckRan(t, ffmpegPath)
-	assertVersionCheckRan(t, ffprobePath)
 }
 
 func TestValidateMaxOpenConns(t *testing.T) {

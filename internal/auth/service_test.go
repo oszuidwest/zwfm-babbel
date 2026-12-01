@@ -119,7 +119,7 @@ func TestIsAllowedFrontendURL(t *testing.T) {
 		{name: "prefix attack host", url: "https://app.example.com.evil.test/login", want: false},
 		{name: "subdomain is not same origin", url: "https://admin.app.example.com/login", want: false},
 		{name: "scheme must match", url: "http://app.example.com/login", want: false},
-		{name: "userinfo authority spoofing the host", url: "https://app.example.com@evil.test/login", want: false},
+		{name: "userinfo before an allowed host", url: "https://evil.test@app.example.com/login", want: false},
 		{name: "different port is a different origin", url: "https://app.example.com:8443/login", want: false},
 		{name: "explicit default port matches portless origin", url: "https://app.example.com:443/login", want: true},
 		{name: "relative URL rejected", url: "/login", want: false},
