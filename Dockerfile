@@ -19,7 +19,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-$(go env GOARCH)}
     -o babbel cmd/babbel/main.go
 
 # Minimal runtime stage
-FROM alpine:3.24
+FROM alpine:3.25
 
 LABEL org.opencontainers.image.source="https://github.com/oszuidwest/zwfm-babbel"
 LABEL org.opencontainers.image.description="Headless REST API for generating audio news bulletins for radio stations"
