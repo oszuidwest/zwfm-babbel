@@ -413,7 +413,19 @@ func (s *Service) CreateBulletin(
 	if err := s.executeFFmpegCommand(ctx, args); err != nil {
 		return 0, err
 	}
-	return s.Duration(ctx, outputPath)
+	return s.bulletinDuration(ctx, outputPath)
+}
+
+// bulletinDuration reads the rendered bulletin's length from its WAV header,
+// which saves an ffprobe run under the generation lock, and falls back to
+// ffprobe for a header it does not recognise.
+func (s *Service) bulletinDuration(ctx context.Context, path string) (float64, error) {
+	seconds, err := wavDuration(path)
+	if err == nil {
+		return seconds, nil
+	}
+	logger.Debug("Reading the bulletin length from ffprobe", "path", path, "reason", err)
+	return s.Duration(ctx, path)
 }
 
 // buildBulletinMix constructs the FFmpeg inputs and filter graph that produce

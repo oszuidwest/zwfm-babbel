@@ -186,8 +186,10 @@ func renderBulletin(t *testing.T, tc renderCase) (string, string, float64) {
 	if err != nil {
 		t.Fatalf("Duration: %v", err)
 	}
-	if seconds != probed {
-		t.Fatalf("CreateBulletin returned %.3f s, the file is %.3f s", seconds, probed)
+	// The length comes from the WAV header, ffprobe prints six decimals: they
+	// agree to within one sample.
+	if math.Abs(seconds-probed) > 1.0/bulletinSampleRate {
+		t.Fatalf("CreateBulletin returned %.6f s, the file is %.6f s", seconds, probed)
 	}
 	return ffmpegPath, outputPath, seconds
 }
