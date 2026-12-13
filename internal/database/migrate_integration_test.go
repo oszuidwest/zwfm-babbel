@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -316,5 +317,69 @@ func TestMigrateBaselineRecordsAMigrationTheDatabaseAlreadyHas(t *testing.T) {
 	}
 	if got := recorded(t, conn); !slices.Contains(got, 900) || !slices.Contains(got, 901) {
 		t.Errorf("recorded %v, want 900 and 901", got)
+	}
+}
+
+// schemaSignature describes the tables, columns, indexes, foreign keys and
+// checks of the database, independent of the order they were created in.
+func schemaSignature(t *testing.T, conn *sql.Conn) []string {
+	t.Helper()
+	queries := []string{
+		`SELECT CONCAT_WS(' ', 'table', TABLE_NAME, TABLE_COLLATION) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`,
+		`SELECT CONCAT_WS(' ', 'column', TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COALESCE(COLUMN_DEFAULT, '<none>'), EXTRA,
+			COALESCE(COLLATION_NAME, '<none>')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`,
+		`SELECT CONCAT_WS(' ', 'index', TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, NON_UNIQUE) FROM information_schema.STATISTICS
+			WHERE TABLE_SCHEMA = DATABASE()`,
+		`SELECT CONCAT_WS(' ', 'foreign key', k.TABLE_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE)
+			FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+				ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+			WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL`,
+		`SELECT CONCAT_WS(' ', 'check', CONSTRAINT_NAME, CHECK_CLAUSE) FROM information_schema.CHECK_CONSTRAINTS
+			WHERE CONSTRAINT_SCHEMA = DATABASE()`,
+		`SELECT CONCAT('migration ', version) FROM schema_migrations`,
+	}
+	var signature []string
+	for _, query := range queries {
+		rows, err := queryStrings(t.Context(), conn, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signature = append(signature, slices.Collect(maps.Keys(rows))...)
+	}
+	slices.Sort(signature)
+	return signature
+}
+
+// A migration that is not folded into the snapshot, or folded in differently,
+// gives new databases another schema than upgraded ones.
+func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
+	conn := openMigrationConn(t)
+	dropAllTables(t, conn)
+	if err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+		t.Fatal(err)
+	}
+	fresh := schemaSignature(t, conn)
+
+	dropAllTables(t, conn)
+	old, err := os.ReadFile("testdata/schema_at_021.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, conn, string(old))
+	if err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := schemaSignature(t, conn)
+
+	for _, line := range fresh {
+		if !slices.Contains(upgraded, line) {
+			t.Errorf("only the snapshot has: %s", line)
+		}
+	}
+	for _, line := range upgraded {
+		if !slices.Contains(fresh, line) {
+			t.Errorf("only the upgraded database has: %s", line)
+		}
 	}
 }
