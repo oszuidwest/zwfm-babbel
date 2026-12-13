@@ -128,6 +128,18 @@ Babbel does not normalize uploaded jingles. It converts them to stereo 48 kHz 16
 
 The target is -16 LUFS, not the usual -23 LUFS. Low audio levels can cause a radio automation system to start a mix point at the incorrect time. The -16 LUFS target prevents this.
 
+### Silence trimming
+
+Recordings often start and end with a moment of silence. Babbel keeps that silence by default, and adds `pause_seconds` on top of it, so the gaps between stories depend on how each recording was cut. Set `BABBEL_AUDIO_TRIM_SILENCE_DB` to remove it:
+
+| Env var | Default | Description |
+|---|---|---|
+| `BABBEL_AUDIO_TRIM_SILENCE_DB` | unset | A level in dBFS from -90 to -20, for example `-50`. Babbel removes the leading and trailing story audio that stays below this level. |
+
+Babbel trims the mono downmix before both `loudnorm` passes, so the measurement covers only the audio that stays. It compares the RMS level over 10 ms windows with the threshold, at the start and, on the reversed audio, at the end. Silence inside a story stays. With trimming, `pause_seconds` is the whole gap between two stories.
+
+Trimming applies to story uploads and TTS output, not to jingles. A file with less than 100 ms of audio left after trimming is rejected as `silent_audio`. Babbel does not trim audio that it already stored: upload the audio again, or generate it again, to trim it.
+
 ## Radio Automation Integration
 
 ### Public Endpoint (Recommended)

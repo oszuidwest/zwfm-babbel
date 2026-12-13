@@ -1,6 +1,7 @@
 package config
 
 import (
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,6 +62,7 @@ func TestValidateMaxOpenConns(t *testing.T) {
 
 func TestLoadFixedAudioSettings(t *testing.T) {
 	t.Setenv("BABBEL_BULLETIN_RETENTION", "24h")
+	t.Setenv("BABBEL_AUDIO_TRIM_SILENCE_DB", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -76,6 +78,29 @@ func TestLoadFixedAudioSettings(t *testing.T) {
 	}
 	if cfg.Audio != want {
 		t.Fatalf("audio = %+v, want %+v", cfg.Audio, want)
+	}
+}
+
+func TestLoadTrimSilence(t *testing.T) {
+	const key = "BABBEL_AUDIO_TRIM_SILENCE_DB"
+
+	t.Setenv(key, "-50")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Audio.TrimSilenceDB == nil || *cfg.Audio.TrimSilenceDB != -50 {
+		t.Fatalf("%s=-50 loaded as %v, want -50", key, cfg.Audio.TrimSilenceDB)
+	}
+	valid := validTestConfig(t)
+	valid.Audio.TrimSilenceDB = cfg.Audio.TrimSilenceDB
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("Validate with -50 dBFS: %v", err)
+	}
+
+	t.Setenv(key, "quiet")
+	if _, err := Load(); err == nil {
+		t.Fatalf("%s=quiet loaded without error", key)
 	}
 }
 
@@ -157,6 +182,9 @@ func TestValidateRejectsUnsafeSettings(t *testing.T) {
 		{name: "zero retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = 0 }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "negative retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = -time.Hour }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "unknown samesite", mutate: func(cfg *Config) { cfg.Auth.CookieSameSite = "Strict" }, wantErr: "invalid BABBEL_COOKIE_SAMESITE"},
+		{name: "trim threshold too high", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(-10.0) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
+		{name: "trim threshold too low", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(-120.0) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
+		{name: "trim threshold not a number", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(math.NaN()) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
 		{
 			name: "oidc without redirect url",
 			mutate: func(cfg *Config) {

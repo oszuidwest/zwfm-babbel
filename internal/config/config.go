@@ -161,6 +161,9 @@ type AudioConfig struct {
 	// BulletinRetention controls when bulletin audio files and finished job
 	// records are purged; bulletin records remain as the audit trail.
 	BulletinRetention time.Duration `env:"BULLETIN_RETENTION" envDefault:"168h"`
+	// TrimSilenceDB removes leading and trailing story audio quieter than this
+	// level in dBFS before normalization. Nil keeps story audio untrimmed.
+	TrimSilenceDB *float64 `env:"AUDIO_TRIM_SILENCE_DB"`
 }
 
 // Load reads configuration from environment variables.
@@ -343,6 +346,12 @@ func (c *Config) validateCore() error {
 	// except the newest bulletin per station.
 	if c.Audio.BulletinRetention <= 0 {
 		return fmt.Errorf("BABBEL_BULLETIN_RETENTION must be > 0 (got %s)", c.Audio.BulletinRetention)
+	}
+
+	// Outside this range trimming would keep room tone or cut into quiet
+	// speech. The negated form also rejects NaN.
+	if t := c.Audio.TrimSilenceDB; t != nil && !(*t >= -90 && *t <= -20) {
+		return fmt.Errorf("BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20 dBFS (got %v)", *t)
 	}
 	return nil
 }
