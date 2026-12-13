@@ -509,13 +509,14 @@ func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle
 		return "", "", ""
 	}
 	voiceID := *jingle.VoiceID
-	usable := func(part, path string, set bool) string {
+	usable := func(part models.StationVoicePart, set bool) string {
+		path := utils.StationVoicePath(s.config, stationID, voiceID, part)
 		alertKey := fmt.Sprintf("bulletin:missing-%s:station:%d", part, stationID)
-		title := strings.ToUpper(part[:1]) + part[1:]
+		title := strings.ToUpper(string(part[:1])) + string(part[1:])
 		if !set {
 			path = ""
 		} else if err := validateStationVoiceFile(path); err != nil {
-			if part == "jingle" && errors.Is(err, os.ErrNotExist) {
+			if part == models.PartJingle && errors.Is(err, os.ErrNotExist) {
 				logger.Debug("Station-voice file not found, generating bulletin without it", "part", part, "path", path)
 			} else {
 				logger.Warn("Station-voice file is not usable", "part", part, "path", path, "error", err)
@@ -532,9 +533,7 @@ func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle
 		return path
 	}
 
-	return usable("jingle", utils.JinglePath(s.config, stationID, voiceID), true),
-		usable(string(models.SegmentIntro), utils.SegmentPath(s.config, stationID, voiceID, models.SegmentIntro), jingle.Intro),
-		usable(string(models.SegmentOutro), utils.SegmentPath(s.config, stationID, voiceID, models.SegmentOutro), jingle.Outro)
+	return usable(models.PartJingle, true), usable(models.PartIntro, jingle.Intro), usable(models.PartOutro, jingle.Outro)
 }
 
 // bedShape is how a looping or fading jingle plays under the spoken audio.

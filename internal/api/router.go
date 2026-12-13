@@ -324,27 +324,23 @@ func registerStationVoiceRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 
 	protected.GET("/station-voices", perm(auth.ResourceVoices, auth.ActionRead), h.ListStationVoices)
 	protected.GET("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionRead), h.GetStationVoice)
-	protected.GET("/station-voices/:id/audio", perm(auth.ResourceVoices, auth.ActionRead), func(c *gin.Context) {
-		h.ServeAudio(c, handlers.AudioConfig{
-			TableName:  "station_voices",
-			FilePrefix: "jingle",
-		})
-	})
-	protected.POST("/station-voices/:id/audio", perm(auth.ResourceVoices, auth.ActionWrite), extendUploadReadDeadline, h.UploadStationVoiceAudio)
-	for _, segment := range []models.Segment{models.SegmentIntro, models.SegmentOutro} {
-		path := "/station-voices/:id/" + string(segment)
+	for _, part := range models.StationVoiceParts {
+		path := "/station-voices/:id/" + part.Route()
 		protected.GET(path, perm(auth.ResourceVoices, auth.ActionRead), func(c *gin.Context) {
 			h.ServeAudio(c, handlers.AudioConfig{
-				TableName:  "station_voice_" + string(segment) + "s",
-				FilePrefix: string(segment),
+				TableName:  string(part),
+				FilePrefix: string(part),
 			})
 		})
 		protected.POST(path, perm(auth.ResourceVoices, auth.ActionWrite), extendUploadReadDeadline, func(c *gin.Context) {
-			h.UploadStationVoiceSegment(c, segment)
+			h.UploadStationVoicePart(c, part)
 		})
-		protected.DELETE(path, perm(auth.ResourceVoices, auth.ActionWrite), func(c *gin.Context) {
-			h.DeleteStationVoiceSegment(c, segment)
-		})
+		// Only the spoken parts can be removed on their own.
+		if part != models.PartJingle {
+			protected.DELETE(path, perm(auth.ResourceVoices, auth.ActionWrite), func(c *gin.Context) {
+				h.DeleteStationVoiceSegment(c, part)
+			})
+		}
 	}
 	protected.POST("/station-voices", perm(auth.ResourceVoices, auth.ActionWrite), h.CreateStationVoice)
 	protected.PUT("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionWrite), h.UpdateStationVoice)

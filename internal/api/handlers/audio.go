@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,9 +21,8 @@ import (
 // AudioConfig maps an audio endpoint to the stored filename and storage
 // directory of its WAV file.
 type AudioConfig struct {
-	// TableName names the audio source the repository allows: a table, or
-	// station_voice_intros and station_voice_outros for those columns of
-	// station_voices.
+	// TableName names the audio source the repository allows: a table, or a
+	// station-voice part.
 	TableName  string
 	FilePrefix string
 	// FromOutput selects the bulletin output directory; the default is the
@@ -214,25 +212,10 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	utils.CreatedWithMessage(c, "Audio uploaded successfully")
 }
 
-// UploadStationVoiceAudio validates and converts a station-voice jingle.
-func (h *Handlers) UploadStationVoiceAudio(c *gin.Context) {
-	h.uploadStationVoiceFile(c, "jingle", h.stationVoiceSvc.ProcessJingle)
-}
-
-// UploadStationVoiceSegment validates and converts a station-voice intro or
-// outro, sent in the form field named after segment.
-func (h *Handlers) UploadStationVoiceSegment(c *gin.Context, segment models.Segment) {
-	h.uploadStationVoiceFile(c, string(segment), func(ctx context.Context, stationVoice *models.StationVoice, tempPath string) error {
-		return h.stationVoiceSvc.ProcessSegment(ctx, stationVoice, segment, tempPath)
-	})
-}
-
-// uploadStationVoiceFile saves the upload in field and hands it to process
-// with the current relationship, which supplies the station and voice IDs of
-// the canonical output filename.
-func (h *Handlers) uploadStationVoiceFile(c *gin.Context, field string,
-	process func(context.Context, *models.StationVoice, string) error,
-) {
+// UploadStationVoicePart validates and converts a station-voice part, sent in
+// the form field named after it. The current relationship supplies the
+// station and voice IDs of the canonical output filename.
+func (h *Handlers) UploadStationVoicePart(c *gin.Context, part models.StationVoicePart) {
 	id, ok := utils.IDParam(c)
 	if !ok {
 		return
@@ -244,6 +227,7 @@ func (h *Handlers) uploadStationVoiceFile(c *gin.Context, field string,
 		return
 	}
 
+	field := string(part)
 	tempPath, cleanup, ok := utils.SaveAudioUpload(c, h.config.Audio.TempPath, field,
 		fmt.Sprintf("station_%d_voice_%d_%s", stationVoice.StationID, stationVoice.VoiceID, field))
 	if !ok {
@@ -252,7 +236,7 @@ func (h *Handlers) uploadStationVoiceFile(c *gin.Context, field string,
 	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
 
 	title := strings.ToUpper(field[:1]) + field[1:]
-	if err := process(c.Request.Context(), stationVoice, tempPath); err != nil {
+	if err := h.stationVoiceSvc.ProcessPart(c.Request.Context(), stationVoice, part, tempPath); err != nil {
 		handleServiceError(c, err, title+" processing")
 		return
 	}

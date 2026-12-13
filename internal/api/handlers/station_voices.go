@@ -109,7 +109,7 @@ func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 }
 
 // DeleteStationVoiceSegment removes the intro or outro of a station-voice.
-func (h *Handlers) DeleteStationVoiceSegment(c *gin.Context, segment models.Segment) {
+func (h *Handlers) DeleteStationVoiceSegment(c *gin.Context, segment models.StationVoicePart) {
 	id, ok := utils.IDParam(c)
 	if !ok {
 		return
