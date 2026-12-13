@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
-
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/migrations"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -105,18 +103,13 @@ func runMigrations(ctx context.Context, cfg *config.Config, mode migrateMode) ([
 // table may take longer than the read deadline that bounds a request; the
 // migration timeout bounds the whole run instead.
 func openMigrationDB(cfg *config.Config) (*sql.DB, error) {
-	dsn, err := mysql.ParseDSN(mysqlDSN(cfg))
-	if err != nil {
-		return nil, fmt.Errorf("parse database DSN: %w", err)
-	}
-	dsn.MultiStatements = true
-	dsn.ReadTimeout = 0
-	dsn.WriteTimeout = 0
-	connector, err := mysql.NewConnector(dsn)
+	migrationCfg := *cfg
+	migrationCfg.Database.ReadTimeout, migrationCfg.Database.WriteTimeout = 0, 0
+	db, err := sql.Open("mysql", mysqlDSN(&migrationCfg)+"&multiStatements=true")
 	if err != nil {
 		return nil, fmt.Errorf("open database for migrations: %w", err)
 	}
-	return sql.OpenDB(connector), nil
+	return db, nil
 }
 
 // migrate runs on one connection, because the lock belongs to the connection
@@ -287,9 +280,11 @@ func unlockMigrations(ctx context.Context, conn *sql.Conn) error {
 }
 
 // baseTables maps each table to whether its character set is not utf8mb4.
+// Every table but a view counts, such as a MariaDB system-versioned one, so a
+// database that holds data is never taken for empty.
 func baseTables(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
-	return queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, TABLE_COLLATION NOT LIKE 'utf8mb4%' FROM information_schema.TABLES
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`)
+	return queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, COALESCE(TABLE_COLLATION, '') NOT LIKE 'utf8mb4%' FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE NOT LIKE '%VIEW'`)
 }
 
 func appliedVersions(ctx context.Context, conn *sql.Conn) (map[int]bool, error) {

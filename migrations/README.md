@@ -163,8 +163,9 @@ Deploy a Babbel version with the OIDC email check from #548 first: under this
 collation an older version links a look-alike email to an existing account. Babbel
 can keep running, and each table blocks writes while it converts. Text
 those tables cannot hold, such as emoji, fails with a 500 until then. Other
-databases do not need it. Skip it on a database created from the current `001`
-snapshot: it stops at `user_sessions`, which that snapshot no longer has. This
+databases do not need it. On a database without `user_sessions`, which `021`
+drops and the current `001` snapshot no longer has, leave out its
+`ALTER TABLE user_sessions` statement: the file stops there otherwise. This
 query lists the tables it is for:
 
     SELECT TABLE_NAME FROM information_schema.TABLES

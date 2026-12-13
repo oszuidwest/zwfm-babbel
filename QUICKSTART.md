@@ -223,7 +223,7 @@ docker compose logs -f
 
 # Backup database
 docker exec babbel-mysql sh -c \
-  'mysqldump --no-tablespaces -u babbel -p"$MYSQL_PASSWORD" babbel' > backup.sql
+  'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump --no-tablespaces -u "$MYSQL_USER" "$MYSQL_DATABASE"' > backup.sql
 
 # Update Babbel (pull latest image)
 docker pull ghcr.io/oszuidwest/zwfm-babbel:latest

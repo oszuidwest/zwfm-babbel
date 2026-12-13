@@ -231,8 +231,9 @@ func TestMigrateAppliesPendingMigrationsAndStopsAtAFailure(t *testing.T) {
 
 func TestMigrateWithoutApplyNamesTheMissingMigrations(t *testing.T) {
 	conn := openMigrationConn(t)
+	// The file only records itself, so the test sees it if verify ran it.
 	files := withExtra(t, fstest.MapFS{
-		"900_add_column.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_test INT NULL;")},
+		"900_add_column.sql": {Data: []byte("INSERT INTO schema_migrations (version) VALUES (900);")},
 	})
 
 	_, err := migrate(t.Context(), conn, files, verifyOnly)
