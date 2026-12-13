@@ -83,6 +83,14 @@ apply that way:
 - It ends with `INSERT INTO schema_migrations (version) VALUES (<number>);`, so
   loading it by hand records it as well. A test checks this.
 
+## Migrations from 022
+
+`022_station_voice_intro_outro.sql` adds the intro, outro, `bed_loop` and
+`bed_fade_out` columns to `station_voices`. Babbel applies it at startup; the
+version that plays intros and outros needs the columns. Its defaults mean no
+intro, no outro, no bed loop and no fade-out, so existing bulletins sound the
+same.
+
 ## Migrations up to 021
 
 These notes are for databases migrated by hand before Babbel applied its own
@@ -228,10 +236,3 @@ before or after a deploy. Babbel never stored a session
 in `user_sessions`: sessions live in memory. v0.17.0 still clears the table when a
 user is deleted and ignores the error once it is gone. A second run changes nothing.
 
-Apply `022_station_voice_intro_outro.sql` once, before deploying the Babbel
-version that plays station-voice intros and outros; that version selects the
-new columns and fails until they exist. Babbel can keep running while it
-applies. It is plain DDL without manual steps. It fails on databases created
-from the current `001` snapshot, which already have the columns, and on a
-second run. The defaults mean no intro, no outro, no bed loop and no fade-out,
-so existing bulletins sound the same.
