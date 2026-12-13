@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -124,7 +125,7 @@ func validByteRange(header string, size int64) bool {
 	sawOverlap := false
 	noOverlap := false
 	for value := range strings.SplitSeq(header[len(prefix):], ",") {
-		value = strings.TrimSpace(value)
+		value = textproto.TrimString(value)
 		if value == "" {
 			continue
 		}
@@ -154,8 +155,7 @@ func validRangeSpec(value string, size int64) (overlaps, ok bool) {
 	if !found {
 		return false, false
 	}
-	start = strings.TrimSpace(start)
-	end = strings.TrimSpace(end)
+	start, end = textproto.TrimString(start), textproto.TrimString(end)
 	if start == "" {
 		if end == "" || strings.HasPrefix(end, "-") {
 			return false, false
