@@ -34,7 +34,7 @@ Refer to [QUICKSTART.md](QUICKSTART.md) for the installation instructions.
 ## Newsroom Workflow
 
 1. **Setup**: Configure the stations, the newsreaders, and the optional ElevenLabs TTS settings.
-2. **Upload jingles**: Add the intro and outro jingles for each station.
+2. **Upload jingles**: Add a jingle for each station and newsreader, and optionally a spoken intro and outro.
 3. **Create stories**: Upload audio files, or use text-to-speech to make them.
 4. **Generate**: The API makes bulletins with the correct jingles.
 5. **Broadcast**: The automation systems get the bulletins through HTTP.
@@ -110,6 +110,27 @@ Each bulletin WAV file uses approximately 15 MB. A background service deletes th
 - The service removes regular files older than 24 hours from `./audio/temp` (upload and TTS inputs). It never follows symlinks or enters directories, and it refuses to sweep a temporary directory that is also the processed or output directory.
 - Set the retention period with `BABBEL_BULLETIN_RETENTION` (default: `168h` = 7 days). The value must be greater than zero.
 
+## Bulletin Structure
+
+A bulletin uses the jingle, intro and outro of the station-voice of its highest-priority story, chosen before the stories are shuffled. All stories in a bulletin should use the same voice.
+
+1. The jingle starts. It is the bed under the whole bulletin.
+2. At the `mix_point` of the station-voice, the spoken audio starts: the intro, the stories, and the outro, with the `pause_seconds` of the station between every two parts.
+3. The bulletin ends with the last spoken audio, or after the fade-out when `bed_fade_out` is set.
+
+The intro and the outro are optional. Upload them with `POST /api/v1/station-voices/{id}/intro` and `/outro`, and remove them with `DELETE`.
+
+Two station-voice settings change how the bed ends:
+
+| Setting | Default | Effect |
+|---|---|---|
+| `bed_loop` | `false` | The jingle repeats from the `mix_point` when it is shorter than the bulletin, so a sting before the voice starts is heard once. Without it, a short jingle stops and the rest of the bulletin has no bed. |
+| `bed_fade_out` | `0` | The jingle plays on for this many seconds (0 to 30) after the last spoken audio and fades out. Without `bed_loop`, the fade-out ends where the jingle ends, so a jingle shorter than the bulletin gets no fade-out and leaves no silence. With `0`, the bed stops with the last spoken audio. |
+
+Babbel times the fade-out from the real length of the audio files, and stores the length of the rendered bulletin as its `duration_seconds`.
+
+If the file of a recorded intro or outro is missing, Babbel makes the bulletin without it and sends an alert.
+
 ## Loudness Normalization
 
 Babbel normalizes audio to [EBU R128](https://tech.ebu.ch/docs/r/r128.pdf) with the FFmpeg `loudnorm` filter:
@@ -121,7 +142,7 @@ Babbel normalizes audio to [EBU R128](https://tech.ebu.ch/docs/r/r128.pdf) with 
 | Loudness Range | 11 LU |
 
 Babbel normalizes:
-- Story audio during upload or TTS. Two-pass `loudnorm` measures the mono downmix, then applies linear gain when possible to preserve dynamics while targeting -16 LUFS with a -1 dBTP ceiling. It uses dynamic mode when linear gain would breach that ceiling or its loudness-range constraints. Ungated clips use single-pass `loudnorm` and remain true-peak-limited. An uploaded file that is silent, or below -50 LUFS, is rejected with `422` (`errors[].field` `audio`, `errors[].code` `silent_audio`), and existing audio is kept. Silent TTS output returns `502 tts.upstream_failed`.
+- Story audio during upload or TTS, and station-voice intros and outros during upload. Two-pass `loudnorm` measures the mono downmix, then applies linear gain when possible to preserve dynamics while targeting -16 LUFS with a -1 dBTP ceiling. It uses dynamic mode when linear gain would breach that ceiling or its loudness-range constraints. Ungated clips use single-pass `loudnorm` and remain true-peak-limited. An uploaded file that is silent, or below -50 LUFS, is rejected with `422` (`errors[].field` `audio`, `intro` or `outro`, `errors[].code` `silent_audio`), and existing audio is kept. Silent TTS output returns `502 tts.upstream_failed`.
 - The final bulletin mix, after Babbel adds the jingle. This also runs in two passes, measured on the stereo mix, so the balance between jingle and voice survives normalization.
 
 Babbel does not normalize uploaded jingles. It converts them to stereo 48 kHz 16-bit PCM WAV as-is, so the level balance between intro and bed survives until the bulletin mix.
@@ -138,7 +159,7 @@ Recordings often start and end with a moment of silence. Babbel keeps that silen
 
 Babbel trims the mono downmix before both `loudnorm` passes, so the measurement covers only the audio that stays. It compares the RMS level over 10 ms windows with the threshold, at the start and, on the reversed audio, at the end. Silence inside a story stays. With trimming, `pause_seconds` is the whole gap between two stories.
 
-Trimming applies to story uploads and TTS output, not to jingles. A file with less than 100 ms of audio left after trimming is rejected as `silent_audio`. Babbel does not trim audio that it already stored: upload the audio again, or generate it again, to trim it.
+Trimming applies to story uploads, TTS output and station-voice intros and outros, not to jingles. A file with less than 100 ms of audio left after trimming is rejected as `silent_audio`. Babbel does not trim audio that it already stored: upload the audio again, or generate it again, to trim it.
 
 ## Radio Automation Integration
 
@@ -320,8 +341,8 @@ These conditions cause an immediate alert:
 
 - There are no stories for a bulletin.
 - The stories in a bulletin do not use the same voice.
-- The audio file of a story is missing, or a jingle is missing.
-- New story audio is live, but Babbel cannot confirm that its database record was saved. The next successful upload or TTS generation for that story sends the recovery.
+- The audio file of a story is missing, or a jingle, intro or outro is missing.
+- New story audio is live, but Babbel cannot confirm that its database record was saved. The next successful upload or TTS generation for that story sends the recovery. The same applies to a jingle, intro or outro of a station-voice.
 - Bulletin generation fails or times out, or the generated bulletin cannot be stored. The next stored bulletin for that station sends the recovery.
 - Babbel cannot read the bulletin output directory.
 - Babbel cannot parse the FFmpeg loudnorm output.
@@ -371,6 +392,14 @@ GET    /api/v1/settings/tts          # Inspect global ElevenLabs TTS settings
 PATCH  /api/v1/settings/tts          # Update global TTS settings (admin only)
 GET    /api/v1/settings/tts/pronunciations # Inspect managed pronunciation rules
 PUT    /api/v1/settings/tts/pronunciations # Replace managed pronunciation rules
+
+# Station-Voices
+GET    /api/v1/station-voices              # List station-voice links
+POST   /api/v1/station-voices/{id}/audio   # Upload the jingle
+POST   /api/v1/station-voices/{id}/intro   # Upload the spoken intro
+DELETE /api/v1/station-voices/{id}/intro   # Remove the intro
+POST   /api/v1/station-voices/{id}/outro   # Upload the spoken outro
+DELETE /api/v1/station-voices/{id}/outro   # Remove the outro
 
 # Bulletin Generation
 POST   /api/v1/stations/{id}/bulletins         # Queue bulletin generation (202 + polling URL)

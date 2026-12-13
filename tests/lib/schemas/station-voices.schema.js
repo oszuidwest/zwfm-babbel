@@ -5,7 +5,9 @@ module.exports = {
 
   // Tests supply both foreign keys through fixture setup.
   createValidData: (suffix = '') => ({
-    mix_point: 3.0
+    mix_point: 3.0,
+    bed_loop: true,
+    bed_fade_out: 2.5
   }),
 
   updateData: () => ({

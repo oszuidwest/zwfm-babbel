@@ -310,6 +310,23 @@ curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/audio 
 curl -b cookies.txt -X PUT http://localhost:8080/api/v1/station-voices/1 \
   -H "Content-Type: application/json" \
   -d '{"mix_point": 2.5}'
+
+# Optional: a spoken intro and outro by the newsreader around the stories
+# (intro.wav and outro.wav are your own recordings). Babbel normalizes them like
+# story audio.
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/intro \
+  -F "intro=@intro.wav"
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/outro \
+  -F "outro=@outro.wav"
+
+# Optional: repeat a short jingle under the whole bulletin, and let it play on
+# for 3 seconds after the outro while it fades out
+curl -b cookies.txt -X PUT http://localhost:8080/api/v1/station-voices/1 \
+  -H "Content-Type: application/json" \
+  -d '{"bed_loop": true, "bed_fade_out": 3}'
+
+# Remove the outro again
+curl -b cookies.txt -X DELETE http://localhost:8080/api/v1/station-voices/1/outro
 ```
 
 ### User Management

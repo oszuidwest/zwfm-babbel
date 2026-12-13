@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
@@ -34,18 +35,19 @@ type StationVoiceServiceDeps struct {
 }
 
 type stationVoiceRepository interface {
-	Create(context.Context, int64, int64, float64) (*models.StationVoice, error)
+	Create(context.Context, *models.StationVoice) error
 	GetByID(context.Context, int64) (*models.StationVoice, error)
 	GetForUpdate(context.Context, int64) (*models.StationVoice, error)
 	Update(context.Context, int64, *repository.StationVoiceUpdate) error
 	IsCombinationTaken(context.Context, int64, int64, *int64) (bool, error)
 	Delete(context.Context, int64) error
 	UpdateAudio(context.Context, int64, string) error
+	UpdateSegment(context.Context, int64, models.Segment, string, *float64) error
 	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.StationVoice], error)
 }
 
-// StationVoiceService manages station-voice relationships and their jingle
-// files as one domain boundary.
+// StationVoiceService manages station-voice relationships and their jingle,
+// intro and outro files as one domain boundary.
 type StationVoiceService struct {
 	txManager        repository.TxManager
 	stationVoiceRepo stationVoiceRepository
@@ -69,27 +71,36 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 	}
 }
 
-// CreateStationVoiceRequest identifies the station, voice, and mix point for a
-// new station-voice relationship.
+// CreateStationVoiceRequest identifies the station, voice, mix point and bed
+// options for a new station-voice relationship.
 type CreateStationVoiceRequest struct {
-	StationID int64
-	VoiceID   int64
-	MixPoint  float64
+	StationID  int64
+	VoiceID    int64
+	MixPoint   float64
+	BedLoop    bool
+	BedFadeOut float64
 }
 
 // UpdateStationVoiceRequest carries PATCH-style station-voice fields.
 // Nil pointers leave the corresponding field unchanged.
 type UpdateStationVoiceRequest struct {
-	StationID *int64
-	VoiceID   *int64
-	MixPoint  *float64
+	StationID  *int64
+	VoiceID    *int64
+	MixPoint   *float64
+	BedLoop    *bool
+	BedFadeOut *float64
 }
 
 // Create inserts a relationship after validating both parents and uniqueness in
 // a single transaction.
 func (s *StationVoiceService) Create(ctx context.Context, req *CreateStationVoiceRequest) (*models.StationVoice, error) {
-	var result *models.StationVoice
-
+	stationVoice := &models.StationVoice{
+		StationID:  req.StationID,
+		VoiceID:    req.VoiceID,
+		MixPoint:   req.MixPoint,
+		BedLoop:    req.BedLoop,
+		BedFadeOut: req.BedFadeOut,
+	}
 	err := inTransaction(ctx, s.txManager, "StationVoice", apperrors.OpCreate, func(txCtx context.Context) error {
 		if err := requireReference(txCtx, s.stationRepo.Exists, "StationVoice", "station_id", req.StationID); err != nil {
 			return err
@@ -106,28 +117,24 @@ func (s *StationVoiceService) Create(ctx context.Context, req *CreateStationVoic
 			return apperrors.Duplicate("StationVoice", "station_id/voice_id", fmt.Sprintf("%d/%d", req.StationID, req.VoiceID))
 		}
 
-		stationVoice, err := s.stationVoiceRepo.Create(txCtx, req.StationID, req.VoiceID, req.MixPoint)
-		if err != nil {
+		if err := s.stationVoiceRepo.Create(txCtx, stationVoice); err != nil {
 			if errors.Is(err, repository.ErrDuplicateKey) {
 				return apperrors.Duplicate("StationVoice", "combination", "")
 			}
 			return apperrors.TranslateRepoError("StationVoice", apperrors.OpCreate, err)
 		}
 
-		result = stationVoice
 		return nil
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
-	return result, nil
+	return stationVoice, nil
 }
 
 // Update applies relationship changes while preserving the uniqueness of the
-// final station/voice pair. The jingle file is named after the pair, so the
-// station and voice cannot change once a jingle exists.
+// final station/voice pair. The jingle, intro and outro files are named after
+// the pair, so the station and voice cannot change once one of them exists.
 func (s *StationVoiceService) Update(ctx context.Context, id int64, req *UpdateStationVoiceRequest) (*models.StationVoice, error) {
 	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
 		// The row lock makes a jingle write that has not committed yet finish
@@ -139,20 +146,16 @@ func (s *StationVoiceService) Update(ctx context.Context, id int64, req *UpdateS
 		}
 		// No pair change can succeed on this row, so report that before
 		// validating the new pair.
-		if current.AudioFile != "" && changesPair(current, req) {
+		if hasAudio(current) && changesPair(current, req) {
 			return apperrors.Conflict("stationvoice.jingle_locked",
-				"station_id and voice_id cannot change while the station-voice has a jingle",
-				"Create a station-voice for the new station and voice, upload its jingle, then delete this one")
+				"station_id and voice_id cannot change while the station-voice has a jingle, intro or outro",
+				"Create a station-voice for the new station and voice, upload its audio, then delete this one")
 		}
 		if err := s.validateUpdateRequest(txCtx, id, current, req); err != nil {
 			return err
 		}
-		updates := &repository.StationVoiceUpdate{
-			StationID: req.StationID,
-			VoiceID:   req.VoiceID,
-			MixPoint:  req.MixPoint,
-		}
-		if err := s.stationVoiceRepo.Update(txCtx, id, updates); err != nil {
+		updates := repository.StationVoiceUpdate(*req)
+		if err := s.stationVoiceRepo.Update(txCtx, id, &updates); err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpUpdate, err)
 		}
 		return nil
@@ -162,6 +165,11 @@ func (s *StationVoiceService) Update(ctx context.Context, id int64, req *UpdateS
 	}
 
 	return s.GetByID(ctx, id)
+}
+
+// hasAudio reports whether stationVoice records a file named after its pair.
+func hasAudio(stationVoice *models.StationVoice) bool {
+	return stationVoice.AudioFile != "" || stationVoice.IntroFile != "" || stationVoice.OutroFile != ""
 }
 
 // changesPair reports whether req moves stationVoice to another station or voice.
@@ -215,18 +223,19 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 	return stationVoice, nil
 }
 
-// Delete removes a relationship and its jingle file. The row is locked before
-// it is read, so a pair change or upload either commits first and is seen, or
-// waits for the delete. The canonical file of the locked pair is removed even
-// when the row recorded none, because an upload whose commit failed can leave
-// it published. The file is removed before commit, while the uncommitted
-// delete still blocks a replacement for the same pair, so the cleanup cannot
-// remove the replacement's jingle. A file that cannot be removed rolls the
-// delete back, so a recreated pair never picks up the stale jingle. A failed
-// commit can keep the row without its jingle; bulletins then play without a
-// bed until a new upload. The transaction ignores request cancellation, so a
-// client that disconnects after the file is removed cannot roll the delete
-// back; stationVoiceDeleteTimeout bounds it instead.
+// Delete removes a relationship and its jingle, intro and outro files. The row
+// is locked before it is read, so a pair change or upload either commits
+// first and is seen, or waits for the delete. The canonical files of the
+// locked pair are removed even when the row recorded none, because an upload
+// whose commit failed can leave one published. The files are removed before
+// commit, while the uncommitted delete still blocks a replacement for the same
+// pair, so the cleanup cannot remove the replacement's audio. A file that
+// cannot be removed rolls the delete back, so a recreated pair never picks up
+// stale audio; files removed before it stay removed. A failed commit can keep
+// the row without its audio; bulletins then play without it until a new
+// upload. The transaction ignores request cancellation, so a client that
+// disconnects after the files are removed cannot roll the delete back;
+// stationVoiceDeleteTimeout bounds it instead.
 func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
 	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stationVoiceDeleteTimeout)
 	defer cancel()
@@ -240,22 +249,57 @@ func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
 		}
 
 		jinglePath := utils.JinglePath(s.config, stationVoice.StationID, stationVoice.VoiceID)
-		if err := os.Remove(jinglePath); err == nil {
-			logger.Info("Removed jingle file", "station_voice_id", id, "station_id", stationVoice.StationID, "voice_id", stationVoice.VoiceID)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove jingle %s of station-voice %d: %w", jinglePath, id, err)
+		if err := removePairFile(stationVoice, "jingle", jinglePath); err != nil {
+			return err
+		}
+		for _, segment := range []models.Segment{models.SegmentIntro, models.SegmentOutro} {
+			if err := s.removeSegmentFile(stationVoice, segment); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
 }
 
-// ProcessJingle converts an uploaded audio file and associates it with the
-// already-loaded station-voice relationship. It refuses to publish when the
-// row moved to another pair since it was loaded, because the file is named
-// after the loaded pair. The database stores the canonical filename, not the
-// absolute output path.
-// Conversion follows ctx; publication ignores request cancellation and has
-// its own deadline so a disconnect cannot roll back an already-live jingle.
+// removeSegmentFile removes the canonical intro or outro file of
+// stationVoice's pair.
+func (s *StationVoiceService) removeSegmentFile(stationVoice *models.StationVoice, segment models.Segment) error {
+	return removePairFile(stationVoice, string(segment),
+		utils.SegmentPath(s.config, stationVoice.StationID, stationVoice.VoiceID, segment))
+}
+
+// removePairFile removes the name file at path of stationVoice. A file that
+// is already gone is not an error.
+func removePairFile(stationVoice *models.StationVoice, name, path string) error {
+	if err := os.Remove(path); err == nil {
+		logger.Info("Removed station-voice audio file", "part", name, "station_voice_id", stationVoice.ID,
+			"station_id", stationVoice.StationID, "voice_id", stationVoice.VoiceID)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove %s %s of station-voice %d: %w", name, path, stationVoice.ID, err)
+	}
+	return nil
+}
+
+// DeleteSegment clears the intro or outro of a station-voice and removes its
+// canonical file, under the same lock, ordering and timeout as Delete.
+func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segment models.Segment) error {
+	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stationVoiceDeleteTimeout)
+	defer cancel()
+	return inTransaction(deleteCtx, s.txManager, "StationVoice", apperrors.OpUpdate, func(txCtx context.Context) error {
+		stationVoice, err := s.stationVoiceRepo.GetForUpdate(txCtx, id)
+		if err != nil {
+			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
+		}
+		if err := s.stationVoiceRepo.UpdateSegment(txCtx, id, segment, "", nil); err != nil {
+			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpUpdate, err)
+		}
+		return s.removeSegmentFile(stationVoice, segment)
+	})
+}
+
+// ProcessJingle converts an uploaded audio file without changing its level
+// and publishes it as the jingle of the already-loaded station-voice; see
+// publish.
 func (s *StationVoiceService) ProcessJingle(ctx context.Context, stationVoice *models.StationVoice, tempPath string) error {
 	outputPath := utils.JinglePath(s.config, stationVoice.StationID, stationVoice.VoiceID)
 	convertedPath, cleanup, err := utils.ProcessingPath(outputPath,
@@ -264,7 +308,6 @@ func (s *StationVoiceService) ProcessJingle(ctx context.Context, stationVoice *m
 		return apperrors.Audio("StationVoice", "convert", err)
 	}
 	defer cleanup()
-	filename := utils.JingleFilename(stationVoice.StationID, stationVoice.VoiceID)
 
 	if err := s.audioSvc.ConvertJingleToWAV(ctx, tempPath, convertedPath); err != nil {
 		if errors.Is(err, audio.ErrUndecodable) {
@@ -273,16 +316,79 @@ func (s *StationVoiceService) ProcessJingle(ctx context.Context, stationVoice *m
 		return apperrors.Audio("StationVoice", "convert", err)
 	}
 
+	return s.publish(ctx, stationVoice, publication{
+		name:          "jingle",
+		alertKey:      fmt.Sprintf("stationvoice:unrecorded-audio:%d", stationVoice.ID),
+		convertedPath: convertedPath,
+		outputPath:    outputPath,
+		record: func(txCtx context.Context, filename string) error {
+			return s.stationVoiceRepo.UpdateAudio(txCtx, stationVoice.ID, filename)
+		},
+	})
+}
+
+// ProcessSegment converts an uploaded intro or outro like story audio, to
+// mono at -16 LUFS, since the newsreader speaks it, and publishes it for the
+// already-loaded station-voice; see publish. A silent or undecodable upload
+// is a client error in the field named after segment.
+func (s *StationVoiceService) ProcessSegment(ctx context.Context, stationVoice *models.StationVoice, segment models.Segment, tempPath string) error {
+	outputPath := utils.SegmentPath(s.config, stationVoice.StationID, stationVoice.VoiceID, segment)
+	convertedPath, cleanup, err := utils.ProcessingPath(outputPath,
+		fmt.Sprintf("station_%d_voice_%d_%s", stationVoice.StationID, stationVoice.VoiceID, segment))
+	if err != nil {
+		return apperrors.Audio("StationVoice", "convert", err)
+	}
+	defer cleanup()
+
+	duration, err := s.audioSvc.ConvertStoryToWAV(ctx, tempPath, convertedPath)
+	if err != nil {
+		if errors.Is(err, audio.ErrUndecodable) {
+			return undecodableUpload(string(segment), err)
+		}
+		if silent, ok := errors.AsType[*audio.SilentError](err); ok {
+			return silentUpload(string(segment), silent)
+		}
+		return apperrors.Audio("StationVoice", "convert", err)
+	}
+
+	return s.publish(ctx, stationVoice, publication{
+		name:          string(segment),
+		alertKey:      fmt.Sprintf("stationvoice:unrecorded-%s:%d", segment, stationVoice.ID),
+		convertedPath: convertedPath,
+		outputPath:    outputPath,
+		record: func(txCtx context.Context, filename string) error {
+			return s.stationVoiceRepo.UpdateSegment(txCtx, stationVoice.ID, segment, filename, &duration)
+		},
+	})
+}
+
+// publication is a converted file waiting to become one of a station-voice's
+// files.
+type publication struct {
+	// name is the part as clients know it: jingle, intro or outro.
+	name                      string
+	alertKey                  string
+	convertedPath, outputPath string
+	// record stores the canonical filename on the locked row.
+	record func(ctx context.Context, filename string) error
+}
+
+// publish renames p's converted file onto its canonical path and records it.
+// It refuses to publish when the row moved to another pair since it was
+// loaded, because the file is named after the loaded pair. The database
+// stores the canonical filename, not the absolute output path.
+// Publication ignores request cancellation and has its own deadline, so a
+// disconnect cannot roll back an already-live file.
+func (s *StationVoiceService) publish(ctx context.Context, stationVoice *models.StationVoice, p publication) error {
 	// Check the pair and rename under the row lock, so a concurrent Update
 	// cannot move the row and a concurrent Delete cannot remove the row and its
-	// jingle before the rename. A failed check, update or rename rolls back and
-	// keeps the old jingle; a failed commit leaves the new jingle published and
-	// may leave the database outcome unknown.
+	// files before the rename. A failed check, update or rename rolls back and
+	// keeps the old file; a failed commit leaves the new file published and may
+	// leave the database outcome unknown.
 	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
 	defer cancel()
-	alertKey := fmt.Sprintf("stationvoice:unrecorded-audio:%d", stationVoice.ID)
 	published := false
-	err = s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
+	err := s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
 		current, err := s.stationVoiceRepo.GetForUpdate(txCtx, stationVoice.ID)
 		if err != nil {
 			return err
@@ -290,12 +396,12 @@ func (s *StationVoiceService) ProcessJingle(ctx context.Context, stationVoice *m
 		if current.StationID != stationVoice.StationID || current.VoiceID != stationVoice.VoiceID {
 			return apperrors.Conflict("stationvoice.pair_changed",
 				"the station-voice moved to another station or voice during the upload",
-				"Upload the jingle again")
+				fmt.Sprintf("Upload the %s again", p.name))
 		}
-		if err := s.stationVoiceRepo.UpdateAudio(txCtx, stationVoice.ID, filename); err != nil {
+		if err := p.record(txCtx, filepath.Base(p.outputPath)); err != nil {
 			return err
 		}
-		if err := os.Rename(convertedPath, outputPath); err != nil {
+		if err := os.Rename(p.convertedPath, p.outputPath); err != nil {
 			return apperrors.Audio("StationVoice", "finalize", err)
 		}
 		published = true
@@ -312,25 +418,25 @@ func (s *StationVoiceService) ProcessJingle(ctx context.Context, stationVoice *m
 			return conflict
 		}
 		if published {
-			err = fmt.Errorf("station-voice %d jingle published to %s but commit failed: %w", stationVoice.ID, outputPath, err)
+			err = fmt.Errorf("station-voice %d %s published to %s but commit failed: %w", stationVoice.ID, p.name, p.outputPath, err)
 			// Report the live file now and per station-voice: on a timeout the
 			// handler logs neither this cause nor an alert, and its database
 			// alert is per route and waits for a threshold.
-			logger.Error("Jingle is live but its database record may be missing",
-				"station_voice_id", stationVoice.ID, "path", outputPath, "error", err)
+			logger.Error("Station-voice audio is live but its database record may be missing",
+				"part", p.name, "station_voice_id", stationVoice.ID, "path", p.outputPath, "error", err)
 			s.alerts.Alert(ctx, notify.Event{
-				Key:     alertKey,
-				Summary: fmt.Sprintf("Station-voice %d jingle is live but its database record may be missing", stationVoice.ID),
-				Details: err.Error() + "\n\nUpload this station-voice's jingle again to record it.",
+				Key:     p.alertKey,
+				Summary: fmt.Sprintf("Station-voice %d %s is live but its database record may be missing", stationVoice.ID, p.name),
+				Details: err.Error() + fmt.Sprintf("\n\nUpload this station-voice's %s again to record it.", p.name),
 			})
 		}
 		return apperrors.TranslateRepoErrorWithID("StationVoice", stationVoice.ID, apperrors.OpUpdate, err)
 	}
-	s.alerts.Resolve(ctx, alertKey,
-		fmt.Sprintf("Station-voice %d jingle recorded again", stationVoice.ID),
-		"A later publication saved the station-voice's jingle file.")
+	s.alerts.Resolve(ctx, p.alertKey,
+		fmt.Sprintf("Station-voice %d %s recorded again", stationVoice.ID, p.name),
+		fmt.Sprintf("A later publication saved the station-voice's %s file.", p.name))
 
-	logger.Info("Processed jingle for station-voice", "station_voice_id", stationVoice.ID, "filename", outputPath)
+	logger.Info("Processed audio for station-voice", "part", p.name, "station_voice_id", stationVoice.ID, "filename", p.outputPath)
 	return nil
 }
 

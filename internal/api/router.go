@@ -12,6 +12,7 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/audio"
 	"github.com/oszuidwest/zwfm-babbel/internal/auth"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/scheduler"
@@ -330,6 +331,21 @@ func registerStationVoiceRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 		})
 	})
 	protected.POST("/station-voices/:id/audio", perm(auth.ResourceVoices, auth.ActionWrite), extendUploadReadDeadline, h.UploadStationVoiceAudio)
+	for _, segment := range []models.Segment{models.SegmentIntro, models.SegmentOutro} {
+		path := "/station-voices/:id/" + string(segment)
+		protected.GET(path, perm(auth.ResourceVoices, auth.ActionRead), func(c *gin.Context) {
+			h.ServeAudio(c, handlers.AudioConfig{
+				TableName:  "station_voice_" + string(segment) + "s",
+				FilePrefix: string(segment),
+			})
+		})
+		protected.POST(path, perm(auth.ResourceVoices, auth.ActionWrite), extendUploadReadDeadline, func(c *gin.Context) {
+			h.UploadStationVoiceSegment(c, segment)
+		})
+		protected.DELETE(path, perm(auth.ResourceVoices, auth.ActionWrite), func(c *gin.Context) {
+			h.DeleteStationVoiceSegment(c, segment)
+		})
+	}
 	protected.POST("/station-voices", perm(auth.ResourceVoices, auth.ActionWrite), h.CreateStationVoice)
 	protected.PUT("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionWrite), h.UpdateStationVoice)
 	protected.DELETE("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionWrite), h.DeleteStationVoice)

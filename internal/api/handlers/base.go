@@ -424,17 +424,6 @@ func errorLevel(errorType string) slog.Level {
 	}
 }
 
-// deferCleanup wraps cleanup to log errors:
-//
-//	defer deferCleanup(cleanup, "audio file")()
-func deferCleanup(cleanup func() error, resourceType string) func() {
-	return func() {
-		if err := cleanup(); err != nil {
-			logger.Error("Failed to cleanup resource", "type", resourceType, "error", err)
-		}
-	}
-}
-
 // actorUserID returns the authenticated user to attribute a change to, or nil.
 func actorUserID(c *gin.Context) *int64 {
 	if id, ok := auth.UserID(c); ok {

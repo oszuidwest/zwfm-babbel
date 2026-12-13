@@ -4,11 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/notify"
+	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
 
 type alertRecorder struct {
@@ -24,52 +25,43 @@ func (a *alertRecorder) Resolve(_ context.Context, key, _, _ string) {
 	a.resolved = append(a.resolved, key)
 }
 
-func TestAddJingleMixWithoutJingleMixesMessagesOnly(t *testing.T) {
+// A missing jingle mixes the messages only and alerts per station, so a
+// readable jingle of another voice resolves the same alert.
+func TestStationVoiceFilesAlertsAndResolvesPerStation(t *testing.T) {
 	alerts := &alertRecorder{}
 	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}}, alerts)
-	voiceID := int64(9)
+	missingVoiceID, availableVoiceID := int64(9), int64(10)
 
-	_, filters := service.addJingleMix(
-		t.Context(), nil, nil, &models.Station{ID: 3}, JingleContext{VoiceID: &voiceID}, 1,
-	)
-	if len(filters) != 1 || filters[0] != "[messages]anull[mixed]" {
+	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, JingleContext{VoiceID: &missingVoiceID})
+	if _, filters := addJingleMix(nil, nil, bed, 1, bedShape{}); len(filters) != 1 || filters[0] != "[messages]anull[mixed]" {
 		t.Fatalf("filters = %v", filters)
 	}
 	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-jingle:station:3" {
 		t.Fatalf("events = %+v", alerts.events)
 	}
+	writeAudioStub(t, utils.JinglePath(service.config, 3, availableVoiceID), 1)
+	alerts.resolved = nil
+	service.stationVoiceFiles(t.Context(), 3, JingleContext{VoiceID: &availableVoiceID})
+
+	if len(alerts.resolved) == 0 || alerts.resolved[0] != alerts.events[0].Key {
+		t.Fatalf("resolved = %v, want the station's jingle alert", alerts.resolved)
+	}
 }
 
-func TestAddJingleMixAlertsWithoutVoice(t *testing.T) {
+func TestStationVoiceFilesAlertsWithoutVoice(t *testing.T) {
 	alerts := &alertRecorder{}
 	service := NewService(&config.Config{}, alerts)
 
-	service.addJingleMix(t.Context(), nil, nil, &models.Station{ID: 3}, JingleContext{}, 1)
+	bed, intro, outro := service.stationVoiceFiles(t.Context(), 3, JingleContext{Intro: true, Outro: true})
+	if bed != "" || intro != "" || outro != "" {
+		t.Fatalf("files = %q, %q, %q, want none without a voice", bed, intro, outro)
+	}
 	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-jingle:station:3" {
 		t.Fatalf("events = %+v", alerts.events)
 	}
 }
 
-func TestAddJingleMixResolvesAcrossVoiceChanges(t *testing.T) {
-	processedPath := t.TempDir()
-	alerts := &alertRecorder{}
-	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}}, alerts)
-	missingVoiceID, availableVoiceID := int64(9), int64(10)
-	station := &models.Station{ID: 3}
-
-	service.addJingleMix(t.Context(), nil, nil, station, JingleContext{VoiceID: &missingVoiceID}, 1)
-	availablePath := filepath.Join(processedPath, "station_3_voice_10_jingle.wav")
-	if err := os.WriteFile(availablePath, []byte("jingle"), 0o600); err != nil {
-		t.Fatalf("write jingle: %v", err)
-	}
-	service.addJingleMix(t.Context(), nil, nil, station, JingleContext{VoiceID: &availableVoiceID}, 1)
-
-	if len(alerts.resolved) != 1 || alerts.resolved[0] != "bulletin:missing-jingle:station:3" {
-		t.Fatalf("resolved = %v, want stable station jingle key", alerts.resolved)
-	}
-}
-
-func TestAddJingleMixRejectsNonRegularJingle(t *testing.T) {
+func TestStationVoiceFilesRejectsNonRegularJingle(t *testing.T) {
 	processedPath := t.TempDir()
 	alerts := &alertRecorder{}
 	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}}, alerts)
@@ -79,20 +71,15 @@ func TestAddJingleMixRejectsNonRegularJingle(t *testing.T) {
 		t.Fatalf("create jingle directory: %v", err)
 	}
 
-	args, filters := service.addJingleMix(
-		t.Context(), nil, nil, &models.Station{ID: 3}, JingleContext{VoiceID: &voiceID}, 1,
-	)
+	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, JingleContext{VoiceID: &voiceID})
 
-	if len(args) != 0 {
-		t.Fatalf("args = %v, want no jingle input", args)
-	}
-	if len(filters) != 1 || filters[0] != "[messages]anull[mixed]" {
-		t.Fatalf("filters = %v", filters)
+	if bed != "" {
+		t.Fatalf("bed = %q, want no jingle", bed)
 	}
 	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-jingle:station:3" {
 		t.Fatalf("events = %+v", alerts.events)
 	}
-	if len(alerts.resolved) != 0 {
-		t.Fatalf("resolved = %v, want no recovery", alerts.resolved)
+	if slices.Contains(alerts.resolved, alerts.events[0].Key) {
+		t.Fatalf("resolved = %v, want the jingle alert kept", alerts.resolved)
 	}
 }

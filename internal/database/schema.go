@@ -22,7 +22,20 @@ type migration struct {
 // Each statement runs on its own, and MySQL commits a schema change at once.
 // A step that fails halfway stays half applied and recorded as -version,
 // which stops the next start until someone completes it by hand.
-var migrations = []migration{}
+var migrations = []migration{
+	{2, []string{
+		// A spoken intro and outro per station-voice, and the bed options
+		// that shape how the jingle ends. The defaults keep every bulletin
+		// as it was.
+		`ALTER TABLE station_voices
+    ADD COLUMN intro_file VARCHAR(255) NOT NULL DEFAULT '' AFTER audio_file,
+    ADD COLUMN intro_duration_seconds DECIMAL(8,2) NULL AFTER intro_file,
+    ADD COLUMN outro_file VARCHAR(255) NOT NULL DEFAULT '' AFTER intro_duration_seconds,
+    ADD COLUMN outro_duration_seconds DECIMAL(8,2) NULL AFTER outro_file,
+    ADD COLUMN bed_loop BOOLEAN NOT NULL DEFAULT FALSE AFTER mix_point,
+    ADD COLUMN bed_fade_out DECIMAL(5,2) NOT NULL DEFAULT 0.0 AFTER bed_loop`,
+	}},
+}
 
 // baseSchema creates the schema of Babbel 1.1 in an empty database.
 var baseSchema = []string{

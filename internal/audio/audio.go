@@ -103,11 +103,20 @@ func (l loudnormStats) tooQuiet() bool {
 	return l.Integrated < minStoryLoudnessLUFS
 }
 
-// JingleContext keeps the jingle and mix point stable across story shuffling.
+// JingleContext keeps the jingle, mix point and the station-voice's spoken
+// segments stable across story shuffling. Intro and Outro report whether the
+// station-voice has them; the bed options are those of models.StationVoice.
 type JingleContext struct {
-	VoiceID  *int64
-	MixPoint float64
+	VoiceID      *int64
+	MixPoint     float64
+	Intro, Outro bool
+	BedLoop      bool
+	BedFadeOut   float64
 }
+
+// bulletinSampleRate is the sample rate of converted jingles and of the
+// bulletin, which aloop counts its loop in.
+const bulletinSampleRate = 48000
 
 // Service runs FFmpeg operations using configured storage paths and binaries.
 type Service struct {
@@ -162,7 +171,7 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 	if err := s.convertToWAV(ctx, inputPath, outputPath, Mono, storyNormalizationFilter(prefix, stats)); err != nil {
 		return 0, err
 	}
-	duration, err := s.Duration(ctx, outputPath)
+	duration, err := s.wavLength(ctx, outputPath)
 	if err != nil {
 		return 0, err
 	}
@@ -267,7 +276,7 @@ func (s *Service) convertToWAV(
 		args = append(args, "-af", audioFilter)
 	}
 	args = append(args,
-		"-ar", "48000",
+		"-ar", strconv.Itoa(bulletinSampleRate),
 		"-ac", strconv.Itoa(int(channels)),
 		"-acodec", "pcm_s16le",
 		"-y", outputPath,
@@ -388,7 +397,9 @@ func (s *Service) Duration(ctx context.Context, filePath string) (float64, error
 	return duration, nil
 }
 
-// CreateBulletin mixes stories with the selected jingle into outputPath.
+// CreateBulletin mixes stories with the selected jingle into outputPath and
+// returns the length of the rendered file in seconds, so stored story
+// durations cannot make the recorded length wrong.
 // Two-pass normalization preserves the stereo mix's voice-to-bed balance.
 func (s *Service) CreateBulletin(
 	ctx context.Context,
@@ -396,57 +407,197 @@ func (s *Service) CreateBulletin(
 	stories []repository.BulletinStoryData,
 	jingle JingleContext,
 	outputPath string,
-) error {
+) (float64, error) {
 	if len(stories) == 0 {
-		return fmt.Errorf("no stories to create bulletin")
+		return 0, fmt.Errorf("no stories to create bulletin")
 	}
 
-	inputs, filters := s.buildBulletinMix(ctx, station, stories, jingle)
+	inputs, filters, err := s.buildBulletinMix(ctx, station, stories, jingle)
+	if err != nil {
+		return 0, err
+	}
 
 	stats, err := s.measureLoudnessWithArgs(ctx, bulletinArgs(inputs, filters, loudnessMeasurementFilter)...)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	args := append(bulletinArgs(inputs, filters, bulletinNormalizationFilter(stats)),
 		"-ac", strconv.Itoa(int(Stereo)),
-		"-ar", "48000",
+		"-ar", strconv.Itoa(bulletinSampleRate),
 		"-y", outputPath)
 
-	return s.executeFFmpegCommand(ctx, args)
+	if err := s.executeFFmpegCommand(ctx, args); err != nil {
+		return 0, err
+	}
+	return s.wavLength(ctx, outputPath)
 }
 
 // buildBulletinMix constructs the FFmpeg inputs and filter graph that produce
-// the unnormalized [mixed] stream: stories in playback order with the
-// configured pauses, concatenated and delayed to a positive mix point.
+// the unnormalized [mixed] stream: the intro, the stories in playback order
+// and the outro with the configured pauses, concatenated and delayed to a
+// positive mix point. A fade-out tail adds silence after the spoken audio, so
+// the bed can play on while it fades.
 func (s *Service) buildBulletinMix(
 	ctx context.Context,
 	station *models.Station,
 	stories []repository.BulletinStoryData,
 	jingle JingleContext,
-) ([]string, []string) {
+) ([]string, []string, error) {
+	bedPath, introPath, outroPath := s.stationVoiceFiles(ctx, station.ID, jingle)
+	paths := make([]string, 0, len(stories)+2)
+	if introPath != "" {
+		paths = append(paths, introPath)
+	}
+	for _, story := range stories {
+		paths = append(paths, utils.StoryPath(s.config, story.ID))
+	}
+	if outroPath != "" {
+		paths = append(paths, outroPath)
+	}
+
+	pauseMs := max(0, int(station.PauseSeconds*1000))
+	mixMs := max(0, int(jingle.MixPoint*1000))
+
 	var inputs, filters []string
 	var concatInputs strings.Builder
-	for i, story := range stories {
-		inputs = append(inputs, "-i", utils.StoryPath(s.config, story.ID))
+	for i, path := range paths {
+		inputs = append(inputs, "-i", path)
 
-		if station.PauseSeconds > 0 && i < len(stories)-1 {
-			padMs := int(station.PauseSeconds * 1000)
-			filters = append(filters, fmt.Sprintf("[%d:a]apad=pad_dur=%dms[padded%d]", i, padMs, i))
+		if pauseMs > 0 && i < len(paths)-1 {
+			filters = append(filters, fmt.Sprintf("[%d:a]apad=pad_dur=%dms[padded%d]", i, pauseMs, i))
 		} else {
 			filters = append(filters, fmt.Sprintf("[%d:a]anull[padded%d]", i, i))
 		}
 		fmt.Fprintf(&concatInputs, "[padded%d]", i)
 	}
-	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=0:a=1[concat_messages]", concatInputs.String(), len(stories)))
+	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=0:a=1[concat_messages]", concatInputs.String(), len(paths)))
 
-	if jingle.MixPoint > 0 {
-		filters = append(filters, fmt.Sprintf("[concat_messages]adelay=%d[messages]", int(jingle.MixPoint*1000)))
-	} else {
-		filters = append(filters, "[concat_messages]anull[messages]")
+	shape, err := s.shapeBed(ctx, jingle, bedPath, paths, pauseMs, mixMs)
+	if err != nil {
+		return nil, nil, err
 	}
 
-	return s.addJingleMix(ctx, inputs, filters, station, jingle, len(stories))
+	var timing []string
+	if mixMs > 0 {
+		timing = append(timing, fmt.Sprintf("adelay=%d", mixMs))
+	}
+	if shape.tail > 0 {
+		timing = append(timing, fmt.Sprintf("apad=pad_dur=%dms", int(math.Round(shape.tail*1000))))
+	}
+	if len(timing) == 0 {
+		timing = append(timing, "anull")
+	}
+	filters = append(filters, "[concat_messages]"+strings.Join(timing, ",")+"[messages]")
+
+	inputs, filters = addJingleMix(inputs, filters, bedPath, len(paths), shape)
+	return inputs, filters, nil
+}
+
+// stationVoiceFiles returns the paths of jingle's bed, intro and outro that
+// the bulletin plays, empty for each it plays without. A part the
+// station-voice has but whose file is not a readable regular file raises an
+// alert; a readable file or an unset segment resolves it.
+func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle JingleContext) (bed, intro, outro string) {
+	if jingle.VoiceID == nil {
+		logger.Debug("No voice ID in jingle context, generating bulletin without bed")
+		s.alerts.Alert(ctx, notify.Event{
+			Key:     fmt.Sprintf("bulletin:missing-jingle:station:%d", stationID),
+			Summary: fmt.Sprintf("Bulletin for station %d has no jingle voice", stationID),
+			Details: "The bulletin was generated without a jingle because its selected story has no voice.",
+		})
+		return "", "", ""
+	}
+	voiceID := *jingle.VoiceID
+	usable := func(part, path string, set bool) string {
+		alertKey := fmt.Sprintf("bulletin:missing-%s:station:%d", part, stationID)
+		title := strings.ToUpper(part[:1]) + part[1:]
+		if !set {
+			path = ""
+		} else if err := validateStationVoiceFile(path); err != nil {
+			if part == "jingle" && errors.Is(err, os.ErrNotExist) {
+				logger.Debug("Station-voice file not found, generating bulletin without it", "part", part, "path", path)
+			} else {
+				logger.Warn("Station-voice file is not usable", "part", part, "path", path, "error", err)
+			}
+			s.alerts.Alert(ctx, notify.Event{
+				Key:     alertKey,
+				Summary: fmt.Sprintf("%s missing for station %d", title, stationID),
+				Details: fmt.Sprintf("Voice %d has no readable %s at %s: %v. The bulletin was generated without it.", voiceID, part, path, err),
+			})
+			return ""
+		}
+		s.alerts.Resolve(ctx, alertKey, fmt.Sprintf("%s no longer missing for station %d", title, stationID),
+			fmt.Sprintf("The %s for voice %d is readable again or no longer set.", part, voiceID))
+		return path
+	}
+
+	return usable("jingle", utils.JinglePath(s.config, stationID, voiceID), true),
+		usable(string(models.SegmentIntro), utils.SegmentPath(s.config, stationID, voiceID, models.SegmentIntro), jingle.Intro),
+		usable(string(models.SegmentOutro), utils.SegmentPath(s.config, stationID, voiceID, models.SegmentOutro), jingle.Outro)
+}
+
+// bedShape is how a looping or fading jingle plays under the spoken audio.
+// The zero value plays the jingle once and cuts it with the spoken audio.
+type bedShape struct {
+	// loopFrom is where the repeated part of the jingle starts, in seconds,
+	// and loopSamples its length; zero samples means no loop.
+	loopFrom    float64
+	loopSamples int64
+	// fadeStart is the end of the spoken audio, in seconds, and tail how long
+	// the bed fades out after it.
+	fadeStart float64
+	tail      float64
+}
+
+// shapeBed works out the loop and fade-out from the real lengths of the bed
+// and the spoken files, since stored durations can be zero or stale. A loop
+// repeats the bed from the mix point, so whatever plays before the voice
+// starts is heard once. Without a loop, the tail ends where the bed ends, so a
+// short jingle leaves no silence after the spoken audio. Without a bed there
+// is nothing to shape.
+func (s *Service) shapeBed(
+	ctx context.Context,
+	jingle JingleContext,
+	bedPath string,
+	paths []string,
+	pauseMs, mixMs int,
+) (bedShape, error) {
+	var shape bedShape
+	if bedPath == "" || !jingle.BedLoop && jingle.BedFadeOut <= 0 {
+		return shape, nil
+	}
+	bedSeconds, err := s.wavLength(ctx, bedPath)
+	if err != nil {
+		return shape, fmt.Errorf("probe jingle %s: %w", bedPath, err)
+	}
+
+	mix := float64(mixMs) / 1000
+	if jingle.BedLoop && bedSeconds > mix {
+		shape.loopFrom = mix
+		shape.loopSamples = int64(math.Round((bedSeconds - mix) * bulletinSampleRate))
+	}
+	if jingle.BedFadeOut <= 0 {
+		return shape, nil
+	}
+
+	speechEnd := mix + float64(pauseMs*(len(paths)-1))/1000
+	for _, path := range paths {
+		seconds, err := s.wavLength(ctx, path)
+		if err != nil {
+			return shape, fmt.Errorf("probe %s: %w", path, err)
+		}
+		speechEnd += seconds
+	}
+	tail := jingle.BedFadeOut
+	if shape.loopSamples == 0 {
+		tail = min(tail, bedSeconds-speechEnd)
+	}
+	// Skip fade tails shorter than one millisecond.
+	if tail >= 0.001 {
+		shape.fadeStart, shape.tail = speechEnd, tail
+	}
+	return shape, nil
 }
 
 // bulletinArgs completes the mix graph with outFilter on [mixed] so both
@@ -456,78 +607,62 @@ func bulletinArgs(inputs, filters []string, outFilter string) []string {
 	return slices.Concat(inputs, []string{"-filter_complex", graph, "-map", "[out]"})
 }
 
-// addJingleMix adds the optional bed, reports availability, and labels the
-// result for final loudness normalization.
-func (s *Service) addJingleMix(
-	ctx context.Context,
-	args, filters []string,
-	station *models.Station,
-	jingle JingleContext,
-	storyCount int,
-) ([]string, []string) {
-	alertKey := fmt.Sprintf("bulletin:missing-jingle:station:%d", station.ID)
-	if jingle.VoiceID == nil {
-		logger.Debug("No voice ID in jingle context, generating bulletin without bed")
-		s.alerts.Alert(ctx, notify.Event{
-			Key:     alertKey,
-			Summary: fmt.Sprintf("Bulletin for station %d has no jingle voice", station.ID),
-			Details: "The bulletin was generated without a jingle because its selected story has no voice.",
-		})
-		filters = append(filters, "[messages]anull[mixed]")
-		return args, filters
+// addJingleMix adds the bed at bedPath, if any, as input inputCount, plays it
+// as shape says, and labels the result for final loudness normalization.
+func addJingleMix(args, filters []string, bedPath string, inputCount int, shape bedShape) ([]string, []string) {
+	if bedPath == "" {
+		return args, append(filters, "[messages]anull[mixed]")
 	}
 
-	jinglePath := utils.JinglePath(s.config, station.ID, *jingle.VoiceID)
-
-	if err := validateJingleFile(jinglePath); err != nil {
-		if os.IsNotExist(err) {
-			logger.Debug("Jingle file not found, generating bulletin without bed", "path", jinglePath)
-		} else {
-			logger.Warn("Jingle file is not usable", "path", jinglePath, "error", err)
-		}
-		s.alerts.Alert(ctx, notify.Event{
-			Key:     alertKey,
-			Summary: fmt.Sprintf("Jingle missing for station %d", station.ID),
-			Details: fmt.Sprintf("Voice %d has no readable jingle at %s: %v. The bulletin was generated without a bed.", *jingle.VoiceID, jinglePath, err),
-		})
-		filters = append(filters, "[messages]anull[mixed]")
-	} else {
-		s.alerts.Resolve(ctx, alertKey, fmt.Sprintf("Jingle available again for station %d", station.ID),
-			fmt.Sprintf("The jingle for voice %d is readable again.", *jingle.VoiceID))
-		args = append(args, "-i", jinglePath)
-		// Upmix only the stories to preserve the jingle's stereo image.
+	args = append(args, "-i", bedPath)
+	bed := fmt.Sprintf("[%d:a]", inputCount)
+	// Upmix only the spoken track to preserve the jingle's stereo image.
+	filters = append(filters, "[messages]aformat=channel_layouts=stereo[messages_stereo]")
+	if shape.loopSamples > 0 {
+		// The part before the mix point plays once; the rest repeats. The mix
+		// ends with the spoken track and its fade tail, so the endless loop
+		// stops there.
 		filters = append(filters,
-			"[messages]aformat=channel_layouts=stereo[messages_stereo]",
-			fmt.Sprintf("[messages_stereo][%d:a]amix=inputs=2:duration=first:dropout_transition=0[mixed]", storyCount))
+			fmt.Sprintf("%sasplit=2[bed_once][bed_rest]", bed),
+			fmt.Sprintf("[bed_once]atrim=end=%.3f[bed_head]", shape.loopFrom),
+			fmt.Sprintf("[bed_rest]atrim=start=%.3f,asetpts=PTS-STARTPTS,aloop=loop=-1:size=%d[bed_body]",
+				shape.loopFrom, shape.loopSamples),
+			"[bed_head][bed_body]concat=n=2:v=0:a=1[bed_looped]")
+		bed = "[bed_looped]"
 	}
-
+	if shape.tail > 0 {
+		filters = append(filters, fmt.Sprintf("%safade=t=out:st=%.3f:d=%.3f[bed]", bed, shape.fadeStart, shape.tail))
+		bed = "[bed]"
+	}
+	filters = append(filters,
+		fmt.Sprintf("[messages_stereo]%samix=inputs=2:duration=first:dropout_transition=0[mixed]", bed))
 	return args, filters
 }
 
-// validateJingleFile checks that path is a readable regular file.
-func validateJingleFile(path string) error {
+// validateStationVoiceFile checks that path is a readable regular file.
+func validateStationVoiceFile(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("jingle path is not a regular file")
+		return fmt.Errorf("path is not a regular file")
 	}
 
 	file, err := os.Open(path) //nolint:gosec // Path is built internally from the configured storage root and numeric IDs.
 	if err != nil {
-		return fmt.Errorf("open jingle file: %w", err)
+		return fmt.Errorf("open file: %w", err)
 	}
 	openedInfo, statErr := file.Stat()
 	closeErr := file.Close()
 	if statErr != nil {
-		return fmt.Errorf("stat opened jingle file: %w", statErr)
+		return fmt.Errorf("stat opened file: %w", statErr)
 	}
 	if closeErr != nil {
-		return fmt.Errorf("close jingle file: %w", closeErr)
+		return fmt.Errorf("close file: %w", closeErr)
 	}
 	if !openedInfo.Mode().IsRegular() {
-		return fmt.Errorf("opened jingle path is not a regular file")
+		return fmt.Errorf("opened path is not a regular file")
 	}
 	return nil
 }

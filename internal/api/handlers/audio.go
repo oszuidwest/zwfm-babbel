@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,15 +13,18 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
 
-// AudioConfig maps an audio endpoint to the database table and storage
-// directory that contain its WAV file. All audio-bearing tables store the
-// filename in the audio_file column keyed by id.
+// AudioConfig maps an audio endpoint to the stored filename and storage
+// directory of its WAV file.
 type AudioConfig struct {
+	// TableName names the audio source the repository allows: a table, or
+	// station_voice_intros and station_voice_outros for those columns of
+	// station_voices.
 	TableName  string
 	FilePrefix string
 	// FromOutput selects the bulletin output directory; the default is the
@@ -200,7 +204,7 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	if !ok {
 		return
 	}
-	defer deferCleanup(cleanup, "audio file")()
+	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
 
 	if err := h.storySvc.ProcessAudio(c.Request.Context(), id, tempPath, actorUserID(c)); err != nil {
 		handleServiceError(c, err, "Story")
@@ -211,9 +215,24 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 }
 
 // UploadStationVoiceAudio validates and converts a station-voice jingle.
-// The current relationship supplies the station and voice IDs used for the
-// canonical output filename.
 func (h *Handlers) UploadStationVoiceAudio(c *gin.Context) {
+	h.uploadStationVoiceFile(c, "jingle", h.stationVoiceSvc.ProcessJingle)
+}
+
+// UploadStationVoiceSegment validates and converts a station-voice intro or
+// outro, sent in the form field named after segment.
+func (h *Handlers) UploadStationVoiceSegment(c *gin.Context, segment models.Segment) {
+	h.uploadStationVoiceFile(c, string(segment), func(ctx context.Context, stationVoice *models.StationVoice, tempPath string) error {
+		return h.stationVoiceSvc.ProcessSegment(ctx, stationVoice, segment, tempPath)
+	})
+}
+
+// uploadStationVoiceFile saves the upload in field and hands it to process
+// with the current relationship, which supplies the station and voice IDs of
+// the canonical output filename.
+func (h *Handlers) uploadStationVoiceFile(c *gin.Context, field string,
+	process func(context.Context, *models.StationVoice, string) error,
+) {
 	id, ok := utils.IDParam(c)
 	if !ok {
 		return
@@ -225,16 +244,18 @@ func (h *Handlers) UploadStationVoiceAudio(c *gin.Context) {
 		return
 	}
 
-	tempPath, cleanup, ok := utils.SaveAudioUpload(c, h.config.Audio.TempPath, "jingle", fmt.Sprintf("station_%d_voice_%d", stationVoice.StationID, stationVoice.VoiceID))
+	tempPath, cleanup, ok := utils.SaveAudioUpload(c, h.config.Audio.TempPath, field,
+		fmt.Sprintf("station_%d_voice_%d_%s", stationVoice.StationID, stationVoice.VoiceID, field))
 	if !ok {
 		return
 	}
-	defer deferCleanup(cleanup, "jingle file")()
+	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
 
-	if err := h.stationVoiceSvc.ProcessJingle(c.Request.Context(), stationVoice, tempPath); err != nil {
-		handleServiceError(c, err, "Jingle processing")
+	title := strings.ToUpper(field[:1]) + field[1:]
+	if err := process(c.Request.Context(), stationVoice, tempPath); err != nil {
+		handleServiceError(c, err, title+" processing")
 		return
 	}
 
-	utils.CreatedWithMessage(c, "Jingle uploaded successfully")
+	utils.CreatedWithMessage(c, title+" uploaded successfully")
 }

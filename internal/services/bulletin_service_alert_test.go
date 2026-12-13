@@ -54,8 +54,8 @@ func TestBulletinServiceAlertsForMultipleVoicesRegardlessOfFirstStory(t *testing
 func TestPrepareStoriesForPlaybackCapturesJingleBeforeShuffle(t *testing.T) {
 	voiceID := int64(11)
 	stories := []repository.BulletinStoryData{
-		{ID: 1, VoiceID: &voiceID, MixPoint: 5},
-		{ID: 2, MixPoint: 0.5},
+		{ID: 1, VoiceID: &voiceID, MixPoint: 5, IntroFile: "intro.wav", BedLoop: true, BedFadeOut: 2},
+		{ID: 2, VoiceID: new(int64(22)), MixPoint: 0.5, OutroFile: "outro.wav"},
 	}
 
 	jingle := prepareStoriesForPlayback(stories, func(n int, swap func(int, int)) {
@@ -65,8 +65,9 @@ func TestPrepareStoriesForPlaybackCapturesJingleBeforeShuffle(t *testing.T) {
 		swap(0, 1)
 	})
 
-	if jingle.VoiceID != &voiceID || jingle.MixPoint != 5 {
-		t.Fatalf("jingle = %+v, want first story voice and mix point", jingle)
+	// The first story's station-voice decides, also for the outro.
+	if jingle.VoiceID != &voiceID || jingle.MixPoint != 5 || !jingle.Intro || jingle.Outro || !jingle.BedLoop || jingle.BedFadeOut != 2 {
+		t.Fatalf("jingle = %+v, want the first story's voice, mix point, intro and bed options", jingle)
 	}
 	if stories[0].ID != 2 || stories[1].ID != 1 {
 		t.Fatalf("stories = %+v, want injected shuffle to change playback order", stories)

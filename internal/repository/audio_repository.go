@@ -11,7 +11,7 @@ import (
 // This provides a safe way to look up file paths from various tables
 // without exposing raw SQL to handlers.
 type AudioRepository interface {
-	// GetFilePath returns the stored audio filename from an allowed table, or
+	// GetFilePath returns the stored audio filename from an allowed source, or
 	// ErrNotFound when the row has no servable audio.
 	GetFilePath(ctx context.Context, tableName string, id int64) (string, error)
 }
@@ -26,32 +26,38 @@ func NewAudioRepository(db *gorm.DB) AudioRepository {
 	return &audioRepository{db: db}
 }
 
-// allowedTables defines which tables can be queried for audio files and the
-// extra condition under which a row's audio is still served. This whitelist
-// prevents SQL injection via table names; every audio-bearing table stores its
-// filename in the audio_file column keyed by id.
-var allowedTables = map[string]string{
-	"stories":        "",                       // Soft-deleted stories keep trash previews.
-	"bulletins":      "file_purged_at IS NULL", // A purge keeps audio_file.
-	"station_voices": "",
+// audioSource names the table and column of a stored audio filename, and the
+// extra condition under which a row's audio is still served.
+type audioSource struct {
+	table, column, scope string
+}
+
+// allowedTables maps the sources that can be queried for audio files. This
+// whitelist prevents SQL injection via table and column names.
+var allowedTables = map[string]audioSource{
+	"stories":              {table: "stories", column: "audio_file"},                                    // Soft-deleted stories keep trash previews.
+	"bulletins":            {table: "bulletins", column: "audio_file", scope: "file_purged_at IS NULL"}, // A purge keeps audio_file.
+	"station_voices":       {table: "station_voices", column: "audio_file"},
+	"station_voice_intros": {table: "station_voices", column: "intro_file"},
+	"station_voice_outros": {table: "station_voices", column: "outro_file"},
 }
 
 // GetFilePath returns the stored audio filename for id.
-// The table name must be present in allowedTables because GORM cannot
+// The source name must be present in allowedTables because GORM cannot
 // parameterize SQL identifiers.
 func (r *audioRepository) GetFilePath(ctx context.Context, tableName string, id int64) (string, error) {
-	scope, ok := allowedTables[tableName]
+	source, ok := allowedTables[tableName]
 	if !ok {
 		return "", fmt.Errorf("table %s is not allowed for audio lookups", tableName)
 	}
 
 	var filePath *string
 	query := r.db.WithContext(ctx).
-		Table(tableName).
-		Select("audio_file").
+		Table(source.table).
+		Select(source.column).
 		Where("id = ?", id)
-	if scope != "" {
-		query = query.Where(scope)
+	if source.scope != "" {
+		query = query.Where(source.scope)
 	}
 	err := query.Scan(&filePath).Error
 

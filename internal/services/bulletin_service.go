@@ -127,7 +127,7 @@ func (s *BulletinService) create(
 
 	jingle := prepareStoriesForPlayback(stories, rand.Shuffle)
 
-	bulletinPath, err := s.generateBulletinAudio(ctx, station, stories, jingle)
+	bulletinPath, totalDuration, err := s.generateBulletinAudio(ctx, station, stories, jingle)
 	if err != nil {
 		s.reportGeneration(ctx, stationID, err)
 		return 0, err
@@ -137,7 +137,6 @@ func (s *BulletinService) create(
 	if fi, err := os.Stat(bulletinPath); err == nil {
 		fileSize = fi.Size()
 	}
-	totalDuration := s.calculateBulletinDuration(station, stories, jingle.MixPoint)
 
 	return s.saveBulletinToDatabase(ctx, saveBulletinParams{
 		StationID:    stationID,
@@ -151,9 +150,14 @@ func (s *BulletinService) create(
 // prepareStoriesForPlayback keeps the highest-priority story's jingle while
 // shuffling playback, so breaking stories have no fixed on-air position.
 func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle func(int, func(int, int))) audio.JingleContext {
+	first := stories[0]
 	jingle := audio.JingleContext{
-		VoiceID:  stories[0].VoiceID,
-		MixPoint: stories[0].MixPoint,
+		VoiceID:    first.VoiceID,
+		MixPoint:   first.MixPoint,
+		Intro:      first.IntroFile != "",
+		Outro:      first.OutroFile != "",
+		BedLoop:    first.BedLoop,
+		BedFadeOut: first.BedFadeOut,
 	}
 	shuffle(len(stories), func(i, j int) {
 		stories[i], stories[j] = stories[j], stories[i]
@@ -162,13 +166,14 @@ func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle f
 }
 
 // generateBulletinAudio renders to a temporary file and publishes the completed
-// WAV by renaming it, so readers cannot open a partially rendered bulletin.
+// WAV by renaming it, so readers cannot open a partially rendered bulletin. It
+// returns the path and the rendered length in seconds.
 func (s *BulletinService) generateBulletinAudio(
 	ctx context.Context,
 	station *models.Station,
 	stories []repository.BulletinStoryData,
 	jingle audio.JingleContext,
-) (string, error) {
+) (string, float64, error) {
 	timestamp := time.Now()
 	bulletinPath := utils.GenerateBulletinPaths(s.config, station.ID, timestamp)
 	temporaryPath := bulletinPath + ".tmp.wav"
@@ -178,36 +183,15 @@ func (s *BulletinService) generateBulletinAudio(
 		}
 	}()
 
-	if err := s.audioSvc.CreateBulletin(ctx, station, stories, jingle, temporaryPath); err != nil {
-		return "", apperrors.Audio("Bulletin", "generate", err)
+	duration, err := s.audioSvc.CreateBulletin(ctx, station, stories, jingle, temporaryPath)
+	if err != nil {
+		return "", 0, apperrors.Audio("Bulletin", "generate", err)
 	}
 	if err := os.Rename(temporaryPath, bulletinPath); err != nil {
-		return "", apperrors.Audio("Bulletin", "publish", err)
+		return "", 0, apperrors.Audio("Bulletin", "publish", err)
 	}
 
-	return bulletinPath, nil
-}
-
-// calculateBulletinDuration mirrors FFmpeg timing.
-func (s *BulletinService) calculateBulletinDuration(
-	station *models.Station, stories []repository.BulletinStoryData, mixPoint float64,
-) float64 {
-	var storiesDuration float64
-	for _, story := range stories {
-		if story.DurationSeconds != nil {
-			storiesDuration += *story.DurationSeconds
-		}
-	}
-
-	if station.PauseSeconds > 0 && len(stories) > 1 {
-		storiesDuration += station.PauseSeconds * float64(len(stories)-1)
-	}
-
-	if mixPoint > 0 {
-		return storiesDuration + mixPoint
-	}
-
-	return storiesDuration
+	return bulletinPath, duration, nil
 }
 
 type saveBulletinParams struct {
@@ -420,7 +404,7 @@ func (s *BulletinService) reportVoiceConsistency(
 	s.alerts.Alert(ctx, notify.Event{
 		Key:     key,
 		Summary: fmt.Sprintf("Multiple voices selected for station %d", stationID),
-		Details: fmt.Sprintf("Selected stories use voice IDs %v; the bulletin jingle is based on the first story.", voiceIDs),
+		Details: fmt.Sprintf("Selected stories use voice IDs %v; the highest-priority story selects the jingle, intro and outro before playback is shuffled.", voiceIDs),
 	})
 }
 

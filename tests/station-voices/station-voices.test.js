@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { execFileSync } = require('child_process');
 const stationVoicesSchema = require('../lib/schemas/station-voices.schema');
 const { generateCrudTests, generateQueryTests, generateValidationTests } = require('../lib/generators');
 const { createMySQLExecutor } = require('../lib/MySQLHelper');
@@ -11,6 +12,11 @@ describe('Station-Voices', () => {
       station_id: station.id,
       voice_id: voice.id
     };
+  };
+
+  const newStationVoice = async (mixPoint = 1.0) => {
+    const { station_id, voice_id } = await createDependencies();
+    return global.helpers.createStationVoice(global.resources, station_id, voice_id, mixPoint);
   };
 
   // Every two sortable fields order some pair of fixtures oppositely, so a
@@ -69,44 +75,11 @@ describe('Station-Voices', () => {
   });
 
   describe('Station-Voice Audio', () => {
-    const testAudio = '/tmp/test_jingle.wav';
-
-    beforeAll(() => {
-      global.helpers.createTestAudioFile(testAudio, 1);
-    });
-
-    afterAll(() => {
-      global.helpers.cleanupTempFile(testAudio);
-    });
-
-    test('when uploading jingle, then attached', async () => {
-      const station = await global.helpers.createStation(global.resources, 'AudioTestStation');
-      const voice = await global.helpers.createVoice(global.resources, 'AudioTestVoice');
-      const response = await global.api.apiCall('POST', '/station-voices', {
-        station_id: station.id,
-        voice_id: voice.id,
-        mix_point: 1.5
-      });
-      expect(response.status).toBe(201);
-      global.resources.track('stationVoices', response.data.id);
-
-      const uploadResponse = await global.api.uploadFile(
-        `/station-voices/${response.data.id}/audio`,
-        {},
-        testAudio,
-        'jingle'
-      );
-
-      expect(uploadResponse.status).toBe(201);
-    });
-
     test('when uploading a file that is not audio, then returns 422 undecodable_audio', async () => {
       const notAudio = `${global.helpers.uniqueName('/tmp/test_jingle_not_audio')}.mp3`;
       try {
         fs.writeFileSync(notAudio, 'this is not audio\n');
-        const station = await global.helpers.createStation(global.resources, 'NotAudioStation');
-        const voice = await global.helpers.createVoice(global.resources, 'NotAudioVoice');
-        const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id, 1.5);
+        const stationVoice = await newStationVoice(1.5);
 
         const uploadResponse = await global.api.uploadFile(
           `/station-voices/${stationVoice.id}/audio`,
@@ -125,22 +98,15 @@ describe('Station-Voices', () => {
     });
 
     test('when fetching, then audio fields present', async () => {
-      const station = await global.helpers.createStation(global.resources, 'AudioFieldsStation');
-      const voice = await global.helpers.createVoice(global.resources, 'AudioFieldsVoice');
-      const response = await global.api.apiCall('POST', '/station-voices', {
-        station_id: station.id,
-        voice_id: voice.id,
-        mix_point: 2.0
-      });
-      expect(response.status).toBe(201);
-      global.resources.track('stationVoices', response.data.id);
+      const stationVoice = await newStationVoice(2.0);
 
-      const getResponse = await global.api.apiCall('GET', `/station-voices/${response.data.id}`);
+      const getResponse = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
 
       expect(getResponse.status).toBe(200);
       expect(getResponse.data).toHaveProperty('audio_url');
       expect(typeof getResponse.data.audio_url).toBe('string');
       expect(getResponse.data).toHaveProperty('audio_file');
+      expect(getResponse.data).toMatchObject({ bed_loop: false, bed_fade_out: 0 });
     });
 
     test('when filtering has_audio, then partitions by jingle presence', async () => {
@@ -149,42 +115,22 @@ describe('Station-Voices', () => {
       const voiceWith = await global.helpers.createVoice(global.resources, 'HasAudioFilterVoice1');
       const voiceWithout = await global.helpers.createVoice(global.resources, 'HasAudioFilterVoice2');
 
-      const withJingle = await global.api.apiCall('POST', '/station-voices', {
-        station_id: station.id,
-        voice_id: voiceWith.id,
-        mix_point: 1.0
-      });
-      const withoutJingle = await global.api.apiCall('POST', '/station-voices', {
-        station_id: station.id,
-        voice_id: voiceWithout.id,
-        mix_point: 1.0
-      });
-      expect(withJingle.status).toBe(201);
-      expect(withoutJingle.status).toBe(201);
-      global.resources.track('stationVoices', withJingle.data.id);
-      global.resources.track('stationVoices', withoutJingle.data.id);
-
-      const uploadResponse = await global.api.uploadFile(
-        `/station-voices/${withJingle.data.id}/audio`,
-        {},
-        testAudio,
-        'jingle'
-      );
-      expect(uploadResponse.status).toBe(201);
+      const withJingle = await global.helpers.createStationVoiceWithJingle(global.resources, station.id, voiceWith.id, 1.0);
+      const withoutJingle = await global.helpers.createStationVoice(global.resources, station.id, voiceWithout.id, 1.0);
 
       const withResponse = await global.api.apiCall(
         'GET',
         `/station-voices?filter[station_id]=${station.id}&filter[has_audio]=true`
       );
       expect(withResponse.status).toBe(200);
-      expect(withResponse.data.data.map((sv) => sv.id)).toEqual([withJingle.data.id]);
+      expect(withResponse.data.data.map((sv) => sv.id)).toEqual([withJingle.id]);
 
       const withoutResponse = await global.api.apiCall(
         'GET',
         `/station-voices?filter[station_id]=${station.id}&filter[has_audio]=false`
       );
       expect(withoutResponse.status).toBe(200);
-      expect(withoutResponse.data.data.map((sv) => sv.id)).toEqual([withoutJingle.data.id]);
+      expect(withoutResponse.data.data.map((sv) => sv.id)).toEqual([withoutJingle.id]);
     });
 
     test('when changing station or voice with a jingle, then returns 409 and keeps the pair', async () => {
@@ -192,15 +138,7 @@ describe('Station-Voices', () => {
       const otherStation = await global.helpers.createStation(global.resources, 'JingleLockStation2');
       const voice = await global.helpers.createVoice(global.resources, 'JingleLockVoice');
       const otherVoice = await global.helpers.createVoice(global.resources, 'JingleLockVoice2');
-      const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id, 1.0);
-
-      const uploadResponse = await global.api.uploadFile(
-        `/station-voices/${stationVoice.id}/audio`,
-        {},
-        testAudio,
-        'jingle'
-      );
-      expect(uploadResponse.status).toBe(201);
+      const stationVoice = await global.helpers.createStationVoiceWithJingle(global.resources, station.id, voice.id, 1.0);
 
       for (const change of [{ station_id: otherStation.id }, { voice_id: otherVoice.id }]) {
         const conflict = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, change);
@@ -236,6 +174,92 @@ describe('Station-Voices', () => {
 
       expect(moved.status).toBe(200);
       expect(moved.data).toMatchObject({ station_id: otherStation.id, voice_id: otherVoice.id });
+    });
+  });
+
+  describe('Station-Voice Intro and Outro', () => {
+    const speech = '/tmp/test_station_voice_segment.wav';
+    const silence = '/tmp/test_station_voice_segment_silent.wav';
+
+    beforeAll(() => {
+      global.helpers.createTestAudioFile(speech, 2, 660);
+      global.helpers.createTestAudioFile(silence, 2, 0);
+    });
+
+    afterAll(() => {
+      global.helpers.cleanupTempFile(speech);
+      global.helpers.cleanupTempFile(silence);
+    });
+
+    test.each(['intro', 'outro'])('when uploading the %s, then it is recorded and removable', async (segment) => {
+      const stationVoice = await newStationVoice();
+
+      const upload = await global.api.uploadFile(`/station-voices/${stationVoice.id}/${segment}`, {}, speech, segment);
+      expect(upload.status).toBe(201);
+      const served = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}/${segment}`);
+      expect(served.status).toBe(200);
+
+      const recorded = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
+      expect(recorded.status).toBe(200);
+      expect(recorded.data[`${segment}_file`]).toMatch(new RegExp(`_${segment}\\.wav$`));
+      expect(recorded.data[`${segment}_duration_seconds`]).toBeCloseTo(2, 1);
+      expect(recorded.data[`${segment}_url`]).toBe(`/station-voices/${stationVoice.id}/${segment}`);
+
+      const removed = await global.api.apiCall('DELETE', `/station-voices/${stationVoice.id}/${segment}`);
+      expect(removed.status).toBe(204);
+      const cleared = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
+      expect(cleared.data[`${segment}_file`]).toBe('');
+      expect(cleared.data[`${segment}_duration_seconds`]).toBeNull();
+      expect(cleared.data[`${segment}_url`]).toBeNull();
+      const gone = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}/${segment}`);
+      expect(gone.status).toBe(404);
+    });
+
+    test('when uploading a silent intro, then returns 422 silent_audio', async () => {
+      const stationVoice = await newStationVoice();
+
+      const upload = await global.api.uploadFile(`/station-voices/${stationVoice.id}/intro`, {}, silence, 'intro');
+
+      expect(upload.status).toBe(422);
+      expect(upload.data.errors).toEqual([expect.objectContaining({ field: 'intro', code: 'silent_audio' })]);
+    });
+
+    // The fixture files are 2 s of speech for the intro and outro, 3 s for a
+    // story and 5 s for a jingle. Mix point 1, intro 2, pause 1, story 3,
+    // pause 1 and outro 2 make 10 s; with a jingle the 2 s fade-out follows.
+    test.each([
+      { jingle: true, seconds: 12 },
+      { jingle: false, seconds: 10 }
+    ])('when a station-voice has an intro, outro and fade-out (jingle: $jingle), then its bulletin is $seconds s', async ({ jingle, seconds }) => {
+      const { station, stationVoice } = await global.helpers.createBroadcastFixture(global.resources, {
+        stationName: 'SegmentBulletinStation',
+        voiceName: 'SegmentBulletinVoice',
+        storyTitle: 'SegmentBulletinStory',
+        pauseSeconds: 1.0,
+        mixPoint: 1.0,
+        jingle
+      });
+      for (const segment of ['intro', 'outro']) {
+        const upload = await global.api.uploadFile(`/station-voices/${stationVoice.id}/${segment}`, {}, speech, segment);
+        expect(upload.status).toBe(201);
+      }
+      const bedOptions = { bed_loop: jingle, bed_fade_out: 2.0 };
+      const options = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, bedOptions);
+      expect(options.status).toBe(200);
+      expect(options.data).toMatchObject(bedOptions);
+
+      const bulletin = await global.helpers.generateBulletin(station.id);
+      expect(bulletin.status).toBe(200);
+      const file = `${global.helpers.uniqueName('/tmp/test_segment_bulletin')}.wav`;
+      try {
+        expect(await global.api.downloadFile(`/bulletins/${bulletin.data.id}/audio`, file)).toBe(200);
+        const rendered = parseFloat(execFileSync('ffprobe',
+          ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { encoding: 'utf-8' }));
+        expect(rendered).toBeCloseTo(seconds, 1);
+        expect(bulletin.data.duration_seconds).toBeCloseTo(rendered, 1);
+      } finally {
+        global.helpers.cleanupTempFile(file);
+      }
     });
   });
 
