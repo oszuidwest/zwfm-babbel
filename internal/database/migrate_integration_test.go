@@ -363,6 +363,7 @@ func TestMigrateLoadsTheSnapshotBesideAnEmptyTrackingTable(t *testing.T) {
 	if got, want := recorded(t, conn), shippedVersions(t); !slices.Equal(got, want) {
 		t.Errorf("recorded %v, want %v", got, want)
 	}
+	mustExec(t, conn, "INSERT INTO stations (name) VALUES ('snapshot loaded')")
 }
 
 func TestMigrateRefusesAForeignTrackingTable(t *testing.T) {
