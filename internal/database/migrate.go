@@ -123,7 +123,9 @@ func migrate(ctx context.Context, conn *sql.Conn, files fs.FS, opts migrateOptio
 		if err := lockMigrations(ctx, conn, opts.lockWait); err != nil {
 			return nil, err
 		}
-		defer func() { err = errors.Join(err, unlockMigrations(context.WithoutCancel(ctx), conn)) }()
+		// The release stays within the migration timeout. MySQL also ends the
+		// lock with the session, which closing the pool ends.
+		defer func() { err = errors.Join(err, unlockMigrations(ctx, conn)) }()
 	}
 
 	plan, err := planRun(ctx, conn, shipped)
