@@ -232,16 +232,20 @@ type VoiceUpdateRequest struct {
 // StationVoiceRequest is the JSON body for linking a station to a voice.
 // Pointer IDs distinguish a missing ID from an explicit 0.
 type StationVoiceRequest struct {
-	StationID *int64  `json:"station_id" binding:"required,min=1"`
-	VoiceID   *int64  `json:"voice_id" binding:"required,min=1"`
-	MixPoint  float64 `json:"mix_point" binding:"gte=0,lte=300"`
+	StationID  *int64  `json:"station_id" binding:"required,min=1"`
+	VoiceID    *int64  `json:"voice_id" binding:"required,min=1"`
+	MixPoint   float64 `json:"mix_point" binding:"gte=0,lte=300"`
+	BedLoop    bool    `json:"bed_loop"`
+	BedFadeOut float64 `json:"bed_fade_out" binding:"gte=0,lte=30"`
 }
 
 // StationVoiceUpdateRequest is the JSON body for partial station-voice updates.
 type StationVoiceUpdateRequest struct {
-	StationID *int64   `json:"station_id,omitempty" binding:"omitempty,min=1"`
-	VoiceID   *int64   `json:"voice_id,omitempty" binding:"omitempty,min=1"`
-	MixPoint  *float64 `json:"mix_point,omitempty" binding:"omitempty,gte=0,lte=300"`
+	StationID  *int64   `json:"station_id,omitempty" binding:"omitempty,min=1"`
+	VoiceID    *int64   `json:"voice_id,omitempty" binding:"omitempty,min=1"`
+	MixPoint   *float64 `json:"mix_point,omitempty" binding:"omitempty,gte=0,lte=300"`
+	BedLoop    *bool    `json:"bed_loop,omitempty"`
+	BedFadeOut *float64 `json:"bed_fade_out,omitempty" binding:"omitempty,gte=0,lte=30"`
 }
 
 // UserCreateRequest is the JSON body for creating local user accounts. The

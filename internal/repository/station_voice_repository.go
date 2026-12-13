@@ -11,9 +11,11 @@ import (
 // StationVoiceUpdate contains optional fields for updating a station-voice relationship.
 // Nil pointer fields are not updated.
 type StationVoiceUpdate struct {
-	StationID *int64   `gorm:"column:station_id"`
-	VoiceID   *int64   `gorm:"column:voice_id"`
-	MixPoint  *float64 `gorm:"column:mix_point"`
+	StationID  *int64   `gorm:"column:station_id"`
+	VoiceID    *int64   `gorm:"column:voice_id"`
+	MixPoint   *float64 `gorm:"column:mix_point"`
+	BedLoop    *bool    `gorm:"column:bed_loop"`
+	BedFadeOut *float64 `gorm:"column:bed_fade_out"`
 }
 
 // StationVoiceRepository provides station-voice relationship data access using GORM.
@@ -28,25 +30,9 @@ func NewStationVoiceRepository(db *gorm.DB) *StationVoiceRepository {
 	}
 }
 
-// Create inserts a station-voice relationship and reloads its station and
-// voice associations.
-func (r *StationVoiceRepository) Create(ctx context.Context, stationID, voiceID int64, mixPoint float64) (*models.StationVoice, error) {
-	stationVoice := &models.StationVoice{
-		StationID: stationID,
-		VoiceID:   voiceID,
-		MixPoint:  mixPoint,
-	}
-
-	db := DBFromContext(ctx, r.db)
-	if err := db.WithContext(ctx).Create(stationVoice).Error; err != nil {
-		return nil, ParseDBError(err)
-	}
-
-	if err := db.WithContext(ctx).Joins("Station").Joins("Voice").First(stationVoice, stationVoice.ID).Error; err != nil {
-		return nil, ParseDBError(err)
-	}
-
-	return stationVoice, nil
+// Create inserts stationVoice and sets its ID.
+func (r *StationVoiceRepository) Create(ctx context.Context, stationVoice *models.StationVoice) error {
+	return ParseDBError(DBFromContext(ctx, r.db).WithContext(ctx).Create(stationVoice).Error)
 }
 
 // GetByID loads a station-voice relationship with its station and voice.
@@ -93,6 +79,15 @@ func (r *StationVoiceRepository) IsCombinationTaken(ctx context.Context, station
 // UpdateAudio updates the audio file reference for a station-voice relationship.
 func (r *StationVoiceRepository) UpdateAudio(ctx context.Context, id int64, audioFile string) error {
 	return r.UpdateByID(ctx, id, map[string]any{"audio_file": audioFile})
+}
+
+// UpdateSegment records the intro or outro file of a station-voice and its
+// duration. An empty file with a nil duration clears the segment.
+func (r *StationVoiceRepository) UpdateSegment(ctx context.Context, id int64, segment models.Segment, file string, duration *float64) error {
+	return r.UpdateByID(ctx, id, map[string]any{
+		string(segment) + "_file":             file,
+		string(segment) + "_duration_seconds": duration,
+	})
 }
 
 var stationVoiceFieldMapping = FieldMapping{

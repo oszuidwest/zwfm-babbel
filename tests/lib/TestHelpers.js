@@ -299,6 +299,7 @@ class TestHelpers {
       maxStories = 4,
       pauseSeconds = 2.0,
       mixPoint = 3.0,
+      jingle = true,
       storyOverrides = {}
     } = options;
 
@@ -306,7 +307,9 @@ class TestHelpers {
 
     const voice = await this.createVoice(resourceManager, voiceName);
 
-    const stationVoice = await this.createStationVoiceWithJingle(resourceManager, station.id, voice.id, mixPoint);
+    const stationVoice = jingle
+      ? await this.createStationVoiceWithJingle(resourceManager, station.id, voice.id, mixPoint)
+      : await this.createStationVoice(resourceManager, station.id, voice.id, mixPoint);
 
     const storyData = {
       title: this.uniqueName(storyTitle),

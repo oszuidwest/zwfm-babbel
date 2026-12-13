@@ -531,7 +531,11 @@ describe('openapi.yaml contract invariants', () => {
       'id', 'username', 'full_name', 'email', 'role', 'last_login_at',
       'login_count', 'deleted_at', 'created_at', 'updated_at'
     ],
-    StationVoice: ['id', 'station_id', 'voice_id', 'audio_file', 'audio_url', 'mix_point', 'created_at', 'updated_at'],
+    StationVoice: [
+      'id', 'station_id', 'voice_id', 'audio_file', 'audio_url',
+      'intro_file', 'intro_duration_seconds', 'intro_url', 'outro_file', 'outro_duration_seconds', 'outro_url',
+      'mix_point', 'bed_loop', 'bed_fade_out', 'created_at', 'updated_at'
+    ],
     BulletinResponse: ['id', 'station_id', 'filename', 'duration_seconds', 'file_size', 'story_count', 'created_at'],
     BulletinJob: [
       'id', 'station_id', 'status', 'attempt', 'bulletin_id',

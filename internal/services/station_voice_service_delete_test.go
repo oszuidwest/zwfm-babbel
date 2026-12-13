@@ -19,6 +19,11 @@ type deleteRepository struct {
 	stationVoiceRepository
 	row     *models.StationVoice
 	deleted bool
+	// segment, file and duration are what UpdateSegment last recorded.
+	segment  models.Segment
+	file     string
+	duration *float64
+	updated  bool
 }
 
 func (r *deleteRepository) GetForUpdate(ctx context.Context, id int64) (*models.StationVoice, error) {
@@ -40,6 +45,14 @@ func (r *deleteRepository) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
+func (r *deleteRepository) UpdateSegment(ctx context.Context, _ int64, segment models.Segment, file string, duration *float64) error {
+	if ctx.Value(jingleTxKey{}) == nil {
+		return errors.New("UpdateSegment ran outside the transaction")
+	}
+	r.segment, r.file, r.duration, r.updated = segment, file, duration, true
+	return nil
+}
+
 func newDeleteTestService(t *testing.T, row *models.StationVoice) (*StationVoiceService, *deleteRepository, *jingleTxManager) {
 	t.Helper()
 	repo := &deleteRepository{row: row}
@@ -51,34 +64,22 @@ func newDeleteTestService(t *testing.T, row *models.StationVoice) (*StationVoice
 	}, repo, txManager
 }
 
-// writeJingles creates the jingle files of the given pairs.
-func writeJingles(t *testing.T, service *StationVoiceService, pairs ...[2]int64) {
-	t.Helper()
-	for _, pair := range pairs {
+// An upload whose commit failed leaves its file published while the row
+// records none, so Delete removes every file of the pair and nothing else.
+func TestStationVoiceService_DeleteRemovesUnrecordedFiles(t *testing.T) {
+	t.Parallel()
+	service, repo, _ := newDeleteTestService(t, &models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
+	for _, path := range []string{
+		utils.JinglePath(service.config, 1, 2),
+		utils.SegmentPath(service.config, 1, 2, models.SegmentIntro),
+		utils.SegmentPath(service.config, 1, 2, models.SegmentOutro),
+		utils.JinglePath(service.config, 4, 2),
+	} {
 		// #nosec G703 - storage root and numeric IDs are controlled by the test.
-		if err := os.WriteFile(utils.JinglePath(service.config, pair[0], pair[1]), []byte("jingle"), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte("audio"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-}
-
-func assertJingleExists(t *testing.T, service *StationVoiceService, stationID, voiceID int64, want bool) {
-	t.Helper()
-	_, err := os.Stat(utils.JinglePath(service.config, stationID, voiceID))
-	if want && err != nil {
-		t.Fatalf("jingle %d/%d: %v, want kept", stationID, voiceID, err)
-	}
-	if !want && !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("jingle %d/%d: %v, want removed", stationID, voiceID, err)
-	}
-}
-
-// An upload whose commit failed leaves its jingle published while the row
-// records none.
-func TestStationVoiceService_DeleteRemovesUnrecordedJingle(t *testing.T) {
-	t.Parallel()
-	service, repo, _ := newDeleteTestService(t, &models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
-	writeJingles(t, service, [2]int64{1, 2}, [2]int64{4, 2})
 
 	if err := service.Delete(t.Context(), 3); err != nil {
 		t.Fatalf("Delete() = %v", err)
@@ -86,8 +87,10 @@ func TestStationVoiceService_DeleteRemovesUnrecordedJingle(t *testing.T) {
 	if !repo.deleted {
 		t.Fatal("row was not deleted")
 	}
-	assertJingleExists(t, service, 1, 2, false)
-	assertJingleExists(t, service, 4, 2, true)
+	entries, err := os.ReadDir(service.config.Audio.ProcessedPath)
+	if err != nil || len(entries) != 1 || entries[0].Name() != utils.JingleFilename(4, 2) {
+		t.Fatalf("processed directory = %v, %v; want only the other station's jingle", entries, err)
+	}
 }
 
 func TestStationVoiceService_DeleteMissingRowIsNotFound(t *testing.T) {

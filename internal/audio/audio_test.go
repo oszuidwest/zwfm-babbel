@@ -196,7 +196,7 @@ func TestService_CreateBulletinNormalizesLoudness(t *testing.T) {
 			runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=10", "-af", "volume=-30dB", "-ar", "48000", "-ac", "2", "-metadata", "title={x} and }", "-y", utils.JinglePath(svc.config, station.ID, voiceID))
 			outputPath := filepath.Join(t.TempDir(), "bulletin.wav")
 
-			if err := svc.CreateBulletin(t.Context(), station, stories, tt.jingle, outputPath); err != nil {
+			if _, err := svc.CreateBulletin(t.Context(), station, stories, tt.jingle, outputPath); err != nil {
 				t.Fatalf("CreateBulletin error: %v", err)
 			}
 

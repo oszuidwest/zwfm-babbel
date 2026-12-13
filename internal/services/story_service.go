@@ -354,11 +354,16 @@ func (s *StoryService) ProcessAudio(ctx context.Context, storyID int64, tempPath
 		return undecodableUpload("audio", errors.Unwrap(err))
 	}
 	if silent, ok := errors.AsType[*audio.SilentError](err); ok {
-		// A silent upload is a client error; the cause carries the loudness.
-		return apperrors.InvalidWithCause("audio", apperrors.CodeSilentAudio,
-			"audio is silent or too quiet; check the recording level and input channel", silent)
+		return silentUpload("audio", silent)
 	}
 	return err
+}
+
+// silentUpload rejects an uploaded file in field that is silent or too quiet.
+// The cause carries the loudness for the log.
+func silentUpload(field string, cause *audio.SilentError) error {
+	return apperrors.InvalidWithCause(field, apperrors.CodeSilentAudio,
+		"audio is silent or too quiet; check the recording level and input channel", cause)
 }
 
 // undecodableUpload rejects an uploaded file in field that is not decodable
