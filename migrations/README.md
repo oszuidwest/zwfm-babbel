@@ -18,7 +18,8 @@ files, so a deploy needs only the image.
   fail on it, such as `bulletin_jobs.target_date` without `012`. Other leftovers
   of cleanup migrations (`008`, `010`, `017`, `021`) and Babbel tables that are
   not utf8mb4 (`019`) only give a warning in the log, which names the file that
-  cleans them up. The check cannot see `015` and `016`, which only change data.
+  cleans them up. The check sees the schema, not data: `015`, `016` and the
+  `UPDATE` of `018` must have run, as the notes below describe.
 - Babbel refuses a `schema_migrations` table with other columns than
   `version` and `applied_at`: another migration tool, such as golang-migrate or
   dbmate, may use the database. It never advises loading `001` on a database

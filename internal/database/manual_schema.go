@@ -22,8 +22,8 @@ type schemaFacts struct {
 var updatedOnlyTables = map[string]bool{"tts_settings": true}
 
 // schemaCheck is one trace a migration up to 021 leaves in the schema. Babbel
-// cannot see 015 and 016, which only change data; it assumes they were
-// applied where the README asked for them.
+// cannot see data changes, such as 015, 016 and the UPDATE of 018; it assumes
+// they were applied where the README asked for them.
 type schemaCheck struct {
 	// file is the migration that leaves the trace. Empty marks a table every
 	// Babbel database has, which no migration up to 021 adds.
