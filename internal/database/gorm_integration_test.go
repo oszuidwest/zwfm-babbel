@@ -3,8 +3,6 @@
 package database
 
 import (
-	"database/sql"
-	"os"
 	"testing"
 	"time"
 
@@ -13,6 +11,7 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
+	"github.com/oszuidwest/zwfm-babbel/migrations"
 )
 
 // In Europe/Amsterdam both instants have the local time 02:30, so a session
@@ -64,43 +63,18 @@ func TestNewGormDBKeepsTimestampsInTheRepeatedHour(t *testing.T) {
 // This reloads 001, as make db-reset does. The server default must not decide
 // which text a table takes: on latin1, a column rejects IPA, ğ and emoji.
 func TestSnapshotIsUTF8MB4OnALatin1Database(t *testing.T) {
-	cfg, err := mysql.ParseDSN(testutil.IntegrationDSN(t))
-	if err != nil {
+	conn := migrationConn(t)
+	mustExec(t, conn, "ALTER DATABASE CHARACTER SET latin1 COLLATE latin1_swedish_ci")
+	if err := execFile(t.Context(), conn, migrations.Files, snapshotFile); err != nil {
 		t.Fatal(err)
 	}
-	cfg.MultiStatements = true
-	db, err := sql.Open("mysql", cfg.FormatDSN())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	snapshot, err := os.ReadFile("../../migrations/001_complete_schema.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := db.ExecContext(t.Context(), "ALTER DATABASE CHARACTER SET latin1 COLLATE latin1_swedish_ci"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(t.Context(), string(snapshot)); err != nil {
-		t.Fatal(err)
-	}
-
-	rows, err := db.QueryContext(t.Context(), `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) FROM information_schema.COLUMNS
+	columns, err := queryMap[string, bool](t.Context(), conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME), TRUE FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = DATABASE() AND CHARACTER_SET_NAME <> 'utf8mb4'`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var column string
-		if err := rows.Scan(&column); err != nil {
-			t.Fatal(err)
-		}
+	for column := range columns {
 		t.Errorf("column %s is not utf8mb4", column)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
 	}
 }
 

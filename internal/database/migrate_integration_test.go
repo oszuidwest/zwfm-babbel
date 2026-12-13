@@ -33,22 +33,27 @@ var (
 // database back to the snapshot afterwards for the tests that follow.
 func openMigrationConn(t *testing.T) *sql.Conn {
 	t.Helper()
+	conn := migrationConn(t)
+	t.Cleanup(func() {
+		if err := execFile(context.Background(), conn, migrations.Files, snapshotFile); err != nil {
+			t.Errorf("restore snapshot: %v", err)
+		}
+	})
+	return conn
+}
+
+func migrationConn(t *testing.T) *sql.Conn {
+	t.Helper()
 	db, err := openMigrationDB(appConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 	conn, err := db.Conn(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		// t.Context() is already canceled when cleanup runs.
-		if err := execFile(context.Background(), conn, migrations.Files, snapshotFile); err != nil {
-			t.Errorf("restore snapshot: %v", err)
-		}
-		_ = conn.Close()
-		_ = db.Close()
-	})
+	t.Cleanup(func() { _ = conn.Close() })
 	return conn
 }
 
@@ -249,7 +254,7 @@ func TestMigrateRefusesAMigrationItDoesNotShip(t *testing.T) {
 
 func TestMigrateWaitsForAnotherInstance(t *testing.T) {
 	conn := openMigrationConn(t)
-	other := openMigrationConn(t)
+	other := migrationConn(t)
 	if err := lockMigrations(t.Context(), other, time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -269,33 +274,30 @@ func TestMigrateWaitsForAnotherInstance(t *testing.T) {
 
 // schemaSignature describes the tables, columns, indexes, foreign keys and
 // checks of the database, independent of the order they were created in.
-func schemaSignature(t *testing.T, conn *sql.Conn) []string {
+func schemaSignature(t *testing.T, conn *sql.Conn) map[string]bool {
 	t.Helper()
-	queries := []string{
-		`SELECT CONCAT_WS(' ', 'table', TABLE_NAME, TABLE_COLLATION), TRUE FROM information_schema.TABLES
-			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`,
-		`SELECT CONCAT_WS(' ', 'column', TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COALESCE(COLUMN_DEFAULT, '<none>'), EXTRA,
-			COALESCE(COLLATION_NAME, '<none>')), TRUE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`,
-		`SELECT CONCAT_WS(' ', 'index', TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, NON_UNIQUE), TRUE FROM information_schema.STATISTICS
-			WHERE TABLE_SCHEMA = DATABASE()`,
-		`SELECT CONCAT_WS(' ', 'foreign key', k.TABLE_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE), TRUE
+	rows, err := queryMap[string, bool](t.Context(), conn, `SELECT CONCAT_WS(' ', 'table', TABLE_NAME, TABLE_COLLATION), TRUE FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
+		UNION ALL
+		SELECT CONCAT_WS(' ', 'column', TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COALESCE(COLUMN_DEFAULT, '<none>'), EXTRA,
+			COALESCE(COLLATION_NAME, '<none>')), TRUE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+		UNION ALL
+		SELECT CONCAT_WS(' ', 'index', TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, COLLATION, NON_UNIQUE), TRUE FROM information_schema.STATISTICS
+			WHERE TABLE_SCHEMA = DATABASE()
+		UNION ALL
+		SELECT CONCAT_WS(' ', 'foreign key', k.TABLE_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE), TRUE
 			FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
 				ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
-			WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL`,
-		`SELECT CONCAT_WS(' ', 'check', CONSTRAINT_NAME, CHECK_CLAUSE), TRUE FROM information_schema.CHECK_CONSTRAINTS
-			WHERE CONSTRAINT_SCHEMA = DATABASE()`,
-		`SELECT CONCAT('migration ', version), TRUE FROM schema_migrations`,
+			WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL
+		UNION ALL
+		SELECT CONCAT_WS(' ', 'check', CONSTRAINT_NAME, CHECK_CLAUSE), TRUE FROM information_schema.CHECK_CONSTRAINTS
+			WHERE CONSTRAINT_SCHEMA = DATABASE()
+		UNION ALL
+		SELECT CONCAT('migration ', version), TRUE FROM schema_migrations`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var signature []string
-	for _, query := range queries {
-		rows, err := queryMap[string, bool](t.Context(), conn, query)
-		if err != nil {
-			t.Fatal(err)
-		}
-		signature = append(signature, slices.Collect(maps.Keys(rows))...)
-	}
-	slices.Sort(signature)
-	return signature
+	return rows
 }
 
 // A migration that is not folded into the snapshot, or folded in differently,
@@ -303,15 +305,20 @@ func schemaSignature(t *testing.T, conn *sql.Conn) []string {
 func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
 	conn := openMigrationConn(t)
 	dropAllTables(t, conn)
-	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+	if err := Migrate(t.Context(), appConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := recorded(t, conn), shippedVersions(t); !slices.Equal(got, want) {
 		t.Errorf("recorded %v, want %v", got, want)
 	}
-	// A second start has nothing to do.
-	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+	// A second start preserves existing data.
+	mustExec(t, conn, "INSERT INTO stations (name) VALUES ('keep on restart')")
+	if err := Migrate(t.Context(), appConfig(t)); err != nil {
 		t.Errorf("second run: %v", err)
+	}
+	var count int
+	if err := conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM stations WHERE name = 'keep on restart'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("station after second start: count=%d, err=%v", count, err)
 	}
 	fresh := schemaSignature(t, conn)
 
@@ -322,13 +329,13 @@ func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
 	}
 	upgraded := schemaSignature(t, conn)
 
-	for _, line := range fresh {
-		if !slices.Contains(upgraded, line) {
+	for _, line := range slices.Sorted(maps.Keys(fresh)) {
+		if !upgraded[line] {
 			t.Errorf("only the snapshot has: %s", line)
 		}
 	}
-	for _, line := range upgraded {
-		if !slices.Contains(fresh, line) {
+	for _, line := range slices.Sorted(maps.Keys(upgraded)) {
+		if !fresh[line] {
 			t.Errorf("only the upgraded database has: %s", line)
 		}
 	}
@@ -360,7 +367,7 @@ func TestMigrateRefusesAForeignTrackingTable(t *testing.T) {
 
 			_, err := migrate(t.Context(), conn, migrations.Files, applyAll)
 			refusalOnADatabaseInUse(t, err, "which Babbel did not create")
-			if after := schemaSignature(t, conn); !slices.Equal(before, after) {
+			if after := schemaSignature(t, conn); !maps.Equal(before, after) {
 				t.Error("the refused database changed")
 			}
 		})
@@ -414,7 +421,7 @@ func TestMigratePlanChangesNothing(t *testing.T) {
 }
 
 func TestMigrateStopsAtTheMigrationTimeout(t *testing.T) {
-	other := openMigrationConn(t)
+	other := migrationConn(t)
 	if err := lockMigrations(t.Context(), other, time.Second); err != nil {
 		t.Fatal(err)
 	}
