@@ -203,7 +203,8 @@ func TestMigrateRefusesADatabaseItCannotAdopt(t *testing.T) {
 		{name: "in use with a table missing", setup: "DROP TABLE audit_events; INSERT INTO stations (name) VALUES ('Test')", want: "audit_events.action required"},
 		// MariaDB lists a system-versioned table under its own TABLE_TYPE.
 		{name: "one populated system-versioned table", fromEmpty: true, setup: "CREATE TABLE stations (id INT PRIMARY KEY) /*M! WITH SYSTEM VERSIONING */; INSERT INTO stations VALUES (1)", want: "voices.id"},
-		{name: "a leftover that blocks inserts", setup: "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL", want: "bulletin_jobs.target_date required are not in the schema of Babbel 1.1 and change what an insert"},
+		{name: "a leftover that blocks inserts", setup: "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL", want: "bulletin_jobs.target_date required are not in the schema of Babbel 1.1; Babbel refuses"},
+		{name: "the unique key of migration 014", setup: "ALTER TABLE stories ADD COLUMN idempotency_key VARCHAR(100) NULL, ADD UNIQUE KEY idx_idempotency (idempotency_key)", want: "stories unique (idempotency_key)"},
 		{name: "a unique key on a prefix", setup: "ALTER TABLE stories DROP INDEX idx_stories_external_id, ADD UNIQUE KEY idx_stories_external_id (external_id(1))", want: "stories unique (external_id(1))"},
 	}
 	for _, tt := range tests {

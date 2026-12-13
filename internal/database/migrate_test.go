@@ -79,7 +79,7 @@ func TestCheckAdoption(t *testing.T) {
 		}, wantProblem: "it lacks " + restrict},
 		{name: "leftover nullable column", change: func(fp, _ map[string]bool) { fp["stories.idempotency_key"] = true }, wantWarning: "stories.idempotency_key are not in the schema"},
 		{name: "leftover column of a table Babbel only updates", change: func(fp, _ map[string]bool) { fp["tts_settings.model required"] = true }, wantWarning: "tts_settings.model required are not in the schema"},
-		{name: "leftover column that blocks inserts", change: func(fp, _ map[string]bool) { fp["bulletin_jobs.target_date required"] = true }, wantProblem: "bulletin_jobs.target_date required are not in the schema of Babbel 1.1 and change what an insert"},
+		{name: "leftover column that blocks inserts", change: func(fp, _ map[string]bool) { fp["bulletin_jobs.target_date required"] = true }, wantProblem: "bulletin_jobs.target_date required are not in the schema of Babbel 1.1; Babbel refuses"},
 		// Extra keys refuse or delete writes Babbel makes; an extra index only
 		// costs time.
 		{name: "extra unique key", change: func(fp, _ map[string]bool) { fp["stories unique (status)"] = true }, wantProblem: "stories unique (status) are not in the schema"},

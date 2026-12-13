@@ -214,7 +214,7 @@ func checkAdoption(fingerprint, notUTF8MB4 map[string]bool) (problems, warnings 
 		problems = append(problems, "it lacks "+sortedNames(missing))
 	}
 	if len(blocking) > 0 {
-		problems = append(problems, sortedNames(blocking)+" are not in the schema of Babbel 1.1 and change what an insert or a delete does")
+		problems = append(problems, sortedNames(blocking)+" are not in the schema of Babbel 1.1; Babbel refuses every extra unique key, foreign key and column an insert must fill")
 	}
 	if len(leftover) > 0 {
 		warnings = append(warnings, sortedNames(leftover)+" are not in the schema of Babbel 1.1; Babbel works with them")

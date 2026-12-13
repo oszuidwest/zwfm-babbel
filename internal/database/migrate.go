@@ -145,7 +145,7 @@ func execStatements(ctx context.Context, conn *sql.Conn, statements []string, ve
 func pendingMigrations(steps []migration, applied map[int]bool) ([]migration, error) {
 	for version := range applied {
 		if version < 0 {
-			return nil, fmt.Errorf("schema_migrations records %d: migration %d started and did not finish. Babbel changes nothing. If another Babbel instance is migrating, wait until it is done and check again; otherwise the migration stopped halfway: compare the database with migration %d in internal/database/schema.go, complete it by hand and change that record to %d",
+			return nil, fmt.Errorf("schema_migrations records %d: migration %d started and did not finish. Babbel changes nothing. If another Babbel instance is migrating, wait until it is done and check again; otherwise the migration stopped halfway: compare the database with migration %d in internal/database/schema.go of the Babbel version that started it, complete it by hand and change that record to %d",
 				version, -version, -version, -version)
 		}
 	}
