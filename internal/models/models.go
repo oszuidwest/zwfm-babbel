@@ -111,8 +111,20 @@ type StationVoice struct {
 	StationName string `gorm:"-" json:"station_name,omitempty"`
 	VoiceName   string `gorm:"-" json:"voice_name,omitempty"`
 	AudioURL    string `gorm:"-" json:"audio_url"`
-	IntroURL    string `gorm:"-" json:"intro_url"`
-	OutroURL    string `gorm:"-" json:"outro_url"`
+	// IntroURL and OutroURL are null when the station-voice has no intro or
+	// outro.
+	IntroURL *string `gorm:"-" json:"intro_url"`
+	OutroURL *string `gorm:"-" json:"outro_url"`
+}
+
+// segmentURL returns the API URL of a station-voice's intro or outro, or nil
+// when file is empty.
+func segmentURL(id int64, segment Segment, file string) *string {
+	if file == "" {
+		return nil
+	}
+	url := fmt.Sprintf("/station-voices/%d/%s", id, segment)
+	return &url
 }
 
 // Segment names a spoken part of a station-voice that plays around the
@@ -138,8 +150,8 @@ func (sv *StationVoice) AfterFind(_ *gorm.DB) error {
 
 	// Always generate an audio URL; the endpoint may return 404 if no file exists.
 	sv.AudioURL = fmt.Sprintf("/station-voices/%d/audio", sv.ID)
-	sv.IntroURL = fmt.Sprintf("/station-voices/%d/intro", sv.ID)
-	sv.OutroURL = fmt.Sprintf("/station-voices/%d/outro", sv.ID)
+	sv.IntroURL = segmentURL(sv.ID, SegmentIntro, sv.IntroFile)
+	sv.OutroURL = segmentURL(sv.ID, SegmentOutro, sv.OutroFile)
 
 	return nil
 }

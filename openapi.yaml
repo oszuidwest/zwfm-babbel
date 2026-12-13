@@ -2889,10 +2889,10 @@ paths:
                         audio_url: "/station-voices/2/audio"
                         intro_file: ""
                         intro_duration_seconds: null
-                        intro_url: "/station-voices/2/intro"
+                        intro_url: null
                         outro_file: ""
                         outro_duration_seconds: null
-                        outro_url: "/station-voices/2/outro"
+                        outro_url: null
                         bed_loop: false
                         bed_fade_out: 0.0
                         created_at: "2024-01-16T14:20:00Z"
@@ -4377,8 +4377,8 @@ components:
           format: float
           description: Length of the intro in seconds; null if there is none
         intro_url:
-          type: string
-          description: API URL to download the intro (always present, may return 404 if there is none)
+          type: [string, 'null']
+          description: API URL to download the intro; null if there is none
         outro_file:
           type: string
           description: |
@@ -4389,8 +4389,8 @@ components:
           format: float
           description: Length of the outro in seconds; null if there is none
         outro_url:
-          type: string
-          description: API URL to download the outro (always present, may return 404 if there is none)
+          type: [string, 'null']
+          description: API URL to download the outro; null if there is none
         mix_point:
           type: number
           format: float
