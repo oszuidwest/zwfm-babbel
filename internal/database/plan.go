@@ -37,12 +37,12 @@ func planRun(ctx context.Context, conn *sql.Conn, shipped []migration) (migratio
 	if err != nil {
 		return plan, err
 	}
-	if applied == nil && (len(tables) == 0 || len(tables) == 1 && tables["schema_migrations"]) {
-		plan.loadSnapshot = true
-		return plan, nil
-	}
-
-	if applied == nil {
+	if len(applied) == 0 {
+		delete(tables, "schema_migrations")
+		if len(tables) == 0 {
+			plan.loadSnapshot = true
+			return plan, nil
+		}
 		facts, err := readSchemaFacts(ctx, conn, tables)
 		if err != nil {
 			return plan, err
@@ -60,13 +60,13 @@ func planRun(ctx context.Context, conn *sql.Conn, shipped []migration) (migratio
 	return plan, err
 }
 
-// recordedVersions returns what schema_migrations records, or nil when the
+// recordedVersions returns what schema_migrations records. None means the
 // database does not record its migrations: it has no such table, or an empty
 // one, which a run that stopped between creating and filling it leaves. It
 // refuses a schema_migrations table of another shape, which another migration
 // tool may have made.
 func recordedVersions(ctx context.Context, conn *sql.Conn, tables map[string]bool) (map[int]bool, error) {
-	if !tables["schema_migrations"] {
+	if _, ok := tables["schema_migrations"]; !ok {
 		return nil, nil
 	}
 	columns, err := queryMap[string, bool](ctx, conn, `SELECT COLUMN_NAME, TRUE FROM information_schema.COLUMNS
@@ -78,11 +78,7 @@ func recordedVersions(ctx context.Context, conn *sql.Conn, tables map[string]boo
 		return nil, fmt.Errorf("the database has a schema_migrations table with the columns %s, which Babbel did not create: another migration tool may use this database. Babbel changes nothing. Rename that table if no other tool needs it, then start Babbel again",
 			sortedNames(columns))
 	}
-	applied, err := appliedVersions(ctx, conn)
-	if err != nil || len(applied) == 0 {
-		return nil, err
-	}
-	return applied, nil
+	return appliedVersions(ctx, conn)
 }
 
 func (p migrationPlan) logWarnings() {

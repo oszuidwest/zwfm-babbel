@@ -5,10 +5,10 @@ package database
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +17,11 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/migrations"
 )
+
+// schemaAt021SQL is a database at 021, as hand migrations left it.
+//
+//go:embed testdata/schema_at_021.sql
+var schemaAt021SQL string
 
 var (
 	applyAll   = migrateOptions{mode: modeApply, lockWait: time.Second}
@@ -61,6 +66,11 @@ func dropAllTables(t *testing.T, conn *sql.Conn) {
 	mustExec(t, conn, strings.Join(statements, ";\n"))
 }
 
+func hasTable(tables map[string]bool, name string) bool {
+	_, ok := tables[name]
+	return ok
+}
+
 func mustExec(t *testing.T, conn *sql.Conn, query string) {
 	t.Helper()
 	if _, err := conn.ExecContext(t.Context(), query); err != nil {
@@ -99,8 +109,10 @@ func withExtra(t *testing.T, extra fstest.MapFS) fstest.MapFS {
 func TestMigrateRefusesAnEmptyDatabaseWithoutApply(t *testing.T) {
 	conn := openMigrationConn(t)
 	dropAllTables(t, conn)
+	cfg := appConfig(t)
+	cfg.Database.AutoMigrate = false
 
-	_, err := migrate(t.Context(), conn, migrations.Files, verifyOnly)
+	err := Migrate(t.Context(), cfg)
 	if err == nil || !strings.Contains(err.Error(), "into the empty database") {
 		t.Fatalf("migrate() error = %v, want the empty database refused", err)
 	}
@@ -178,7 +190,7 @@ func TestMigrateRefusesADatabaseItCannotBaseline(t *testing.T) {
 
 			_, err := migrate(t.Context(), conn, manualFiles(t), applyAll)
 			refusalOnADatabaseInUse(t, err, tt.want)
-			if tables, err := baseTables(t.Context(), conn); err != nil || tables["schema_migrations"] {
+			if tables, err := baseTables(t.Context(), conn); err != nil || hasTable(tables, "schema_migrations") {
 				t.Errorf("a refused database got schema_migrations (%v)", err)
 			}
 		})
@@ -231,9 +243,8 @@ func TestMigrateRefusesAMigrationItDoesNotShip(t *testing.T) {
 	conn := openMigrationConn(t)
 	mustExec(t, conn, "INSERT INTO schema_migrations (version) VALUES (999)")
 
-	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err == nil || !strings.Contains(err.Error(), "records migration 999") {
-		t.Fatalf("migrate() error = %v, want one naming 999", err)
-	}
+	_, err := migrate(t.Context(), conn, migrations.Files, applyAll)
+	refusalOnADatabaseInUse(t, err, "records migration 999")
 }
 
 func TestMigrateWaitsForAnotherInstance(t *testing.T) {
@@ -305,11 +316,7 @@ func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
 	fresh := schemaSignature(t, conn)
 
 	dropAllTables(t, conn)
-	old, err := os.ReadFile("testdata/schema_at_021.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustExec(t, conn, string(old))
+	mustExec(t, conn, schemaAt021SQL)
 	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
 		t.Fatal(err)
 	}
@@ -324,18 +331,6 @@ func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
 		if !slices.Contains(fresh, line) {
 			t.Errorf("only the upgraded database has: %s", line)
 		}
-	}
-}
-
-// refusalOnADatabaseInUse fails the test unless err refuses the database
-// without advising to load the snapshot, which drops every table.
-func refusalOnADatabaseInUse(t *testing.T, err error, want string) {
-	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("migrate() error = %v, want one containing %q", err, want)
-	}
-	if strings.Contains(err.Error(), snapshotFile) {
-		t.Errorf("the refusal names the snapshot: %v", err)
 	}
 }
 
@@ -393,7 +388,7 @@ func TestMigratePlanChangesNothing(t *testing.T) {
 	conn := openMigrationConn(t)
 	dropAllTables(t, conn)
 
-	report, err := migrate(t.Context(), conn, migrations.Files, planOnly)
+	report, err := CheckMigrations(t.Context(), appConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,11 +399,7 @@ func TestMigratePlanChangesNothing(t *testing.T) {
 		t.Errorf("tables after a plan = %v (%v), want none", tables, err)
 	}
 
-	old, err := os.ReadFile("testdata/schema_at_021.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustExec(t, conn, string(old))
+	mustExec(t, conn, schemaAt021SQL)
 	files := withExtra(t, fstest.MapFS{"900_add.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_plan INT NULL;")}})
 	report, err = migrate(t.Context(), conn, files, planOnly)
 	if err != nil {
@@ -417,7 +408,7 @@ func TestMigratePlanChangesNothing(t *testing.T) {
 	if !slices.Contains(report, "A start would apply migrations/900_add.sql") || !slices.Contains(report, "A start would load migrations/schema_migrations_baseline.sql to record migrations 001 to 021") {
 		t.Errorf("report = %q, want the baseline and 900", report)
 	}
-	if tables, err := baseTables(t.Context(), conn); err != nil || tables["schema_migrations"] {
+	if tables, err := baseTables(t.Context(), conn); err != nil || hasTable(tables, "schema_migrations") {
 		t.Errorf("a plan created schema_migrations (%v)", err)
 	}
 }
@@ -428,15 +419,18 @@ func TestMigrateStopsAtTheMigrationTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = unlockMigrations(context.Background(), other) })
-	cfg := appConfig(t)
-	cfg.Database.MigrationTimeout = 2 * time.Second
+	// 1ns runs out while connecting, 2s while waiting for the lock.
+	for _, timeout := range []time.Duration{time.Nanosecond, 2 * time.Second} {
+		cfg := appConfig(t)
+		cfg.Database.MigrationTimeout = timeout
 
-	start := time.Now()
-	err := Migrate(t.Context(), cfg)
-	if err == nil || !strings.Contains(err.Error(), "did not finish within 2s (BABBEL_DB_MIGRATION_TIMEOUT)") {
-		t.Fatalf("Migrate() error = %v, want the timeout named", err)
-	}
-	if elapsed := time.Since(start); elapsed > 30*time.Second {
-		t.Errorf("Migrate() took %s, want it stopped by the timeout", elapsed)
+		start := time.Now()
+		err := Migrate(t.Context(), cfg)
+		if want := fmt.Sprintf("did not finish within %s (BABBEL_DB_MIGRATION_TIMEOUT)", timeout); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("Migrate() error = %v, want %q", err, want)
+		}
+		if elapsed := time.Since(start); elapsed > 30*time.Second {
+			t.Errorf("Migrate() took %s, want it stopped by the timeout", elapsed)
+		}
 	}
 }

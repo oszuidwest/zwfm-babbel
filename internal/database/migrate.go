@@ -112,11 +112,11 @@ func openMigrationDB(cfg *config.Config) (*sql.DB, error) {
 	dsn.MultiStatements = true
 	dsn.ReadTimeout = 0
 	dsn.WriteTimeout = 0
-	db, err := sql.Open("mysql", dsn.FormatDSN())
+	connector, err := mysql.NewConnector(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open database for migrations: %w", err)
 	}
-	return db, nil
+	return sql.OpenDB(connector), nil
 }
 
 // migrate runs on one connection, because the lock belongs to the connection
@@ -213,11 +213,11 @@ func listMigrations(files fs.FS) ([]migration, error) {
 // applied its own. The messages never advise loading the snapshot, which
 // drops every table.
 func planMigrations(shipped []migration, applied map[int]bool) ([]migration, error) {
-	known := map[int]bool{}
+	unknown := maps.Clone(applied)
 	var pending []migration
 	var manual []string
 	for _, m := range shipped {
-		known[m.version] = true
+		delete(unknown, m.version)
 		switch {
 		case applied[m.version]:
 		case m.version <= lastManualVersion:
@@ -226,14 +226,12 @@ func planMigrations(shipped []migration, applied map[int]bool) ([]migration, err
 			pending = append(pending, m)
 		}
 	}
-	var unknown []string
-	for _, version := range slices.Sorted(maps.Keys(applied)) {
-		if !known[version] {
-			unknown = append(unknown, fmt.Sprintf("%03d", version))
-		}
-	}
 	if len(unknown) > 0 {
-		return nil, fmt.Errorf("the database records migration %s, which this Babbel version does not ship: run the Babbel version that applied it, or a newer one", strings.Join(unknown, ", "))
+		var versions []string
+		for _, version := range slices.Sorted(maps.Keys(unknown)) {
+			versions = append(versions, fmt.Sprintf("%03d", version))
+		}
+		return nil, fmt.Errorf("the database records migration %s, which this Babbel version does not ship: run the Babbel version that applied it, or a newer one", strings.Join(versions, ", "))
 	}
 	if !applied[1] {
 		return nil, errors.New("schema_migrations does not record version 001, so Babbel did not fill it: check which migrations the database has, as migrations/README.md describes, before you change that table")
@@ -288,8 +286,9 @@ func unlockMigrations(ctx context.Context, conn *sql.Conn) error {
 	return nil
 }
 
+// baseTables maps each table to whether its character set is not utf8mb4.
 func baseTables(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
-	return queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, TRUE FROM information_schema.TABLES
+	return queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, TABLE_COLLATION NOT LIKE 'utf8mb4%' FROM information_schema.TABLES
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`)
 }
 

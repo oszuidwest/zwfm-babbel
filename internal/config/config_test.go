@@ -52,20 +52,6 @@ func TestValidateAcceptsAudioTools(t *testing.T) {
 	}
 }
 
-func TestValidateMaxOpenConns(t *testing.T) {
-	t.Parallel()
-	cfg := validTestConfig(t)
-	cfg.Database.MaxOpenConns = 0
-	assertErrorContains(t, cfg.Validate(), "BABBEL_DB_MAX_OPEN_CONNS must be >= 1")
-}
-
-func TestValidateMigrationTimeout(t *testing.T) {
-	t.Parallel()
-	cfg := validTestConfig(t)
-	cfg.Database.MigrationTimeout = 0
-	assertErrorContains(t, cfg.Validate(), "BABBEL_DB_MIGRATION_TIMEOUT must be > 0")
-}
-
 func TestLoadFixedAudioSettings(t *testing.T) {
 	t.Setenv("BABBEL_BULLETIN_RETENTION", "24h")
 
@@ -161,6 +147,8 @@ func TestValidateRejectsUnsafeSettings(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty database password", mutate: func(cfg *Config) { cfg.Database.Password = "" }, wantErr: "BABBEL_DB_PASSWORD is required"},
+		{name: "no database connections", mutate: func(cfg *Config) { cfg.Database.MaxOpenConns = 0 }, wantErr: "BABBEL_DB_MAX_OPEN_CONNS must be >= 1"},
+		{name: "no migration timeout", mutate: func(cfg *Config) { cfg.Database.MigrationTimeout = 0 }, wantErr: "BABBEL_DB_MIGRATION_TIMEOUT must be > 0"},
 		{name: "zero retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = 0 }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "negative retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = -time.Hour }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "unknown samesite", mutate: func(cfg *Config) { cfg.Auth.CookieSameSite = "Strict" }, wantErr: "invalid BABBEL_COOKIE_SAMESITE"},
@@ -455,11 +443,9 @@ func TestLoadFixedTimeouts(t *testing.T) {
 }
 
 func TestLoadDatabaseSettings(t *testing.T) {
+	// An empty variable gets the default.
 	for _, name := range []string{"BABBEL_DB_MAX_OPEN_CONNS", "BABBEL_DB_AUTO_MIGRATE", "BABBEL_DB_MIGRATION_TIMEOUT"} {
-		t.Setenv(name, "") // Restores the variable after the test.
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
+		t.Setenv(name, "")
 	}
 	cfg, err := Load()
 	if err != nil {

@@ -149,9 +149,7 @@ func TestPlanMigrations(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			pending, err := planMigrations(tt.shipped, tt.applied)
 			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("planMigrations() error = %v, want one containing %q", err, tt.wantErr)
-				}
+				refusalOnADatabaseInUse(t, err, tt.wantErr)
 				return
 			}
 			if err != nil {
@@ -161,6 +159,18 @@ func TestPlanMigrations(t *testing.T) {
 				t.Errorf("pending = %v, want %v", got, tt.wantPending)
 			}
 		})
+	}
+}
+
+// refusalOnADatabaseInUse fails the test unless err refuses the database
+// without advising to load the snapshot, which drops every table.
+func refusalOnADatabaseInUse(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want one containing %q", err, want)
+	}
+	if strings.Contains(err.Error(), snapshotFile) {
+		t.Errorf("the refusal names the snapshot: %v", err)
 	}
 }
 
@@ -174,7 +184,7 @@ func schemaAt021() schemaFacts {
 		if check.absent {
 			continue
 		}
-		schema.tables[check.table] = true
+		schema.tables[check.table] = false
 		if check.column != "" {
 			schema.columns[check.table+"."+check.column] = false
 		}
@@ -197,7 +207,7 @@ func TestCheckManualSchema(t *testing.T) {
 		{name: "leftover column of a table Babbel only updates", change: func(s *schemaFacts) { s.columns["tts_settings.model"] = true }, wantWarning: "tts_settings.model is still there"},
 		{name: "leftover column that blocks inserts", change: func(s *schemaFacts) { s.columns["bulletin_jobs.target_date"] = true }, wantProblem: "bulletin_jobs.target_date is still there and needs a value Babbel does not give on insert (migrations/012_drop_bulletin_job_target_date.sql removes it)"},
 		{name: "leftover table", change: func(s *schemaFacts) { s.tables["user_sessions"] = true }, wantWarning: "user_sessions is still there; migrations/021_drop_user_sessions.sql removes it"},
-		{name: "latin1", change: func(s *schemaFacts) { s.notUTF8MB4 = map[string]bool{"users": true} }, wantWarning: "tables users are not utf8mb4"},
+		{name: "latin1", change: func(s *schemaFacts) { s.tables["users"] = true }, wantWarning: "tables users are not utf8mb4"},
 		{name: "cascade", change: func(s *schemaFacts) { s.foreignKeys["stories.voice_id->voices"] = "CASCADE" }, wantProblem: "foreign key stories.voice_id->voices does CASCADE on delete instead of refusing it (migrations/020_refuse_delete_with_dependents.sql)"},
 		{name: "missing foreign key", change: func(s *schemaFacts) { delete(s.foreignKeys, "station_voices.voice_id->voices") }, wantProblem: "foreign key station_voices.voice_id->voices is missing (migrations/020_refuse_delete_with_dependents.sql)"},
 		{name: "no action refuses too", change: func(s *schemaFacts) { s.foreignKeys["stories.voice_id->voices"] = "NO ACTION" }},

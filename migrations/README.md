@@ -35,7 +35,8 @@ cannot be undone, so going back to an older version means restoring a backup.
 
 Babbel never applies `002` to `021` itself. With `BABBEL_DB_AUTO_MIGRATE=false`
 it applies nothing and only checks that the database has every migration of
-its version. Load `schema_migrations_baseline.sql` once by hand in that case.
+its version. Apply the steps `babbel -check-migrations` prints by hand in that
+case.
 
 `babbel -check-migrations` reports what a start would do (load the snapshot,
 record the baseline, apply which migrations, and the warnings) and changes

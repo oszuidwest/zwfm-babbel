@@ -4,18 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"maps"
-	"slices"
 )
 
 // schemaFacts is what checkManualSchema needs to know about a database.
 type schemaFacts struct {
+	// tables maps each table to whether its character set is not utf8mb4.
 	tables map[string]bool
 	// columns maps "table.column" to whether an insert must give it a value:
 	// it is NOT NULL, has no default and is not filled by the database.
 	columns map[string]bool
-	// notUTF8MB4 lists Babbel's tables with another character set.
-	notUTF8MB4 map[string]bool
 	// foreignKeys maps "table.column->referenced_table" to the delete rule.
 	foreignKeys map[string]string
 }
@@ -76,7 +73,11 @@ var refusingForeignKeys = []string{
 // find, each with the migration that brings it; warnings are leftovers that a
 // cleanup migration removes and that Babbel works with.
 func checkManualSchema(schema schemaFacts) (problems, warnings []string) {
+	notUTF8MB4 := map[string]bool{}
 	for _, check := range manualSchemaChecks {
+		if check.column == "" && !check.absent && schema.tables[check.table] {
+			notUTF8MB4[check.table] = true
+		}
 		problem, warning := check.compare(schema)
 		if problem != "" {
 			problems = append(problems, problem)
@@ -85,8 +86,8 @@ func checkManualSchema(schema schemaFacts) (problems, warnings []string) {
 			warnings = append(warnings, warning)
 		}
 	}
-	if len(schema.notUTF8MB4) > 0 {
-		warnings = append(warnings, fmt.Sprintf("tables %s are not utf8mb4, so text such as emoji fails in them; migrations/019_utf8mb4_tables.sql converts them", sortedNames(schema.notUTF8MB4)))
+	if len(notUTF8MB4) > 0 {
+		warnings = append(warnings, fmt.Sprintf("tables %s are not utf8mb4, so text such as emoji fails in them; migrations/019_utf8mb4_tables.sql converts them", sortedNames(notUTF8MB4)))
 	}
 	return append(problems, checkForeignKeys(schema)...), warnings
 }
@@ -126,13 +127,6 @@ func checkForeignKeys(schema schemaFacts) []string {
 	return problems
 }
 
-// isBabbelTable reports whether every Babbel database at 021 has the table.
-func isBabbelTable(table string) bool {
-	return slices.ContainsFunc(manualSchemaChecks, func(c schemaCheck) bool {
-		return c.table == table && c.column == "" && !c.absent
-	})
-}
-
 func readSchemaFacts(ctx context.Context, conn *sql.Conn, tables map[string]bool) (schemaFacts, error) {
 	columns, err := queryMap[string, bool](ctx, conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME),
 			IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL AND EXTRA NOT LIKE '%auto_increment%' AND EXTRA NOT LIKE '%GENERATED%'
@@ -140,12 +134,6 @@ func readSchemaFacts(ctx context.Context, conn *sql.Conn, tables map[string]bool
 	if err != nil {
 		return schemaFacts{}, err
 	}
-	notUTF8MB4, err := queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, TRUE FROM information_schema.TABLES
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION NOT LIKE 'utf8mb4%'`)
-	if err != nil {
-		return schemaFacts{}, err
-	}
-	maps.DeleteFunc(notUTF8MB4, func(table string, _ bool) bool { return !isBabbelTable(table) })
 	foreignKeys, err := queryMap[string, string](ctx, conn, `SELECT CONCAT(k.TABLE_NAME, '.', k.COLUMN_NAME, '->', k.REFERENCED_TABLE_NAME), r.DELETE_RULE
 		FROM information_schema.KEY_COLUMN_USAGE k
 		JOIN information_schema.REFERENTIAL_CONSTRAINTS r
@@ -154,5 +142,5 @@ func readSchemaFacts(ctx context.Context, conn *sql.Conn, tables map[string]bool
 	if err != nil {
 		return schemaFacts{}, err
 	}
-	return schemaFacts{tables: tables, columns: columns, notUTF8MB4: notUTF8MB4, foreignKeys: foreignKeys}, nil
+	return schemaFacts{tables: tables, columns: columns, foreignKeys: foreignKeys}, nil
 }
