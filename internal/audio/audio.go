@@ -515,10 +515,20 @@ func (s *Service) shapeBed(
 	if !readable(jinglePath) {
 		return shape, nil
 	}
-	bedSeconds, err := s.Duration(ctx, jinglePath)
-	if err != nil {
+	// A fade-out also needs the spoken files; they are probed together with
+	// the jingle.
+	probed := []string{jinglePath}
+	if jingle.BedFadeOut > 0 {
+		probed = append(probed, paths...)
+	}
+	lengths, failed, err := probeDurations(ctx, probed, probeConcurrency, s.Duration)
+	if failed == 0 {
 		return shape, fmt.Errorf("probe jingle %s: %w", jinglePath, err)
 	}
+	if err != nil {
+		return shape, fmt.Errorf("probe %s: %w", probed[failed], err)
+	}
+	bedSeconds := lengths[0]
 
 	mix := float64(mixMs) / 1000
 	if jingle.BedLoop && bedSeconds > mix {
@@ -529,12 +539,10 @@ func (s *Service) shapeBed(
 		return shape, nil
 	}
 
+	// Summed in playback order, so the fade start does not depend on which
+	// probe finished first.
 	speechEnd := mix + float64(pauseMs*(len(paths)-1))/1000
-	for _, path := range paths {
-		seconds, err := s.Duration(ctx, path)
-		if err != nil {
-			return shape, fmt.Errorf("probe %s: %w", path, err)
-		}
+	for _, seconds := range lengths[1:] {
 		speechEnd += seconds
 	}
 	tail := jingle.BedFadeOut
