@@ -166,13 +166,6 @@ type AudioConfig struct {
 	TrimSilenceDB *float64 `env:"AUDIO_TRIM_SILENCE_DB"`
 }
 
-// Trim silence thresholds outside this range would either keep the room tone
-// of a recording or cut into quiet speech.
-const (
-	minTrimSilenceDB = -90
-	maxTrimSilenceDB = -20
-)
-
 // Load reads configuration from environment variables.
 func Load() (*Config, error) {
 	cfg := fixedConfig()
@@ -355,9 +348,10 @@ func (c *Config) validateCore() error {
 		return fmt.Errorf("BABBEL_BULLETIN_RETENTION must be > 0 (got %s)", c.Audio.BulletinRetention)
 	}
 
-	if t := c.Audio.TrimSilenceDB; t != nil && !(*t >= minTrimSilenceDB && *t <= maxTrimSilenceDB) {
-		return fmt.Errorf("BABBEL_AUDIO_TRIM_SILENCE_DB must be between %d and %d dBFS (got %v)",
-			minTrimSilenceDB, maxTrimSilenceDB, *t)
+	// Outside this range trimming would keep room tone or cut into quiet
+	// speech. The negated form also rejects NaN.
+	if t := c.Audio.TrimSilenceDB; t != nil && !(*t >= -90 && *t <= -20) {
+		return fmt.Errorf("BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20 dBFS (got %v)", *t)
 	}
 	return nil
 }

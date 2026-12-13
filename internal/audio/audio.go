@@ -148,7 +148,10 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 	if err := s.probeAudio(ctx, inputPath); err != nil {
 		return 0, err
 	}
-	prefix := s.storyFilterPrefix()
+	prefix := monoDownmixFilter
+	if t := s.config.Audio.TrimSilenceDB; t != nil {
+		prefix += "," + silenceTrimFilter(*t)
+	}
 	stats, err := s.measureLoudness(ctx, inputPath, prefix)
 	if err != nil {
 		return 0, err
@@ -165,23 +168,10 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 	if err != nil {
 		return 0, err
 	}
-	// Loudness alone does not catch a short click that trimming left behind.
 	if s.config.Audio.TrimSilenceDB != nil && duration < minTrimmedStorySeconds {
-		if removeErr := os.Remove(outputPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			return 0, fmt.Errorf("remove trimmed story audio: %w", removeErr)
-		}
-		return 0, &SilentError{stats: stats}
+		return 0, errors.Join(&SilentError{stats: stats}, os.Remove(outputPath))
 	}
 	return duration, nil
-}
-
-// storyFilterPrefix downmixes story audio to mono and, when configured, trims
-// leading and trailing silence, so both loudness passes see the same signal.
-func (s *Service) storyFilterPrefix() string {
-	if s.config.Audio.TrimSilenceDB == nil {
-		return monoDownmixFilter
-	}
-	return monoDownmixFilter + "," + silenceTrimFilter(*s.config.Audio.TrimSilenceDB)
 }
 
 // silenceTrimFilter removes leading silence, then trailing silence by running

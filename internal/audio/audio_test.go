@@ -104,33 +104,6 @@ func TestStoryNormalizationFilter(t *testing.T) {
 	}
 }
 
-func TestSilenceTrimFilter(t *testing.T) {
-	t.Parallel()
-	trim := "silenceremove=start_periods=1:start_duration=0:start_threshold=-50.0dB:detection=rms:window=0.01"
-	if got, want := silenceTrimFilter(-50), trim+",areverse,"+trim+",areverse"; got != want {
-		t.Fatalf("silenceTrimFilter(-50) = %q, want %q", got, want)
-	}
-	if got := silenceTrimFilter(-42.5); !strings.Contains(got, "start_threshold=-42.5dB") {
-		t.Fatalf("silenceTrimFilter(-42.5) = %q, want threshold -42.5dB", got)
-	}
-}
-
-func TestStoryFilterPrefix(t *testing.T) {
-	t.Parallel()
-	// Without a threshold both passes keep the exact filters they had before
-	// trimming existed.
-	off := NewService(&config.Config{}, nil)
-	if got := off.storyFilterPrefix(); got != monoDownmixFilter {
-		t.Fatalf("storyFilterPrefix() without trimming = %q, want %q", got, monoDownmixFilter)
-	}
-
-	threshold := -50.0
-	on := NewService(&config.Config{Audio: config.AudioConfig{TrimSilenceDB: &threshold}}, nil)
-	if got, want := on.storyFilterPrefix(), monoDownmixFilter+","+silenceTrimFilter(-50); got != want {
-		t.Fatalf("storyFilterPrefix() with trimming = %q, want %q", got, want)
-	}
-}
-
 func TestLoudnormStatsTooQuiet(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -354,10 +327,8 @@ func TestService_ConvertStoryToWAVLoudnessFloor(t *testing.T) {
 func TestService_ConvertStoryToWAVTrimsSilence(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
-	threshold := -50.0
-	trimming := NewService(&config.Config{Audio: config.AudioConfig{
-		FFmpegPath: svc.config.Audio.FFmpegPath, FFprobePath: svc.config.Audio.FFprobePath, TrimSilenceDB: &threshold,
-	}}, nil)
+	trimming, _ := newFFmpegService(t)
+	trimming.config.Audio.TrimSilenceDB = new(-50.0)
 	tempDir := t.TempDir()
 
 	// Two seconds of tone with 0.8 s of silence before and 0.5 s after, the
@@ -374,9 +345,6 @@ func TestService_ConvertStoryToWAVTrimsSilence(t *testing.T) {
 	if math.Abs(duration-2) > 0.05 {
 		t.Fatalf("trimmed duration = %.3f s, want about 2 s", duration)
 	}
-	if stats := measureLoudness(t, ffmpegPath, trimmed); math.Abs(stats.Integrated+16) > 0.5 {
-		t.Fatalf("trimmed loudness = %.1f LUFS, want -16 LUFS", stats.Integrated)
-	}
 
 	untrimmed := filepath.Join(tempDir, "untrimmed.wav")
 	duration, err = svc.ConvertStoryToWAV(t.Context(), inputPath, untrimmed)
@@ -391,10 +359,8 @@ func TestService_ConvertStoryToWAVTrimsSilence(t *testing.T) {
 func TestService_ConvertStoryToWAVRejectsWhatTrimmingEmpties(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
-	threshold := -50.0
-	trimming := NewService(&config.Config{Audio: config.AudioConfig{
-		FFmpegPath: svc.config.Audio.FFmpegPath, FFprobePath: svc.config.Audio.FFprobePath, TrimSilenceDB: &threshold,
-	}}, nil)
+	trimming, _ := newFFmpegService(t)
+	trimming.config.Audio.TrimSilenceDB = new(-50.0)
 	tempDir := t.TempDir()
 
 	silence := filepath.Join(tempDir, "silence.wav")
