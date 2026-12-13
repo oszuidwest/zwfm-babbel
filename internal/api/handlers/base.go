@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-sql-driver/mysql"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/auth"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
@@ -349,6 +350,15 @@ func handleAvailabilityError(c *gin.Context, err error) bool {
 			strings.ToLower(upstream.Resource)+".upstream_failed",
 			hint,
 		)
+		return true
+	}
+
+	// A deadlock or lock wait timeout fails only this request, so it is not
+	// counted as a database failure.
+	if mysqlErr, ok := errors.AsType[*mysql.MySQLError](err); ok && (mysqlErr.Number == 1213 || mysqlErr.Number == 1205) {
+		logErrorWithCause("database", "database_busy", err, mysqlErr)
+		utils.ProblemExtended(c, http.StatusServiceUnavailable,
+			"The database is busy", "internal.database_busy", "Check the current state, then try again")
 		return true
 	}
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-sql-driver/mysql"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
@@ -201,6 +202,23 @@ func TestHandleServiceErrorAlertsOnlyOperationalFailures(t *testing.T) {
 				t.Fatalf("event key = %q, want %q", alerts.events[0].Key, tt.wantKey)
 			}
 		})
+	}
+}
+
+func TestHandleServiceError_LockContentionIsRetryable(t *testing.T) {
+	for _, err := range []error{
+		apperrors.Database("Story", "update", fmt.Errorf("transaction failed: %w", &mysql.MySQLError{Number: 1213})),
+		fmt.Errorf("insert audit event: %w", &mysql.MySQLError{Number: 1205}),
+	} {
+		c, rec := newProblemContext(t)
+		alerts := &automationAlertRecorder{}
+		c.Set(alertContextKey, alerts)
+
+		handleServiceError(c, err, "Story")
+		if problem := decodeProblem(t, rec); rec.Code != http.StatusServiceUnavailable ||
+			problem.Code != "internal.database_busy" || problem.Hint == "" || len(alerts.events) != 0 {
+			t.Fatalf("%v: status = %d, code = %q, events = %+v", err, rec.Code, problem.Code, alerts.events)
+		}
 	}
 }
 
