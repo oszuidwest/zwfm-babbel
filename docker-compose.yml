@@ -13,10 +13,6 @@ services:
       - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      # Babbel would create the tables itself, but the development login below
-      # needs them before Babbel starts.
-      - ./migrations/001_complete_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
-      - ./tests/fixtures/dev-admin.sql:/docker-entrypoint-initdb.d/02-dev-admin.sql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       timeout: 20s
@@ -57,6 +53,20 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Adds the admin/admin login once Babbel has created the tables. Never in
+  # production.
+  dev-admin:
+    image: mysql:9.7
+    volumes:
+      - ./tests/fixtures/dev-admin.sql:/dev-admin.sql:ro
+    entrypoint:
+      - sh
+      - -c
+      - until mysql -h mysql -u babbel -pbabbel babbel -e 'SELECT 1 FROM schema_migrations' >/dev/null 2>&1; do sleep 1; done; mysql -h mysql -u babbel -pbabbel babbel < /dev-admin.sql
+    depends_on:
+      mysql:
+        condition: service_healthy
 
 volumes:
   mysql_data:

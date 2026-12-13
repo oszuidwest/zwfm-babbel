@@ -5,76 +5,38 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
-	"github.com/oszuidwest/zwfm-babbel/migrations"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
 
-const (
-	snapshotFile = "001_complete_schema.sql"
-	baselineFile = "schema_migrations_baseline.sql"
-	// lastManualVersion is the last migration from before Babbel applied its
-	// own. Babbel never runs it or an earlier one: some of them need a stopped
-	// server, a session variable or manual cleanup.
-	lastManualVersion = 21
-	// migrationLockWait is how long a second instance waits for the first to
-	// finish migrating.
-	migrationLockWait = time.Minute
-)
+// migrationLockWait is how long a second instance waits for the first to
+// finish migrating.
+const migrationLockWait = time.Minute
 
-var migrationFileName = regexp.MustCompile(`^(\d{3})_.+\.sql$`)
+// createLedger creates the table that records the versions a database has.
+const createLedger = `CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    INT       NOT NULL PRIMARY KEY,
+    applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`
 
-// migration is one numbered SQL file.
-type migration struct {
-	version int
-	name    string
-}
-
-// migrateMode says what a run may do to the database.
-type migrateMode int
-
-const (
-	// modeApply changes the schema.
-	modeApply migrateMode = iota
-	// modeVerify changes nothing and refuses a database that is not up to
-	// date. BABBEL_DB_AUTO_MIGRATE=false selects it.
-	modeVerify
-	// modePlan changes nothing and reports what modeApply would do.
-	modePlan
-)
-
-// migrateOptions controls one migration run.
-type migrateOptions struct {
-	mode     migrateMode
-	lockWait time.Duration
-}
-
-// Migrate brings the database schema up to the version this Babbel ships, or,
-// with BABBEL_DB_AUTO_MIGRATE=false, checks that it is there already.
+// Migrate brings the database schema up to the version this Babbel has.
 func Migrate(ctx context.Context, cfg *config.Config) error {
-	mode := modeApply
-	if !cfg.Database.AutoMigrate {
-		mode = modeVerify
-	}
-	_, err := runMigrations(ctx, cfg, mode)
+	_, err := runMigrations(ctx, cfg, false)
 	return err
 }
 
 // CheckMigrations reports what Migrate would do, without changing the
 // database. It fails where Migrate would refuse to start.
 func CheckMigrations(ctx context.Context, cfg *config.Config) ([]string, error) {
-	return runMigrations(ctx, cfg, modePlan)
+	return runMigrations(ctx, cfg, true)
 }
 
-func runMigrations(ctx context.Context, cfg *config.Config, mode migrateMode) ([]string, error) {
+func runMigrations(ctx context.Context, cfg *config.Config, planOnly bool) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, cfg.Database.MigrationTimeout)
 	defer cancel()
 
@@ -90,7 +52,7 @@ func runMigrations(ctx context.Context, cfg *config.Config, mode migrateMode) ([
 			return nil, fmt.Errorf("connect to database for migrations: %w", err)
 		}
 		defer func() { _ = conn.Close() }()
-		return migrate(ctx, conn, migrations.Files, migrateOptions{mode: mode, lockWait: migrationLockWait})
+		return migrate(ctx, conn, migrations, planOnly, migrationLockWait)
 	}()
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, fmt.Errorf("the migrations did not finish within %s (BABBEL_DB_MIGRATION_TIMEOUT): %w", cfg.Database.MigrationTimeout, err)
@@ -98,14 +60,13 @@ func runMigrations(ctx context.Context, cfg *config.Config, mode migrateMode) ([
 	return report, err
 }
 
-// openMigrationDB opens a pool next to the application pool. The snapshot and
-// the migrations are files of many statements, and an ALTER TABLE on a large
-// table may take longer than the read deadline that bounds a request; the
-// migration timeout bounds the whole run instead.
+// openMigrationDB opens a pool next to the application pool. An ALTER TABLE
+// on a large table may take longer than the read deadline that bounds a
+// request; the migration timeout bounds the whole run instead.
 func openMigrationDB(cfg *config.Config) (*sql.DB, error) {
 	migrationCfg := *cfg
 	migrationCfg.Database.ReadTimeout, migrationCfg.Database.WriteTimeout = 0, 0
-	db, err := sql.Open("mysql", mysqlDSN(&migrationCfg)+"&multiStatements=true")
+	db, err := sql.Open("mysql", mysqlDSN(&migrationCfg))
 	if err != nil {
 		return nil, fmt.Errorf("open database for migrations: %w", err)
 	}
@@ -114,13 +75,9 @@ func openMigrationDB(cfg *config.Config) (*sql.DB, error) {
 
 // migrate runs on one connection, because the lock belongs to the connection
 // that took it. A plan run only reads, so it takes no lock.
-func migrate(ctx context.Context, conn *sql.Conn, files fs.FS, opts migrateOptions) (report []string, err error) {
-	shipped, err := listMigrations(files)
-	if err != nil {
-		return nil, err
-	}
-	if opts.mode != modePlan {
-		if err := lockMigrations(ctx, conn, opts.lockWait); err != nil {
+func migrate(ctx context.Context, conn *sql.Conn, steps []migration, planOnly bool, lockWait time.Duration) (report []string, err error) {
+	if !planOnly {
+		if err := lockMigrations(ctx, conn, lockWait); err != nil {
 			return nil, err
 		}
 		// The release stays within the migration timeout. MySQL also ends the
@@ -128,133 +85,79 @@ func migrate(ctx context.Context, conn *sql.Conn, files fs.FS, opts migrateOptio
 		defer func() { err = errors.Join(err, unlockMigrations(ctx, conn)) }()
 	}
 
-	plan, err := planRun(ctx, conn, shipped)
+	plan, err := planRun(ctx, conn, steps)
 	if err != nil {
 		return nil, err
 	}
-	if opts.mode == modePlan {
+	if planOnly {
 		return plan.describe(), nil
 	}
 	plan.logWarnings()
-	if opts.mode == modeVerify {
-		err = plan.verify()
-	} else {
-		err = executePlan(ctx, conn, files, plan)
+	if err := executePlan(ctx, conn, plan); err != nil {
+		return nil, err
 	}
-	if err == nil {
-		logger.Info("Database schema is up to date", "version", plan.current)
-	}
-	return nil, err
+	logger.Info("Database schema is up to date", "version", plan.current)
+	return nil, nil
 }
 
-// executePlan makes the changes planRun decided on.
-func executePlan(ctx context.Context, conn *sql.Conn, files fs.FS, plan migrationPlan) error {
-	if plan.loadSnapshot {
-		logger.Info("Loading the schema into the empty database", "file", snapshotFile)
-		return execFile(ctx, conn, files, snapshotFile)
-	}
-	if plan.baseline {
-		if err := execFile(ctx, conn, files, baselineFile); err != nil {
+// executePlan makes the changes planRun decided on. Each step is recorded
+// after its last statement.
+func executePlan(ctx context.Context, conn *sql.Conn, plan migrationPlan) error {
+	if plan.create || plan.adopt {
+		var statements []string
+		if plan.create {
+			logger.Info("Creating the schema in the empty database", "version", baseVersion)
+			statements = baseSchema
+		}
+		if err := execStatements(ctx, conn, slices.Concat(statements, []string{createLedger}), baseVersion); err != nil {
 			return err
 		}
-		logger.Info("Recorded the migrations of a database migrated by hand", "first", 1, "last", lastManualVersion, "file", baselineFile)
 	}
-	// Each migration records itself with its last statement. MySQL commits
-	// each DDL statement on its own, so a file that fails halfway stays half
-	// applied and is not recorded.
-	for _, m := range plan.run {
-		if err := execFile(ctx, conn, files, m.name); err != nil {
-			return fmt.Errorf("%w; later migrations were not applied", err)
+	for _, step := range plan.run {
+		if err := execStatements(ctx, conn, step.statements, step.version); err != nil {
+			return fmt.Errorf("%w. MySQL commits each schema change at once, so migration %d may be half applied: check the database against it before you start again; later migrations were not applied", err, step.version)
 		}
-		logger.Info("Applied database migration", "file", m.name)
+		logger.Info("Applied database migration", "version", step.version)
 	}
 	return nil
 }
 
-// listMigrations returns the numbered files in version order. The baseline is
-// the only other .sql file it accepts: a misnamed migration would otherwise
-// never run.
-func listMigrations(files fs.FS) ([]migration, error) {
-	names, err := fs.Glob(files, "*.sql")
-	if err != nil {
-		return nil, fmt.Errorf("list migrations: %w", err)
-	}
-	// fs.Glob returns the names sorted, and the version is zero-padded, so the
-	// list comes out in version order.
-	var list []migration
-	for _, name := range names {
-		if name == baselineFile {
-			continue
+func execStatements(ctx context.Context, conn *sql.Conn, statements []string, version int) error {
+	for _, statement := range statements {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("apply migration %d: %w", version, err)
 		}
-		match := migrationFileName.FindStringSubmatch(name)
-		if match == nil {
-			return nil, fmt.Errorf("migrations/%s is not named like a migration (NNN_description.sql)", name)
-		}
-		version, _ := strconv.Atoi(match[1]) // three digits always parse
-		if n := len(list); n > 0 && list[n-1].version == version {
-			return nil, fmt.Errorf("migrations %s and %s share version %03d", list[n-1].name, name, version)
-		}
-		list = append(list, migration{version: version, name: name})
 	}
-	if len(list) == 0 || list[0].name != snapshotFile {
-		return nil, fmt.Errorf("the migrations lack %s", snapshotFile)
+	if _, err := conn.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES (?)", version); err != nil {
+		return fmt.Errorf("record migration %d: %w", version, err)
 	}
-	return list, nil
+	return nil
 }
 
-// planMigrations returns the shipped migrations the database has not
-// recorded. It refuses a database that records a migration this version does
-// not ship, and one that lacks the record of a migration from before Babbel
-// applied its own. The messages never advise loading the snapshot, which
-// drops every table.
-func planMigrations(shipped []migration, applied map[int]bool) ([]migration, error) {
+// pendingMigrations returns the steps the database has not recorded. It
+// refuses a database that records a version this Babbel does not have, and
+// one without baseVersion, which Babbel records first.
+func pendingMigrations(steps []migration, applied map[int]bool) ([]migration, error) {
 	unknown := maps.Clone(applied)
+	delete(unknown, baseVersion)
 	var pending []migration
-	var manual []string
-	for _, m := range shipped {
-		delete(unknown, m.version)
-		switch {
-		case applied[m.version]:
-		case m.version <= lastManualVersion:
-			manual = append(manual, "migrations/"+m.name)
-		default:
-			pending = append(pending, m)
+	for _, step := range steps {
+		delete(unknown, step.version)
+		if !applied[step.version] {
+			pending = append(pending, step)
 		}
 	}
 	if len(unknown) > 0 {
 		var versions []string
 		for _, version := range slices.Sorted(maps.Keys(unknown)) {
-			versions = append(versions, fmt.Sprintf("%03d", version))
+			versions = append(versions, fmt.Sprintf("%d", version))
 		}
-		return nil, fmt.Errorf("the database records migration %s, which this Babbel version does not ship: run the Babbel version that applied it, or a newer one", strings.Join(versions, ", "))
+		return nil, fmt.Errorf("the database records migration %s, which this Babbel version does not have: run the Babbel version that applied it, or a newer one", strings.Join(versions, ", "))
 	}
-	if !applied[1] {
-		return nil, errors.New("schema_migrations does not record version 001, so Babbel did not fill it: check which migrations the database has, as migrations/README.md describes, before you change that table")
-	}
-	if len(manual) > 0 {
-		return nil, fmt.Errorf("schema_migrations does not record %s; Babbel does not apply migrations up to %03d itself and cannot tell whether the database has them. Check the database against migrations/README.md, apply what it lacks by hand, and record each version in schema_migrations",
-			strings.Join(manual, ", "), lastManualVersion)
+	if !applied[baseVersion] {
+		return nil, fmt.Errorf("schema_migrations does not record version %d, which Babbel records first, so Babbel did not fill it. Babbel changes nothing", baseVersion)
 	}
 	return pending, nil
-}
-
-func versionsUpTo(last int) map[int]bool {
-	versions := map[int]bool{}
-	for version := 1; version <= last; version++ {
-		versions[version] = true
-	}
-	return versions
-}
-
-func execFile(ctx context.Context, conn *sql.Conn, files fs.FS, name string) error {
-	content, err := fs.ReadFile(files, name)
-	if err != nil {
-		return fmt.Errorf("read migrations/%s: %w", name, err)
-	}
-	if _, err := conn.ExecContext(ctx, string(content)); err != nil {
-		return fmt.Errorf("apply migrations/%s: %w", name, err)
-	}
-	return nil
 }
 
 // migrationLockName is per database, so Babbel instances on other databases of

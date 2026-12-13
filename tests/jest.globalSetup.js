@@ -76,6 +76,11 @@ async function globalSetup() {
 
     console.log('\nStep 4/4: Waiting for API to be ready...');
     await waitForApi();
+    // Babbel creates the tables when it starts; dev-admin then adds the login.
+    execFileSync('docker', ['compose', 'wait', 'dev-admin'], {
+      cwd: PROJECT_ROOT,
+      stdio: 'inherit'
+    });
 
     console.log('\n========================================');
     console.log('  Docker Setup Complete');

@@ -198,6 +198,10 @@ func (e *NotInitializedError) Error() string {
 // Unwrap exposes the captured initialization cause for errors.Is/As.
 func (e *NotInitializedError) Unwrap() error { return e.cause }
 
+// MissingTableHint is the hint for a missing table. Babbel creates every table
+// when it starts, so a missing one was removed afterwards.
+const MissingTableHint = "restore the table from the database backup"
+
 // NotInitialized creates a NotInitializedError for a missing setup prerequisite.
 func NotInitialized(resource, hint string, cause error) *NotInitializedError {
 	return &NotInitializedError{Resource: resource, Hint: hint, cause: cause}

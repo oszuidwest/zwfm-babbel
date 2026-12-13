@@ -62,7 +62,7 @@ tests/
 ├── jest.globalTeardown.js    # Cleanup (cookies, optional Docker stop)
 ├── jest.setupAfterEnv.js     # Per-file setup (auth, globals, custom matchers)
 ├── fixtures/                 # Test data fixtures
-│   ├── dev-admin.sql         # admin/admin login, loaded by docker-compose.yml and make db-reset
+│   ├── dev-admin.sql         # admin/admin login, added by docker-compose.yml and make db-reset
 │   └── README.md             # Fixture documentation
 ├── lib/
 │   ├── ApiHelper.js          # HTTP client with shared cookie-jar sessions

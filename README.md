@@ -189,27 +189,26 @@ Babbel reuses a database connection for at most 1 hour. The connect timeout is 1
 
 ### Database migrations
 
-Babbel creates the tables on an empty database and applies the migrations of a new version when it starts, before it accepts requests. The `schema_migrations` table records which migrations the database has. A lock makes a second instance wait until the first has finished.
+The schema lives in the code (`internal/database/schema.go`). When Babbel starts, before it accepts requests, it creates the tables on an empty database and applies the migrations of a new version. The `schema_migrations` table records which migrations the database has. A lock makes a second instance wait until the first has finished.
 
 | Env var | Default | Description |
 |---|---:|---|
-| `BABBEL_DB_AUTO_MIGRATE` | `true` | With `false`, Babbel changes no tables. It checks that the database has every migration of its version and does not start otherwise. |
 | `BABBEL_DB_MIGRATION_TIMEOUT` | `30m` | The longest the migrations at startup may take, the lock wait included. Babbel stops with an error after it. |
 
 The database user needs the CREATE privilege for `schema_migrations` and the ALTER, INDEX, DROP and REFERENCES privileges for migrations. `GRANT ALL ON babbel.*` gives them, and so does the MySQL image for `MYSQL_USER`.
 
-Before an update, check what the new version would do to the database. This changes nothing and stops with an error where the new version would refuse to start. With `BABBEL_DB_AUTO_MIGRATE=false`, apply the steps it lists by hand before the start:
+Before an update, check what the new version would do to the database. This changes nothing and stops with an error where the new version would refuse to start:
 
 ```bash
 docker compose pull babbel
 docker compose run --rm --no-deps babbel ./babbel -check-migrations
 ```
 
-A migration cannot be undone. Once a newer version has applied one, an older version that applies its own migrations does not start on that database, because it records a migration the older version does not have. To go back, restore the pre-update backup into an empty database before starting the older Babbel version.
+A migration cannot be undone. Once a newer version has applied one, an older version does not start on that database, because it records a migration the older version does not have. To go back, restore the pre-update backup into an empty database before starting the older Babbel version.
 
 A second instance waits up to 1 minute for the lock. If the first is still migrating then, the second stops with an error; with a restart policy such as `restart: always` it starts again and waits once more, until the migration has finished.
 
-[migrations/README.md](migrations/README.md) describes the first start on a database that was migrated by hand.
+On the first start of this version, a database of Babbel 1.1 gets its schema recorded as migration 1. Babbel first compares the tables, columns and keys with those of Babbel 1.1 and refuses a database that differs, without changing it. Update an older database to Babbel 1.1 first, with the migrations in [`migrations/` of v1.1.1](https://github.com/oszuidwest/zwfm-babbel/tree/v1.1.1/migrations).
 
 ### Audio tools
 
@@ -412,7 +411,6 @@ internal/
   tts/                  # ElevenLabs text-to-speech integration
   utils/                # Shared utilities
 tests/                  # Integration test suite
-migrations/             # Database migrations
 openapi.yaml           # API specification
 ```
 

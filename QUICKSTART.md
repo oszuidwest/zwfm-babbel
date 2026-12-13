@@ -232,7 +232,7 @@ docker compose run --rm --no-deps babbel ./babbel -check-migrations &&
   docker compose up -d
 ```
 
-Babbel applies the migrations of a new version when it starts, and logs each one. Make the backup above first: a migration cannot be undone. A database that was migrated by hand gets its migrations recorded on the first start, as [migrations/README.md](migrations/README.md) describes.
+Babbel applies the migrations of a new version when it starts, and logs each one. Make the backup above first: a migration cannot be undone. Babbel upgrades databases of Babbel 1.1 and newer; the [README](README.md#database-migrations) describes the first start on a database of Babbel 1.1.
 
 A newer MySQL version in the compose file upgrades the database files on its first start. An older version cannot start on them again, so make the backup above first.
 
@@ -258,7 +258,7 @@ A newer MySQL version in the compose file upgrades the database files on its fir
 - Check that stories are scheduled for the current day, by their dates and their weekdays
 - Check that the voice of each story is linked to the station in `/api/v1/station-voices`
 - For TTS, verify `BABBEL_ELEVENLABS_API_KEY` is set and the selected voice has an `elevenlabs_voice_id`
-- If `GET /api/v1/settings/tts` returns `tts_settings.not_initialized`, restore the singleton row from `migrations/001_complete_schema.sql` or reset with the complete schema
+- If `GET /api/v1/settings/tts` returns `tts_settings.not_initialized`, restore the `tts_settings` row with `id = 1` from the database backup
 
 **Database connection issues?**
 - Check MySQL is running: `docker compose ps`
@@ -460,10 +460,8 @@ cd zwfm-babbel
 # Install Go dependencies
 go mod download
 
-# Set up MySQL database, with the admin / admin development login
+# Set up an empty MySQL database; Babbel creates the tables on its first start
 mysql -u root -p -e "CREATE DATABASE babbel; CREATE USER 'babbel'@'localhost' IDENTIFIED BY 'your_local_db_password'; GRANT ALL ON babbel.* TO 'babbel'@'localhost';"
-mysql -u root -p babbel < migrations/001_complete_schema.sql
-mysql -u root -p babbel < tests/fixtures/dev-admin.sql
 
 # Configure environment
 # The binary does not read .env, so export these values in your shell.
@@ -473,6 +471,9 @@ export BABBEL_DB_PASSWORD=your_local_db_password
 
 # Run development server
 make run
+
+# Once it runs, add the admin / admin development login
+mysql -u root -p babbel < tests/fixtures/dev-admin.sql
 
 # Run tests
 make test-all

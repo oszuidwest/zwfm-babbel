@@ -11,7 +11,6 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
-	"github.com/oszuidwest/zwfm-babbel/migrations"
 )
 
 // In Europe/Amsterdam both instants have the local time 02:30, so a session
@@ -60,12 +59,13 @@ func TestNewGormDBKeepsTimestampsInTheRepeatedHour(t *testing.T) {
 	}
 }
 
-// This reloads 001, as make db-reset does. The server default must not decide
-// which text a table takes: on latin1, a column rejects IPA, ğ and emoji.
-func TestSnapshotIsUTF8MB4OnALatin1Database(t *testing.T) {
-	conn := migrationConn(t)
-	mustExec(t, conn, "ALTER DATABASE CHARACTER SET latin1 COLLATE latin1_swedish_ci")
-	if err := execFile(t.Context(), conn, migrations.Files, snapshotFile); err != nil {
+// The server default must not decide which text a table takes: on latin1, a
+// column rejects IPA, ğ and emoji.
+func TestNewSchemaIsUTF8MB4OnALatin1Database(t *testing.T) {
+	conn := openMigrationConn(t)
+	dropAllTables(t)
+	mustExec(t, setupConn(t), "ALTER DATABASE CHARACTER SET latin1 COLLATE latin1_swedish_ci")
+	if err := Migrate(t.Context(), appConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 	columns, err := queryMap[string, bool](t.Context(), conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME), TRUE FROM information_schema.COLUMNS
@@ -105,6 +105,6 @@ func appConfig(t *testing.T) *config.Config {
 		Host: parsed.Addr, User: parsed.User, Password: parsed.Passwd, Database: parsed.DBName,
 		MaxOpenConns: 1, ConnMaxLifetime: time.Minute,
 		ConnectTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute,
-		AutoMigrate: true, MigrationTimeout: 30 * time.Minute,
+		MigrationTimeout: 30 * time.Minute,
 	}}
 }

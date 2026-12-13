@@ -243,7 +243,7 @@ func translatePronunciationRulesRepoError(op apperrors.Operation, err error) err
 	if errors.Is(err, repository.ErrSchemaUnavailable) {
 		return apperrors.NotInitialized(
 			"pronunciation_rules",
-			"apply migrations/001_complete_schema.sql or migrations/007_pronunciation_rules.sql",
+			apperrors.MissingTableHint,
 			err,
 		)
 	}

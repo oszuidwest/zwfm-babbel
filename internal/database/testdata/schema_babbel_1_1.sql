@@ -1,10 +1,13 @@
+-- The schema as Babbel 1.1.1 shipped it, without schema_migrations. Tests
+-- load it as a database Babbel 1.1 used, and check that baseSchema creates the
+-- same. Do not update it.
+
 -- Complete MySQL schema; fresh databases load only this file.
 
 -- A table without a charset takes this default, also where the server defaults to latin1.
 ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 0;
-DROP TABLE IF EXISTS schema_migrations;
 DROP TABLE IF EXISTS audit_events;
 DROP TABLE IF EXISTS bulletin_jobs;
 DROP TABLE IF EXISTS user_sessions;
@@ -201,13 +204,3 @@ CREATE TABLE audit_events (
     INDEX idx_audit_entity (entity_type, entity_id, occurred_at),
     INDEX idx_audit_user (user_id, occurred_at)
 );
-
--- The migrations this snapshot already contains, so Babbel does not apply them
--- again. When you fold a new migration into this file, add its version here.
-CREATE TABLE schema_migrations (
-    version    INT       NOT NULL PRIMARY KEY,
-    applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-INSERT INTO schema_migrations (version) VALUES
-    (1), (2), (3), (4), (5), (6), (7), (8), (9), (10), (11), (12), (13), (14), (15), (16), (17), (18), (19), (20), (21);

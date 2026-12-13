@@ -126,9 +126,6 @@ type DatabaseConfig struct {
 	ConnectTimeout  time.Duration
 	ReadTimeout     time.Duration
 	WriteTimeout    time.Duration
-	// AutoMigrate applies missing migrations at startup. Without it, Babbel
-	// only checks that the database has them and refuses to start otherwise.
-	AutoMigrate bool `env:"AUTO_MIGRATE" envDefault:"true"`
 	// MigrationTimeout bounds the whole migration run at startup, lock wait
 	// included.
 	MigrationTimeout time.Duration `env:"MIGRATION_TIMEOUT" envDefault:"30m"`

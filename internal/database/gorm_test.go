@@ -3,6 +3,7 @@ package database
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,12 +46,12 @@ func TestMySQLDSNTransportTimeouts(t *testing.T) {
 
 // A login from a public file would let anyone into a new production install.
 func TestProductionInstallSeedsNoUsers(t *testing.T) {
-	schema, err := os.ReadFile("../../migrations/001_complete_schema.sql")
-	if err != nil {
-		t.Fatal(err)
+	statements := slices.Clone(baseSchema)
+	for _, step := range migrations {
+		statements = append(statements, step.statements...)
 	}
-	if regexp.MustCompile("(?i)\\bINTO\\s+`?users\\b").Match(schema) {
-		t.Error("001_complete_schema.sql inserts a user")
+	if regexp.MustCompile("(?i)\\bINTO\\s+`?users\\b").MatchString(strings.Join(statements, ";")) {
+		t.Error("the schema inserts a user")
 	}
 	compose, err := os.ReadFile("../../docker-compose.prod.yml")
 	if err != nil {

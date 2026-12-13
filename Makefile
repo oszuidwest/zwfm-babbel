@@ -35,7 +35,6 @@ GO_IMAGE := $(shell sed -n 's/^FROM .*\(golang:[^ ]*\).*/\1/p' Dockerfile)
 test-integration:
 	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
 	docker compose up -d mysql
-	docker compose stop babbel
 	@echo "Waiting for MySQL to be healthy..."
 	@i=0; until docker compose ps mysql | grep -q healthy; do \
 		i=$$((i+1)); \
@@ -43,6 +42,7 @@ test-integration:
 		sleep 1; \
 	done
 	$(MAKE) db-reset
+	docker compose stop babbel
 	docker run --rm --network container:babbel-mysql -v "$(CURDIR)":/src -w /src -v babbel-go:/go -e TZ -e GOCACHE=/go/cache \
 		-e BABBEL_TEST_DB_DSN='babbel:babbel@tcp(127.0.0.1:3306)/babbel?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27&clientFoundRows=true' \
 		$(GO_IMAGE) sh -c 'apk add --no-cache ffmpeg tzdata setpriv >/dev/null && setpriv --reuid $(shell id -u) --regid $(shell id -g) --groups $(shell id -G | tr ' ' ,) go test -count=1 -p 1 -tags=integration ./internal/...'
@@ -137,8 +137,11 @@ db-reset:
 		echo "babbel-mysql container not running. Start with: docker-compose up -d"; \
 		exit 1; \
 	fi
-	docker exec -i babbel-mysql mysql -u babbel -pbabbel babbel < migrations/001_complete_schema.sql
-	docker exec -i babbel-mysql mysql -u babbel -pbabbel babbel < tests/fixtures/dev-admin.sql
+	docker compose stop babbel
+	docker exec babbel-mysql mysql -u babbel -pbabbel -e 'DROP DATABASE babbel; CREATE DATABASE babbel'
+	@# Babbel creates the schema when it starts; dev-admin then adds the login.
+	docker compose up -d babbel dev-admin
+	docker compose wait dev-admin
 
 test-all:
 	@if ! command -v node >/dev/null 2>&1; then \
