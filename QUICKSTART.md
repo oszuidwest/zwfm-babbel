@@ -228,8 +228,8 @@ docker exec babbel-mysql sh -c \
 # Update Babbel (pull latest image)
 docker pull ghcr.io/oszuidwest/zwfm-babbel:latest
 # Check what the new version would do to the database; this changes nothing
-docker compose run --rm --no-deps babbel ./babbel -check-migrations
-docker compose up -d
+docker compose run --rm --no-deps babbel ./babbel -check-migrations &&
+  docker compose up -d
 ```
 
 Babbel applies the migrations of a new version when it starts, and logs each one. Make the backup above first: a migration cannot be undone. A database that was migrated by hand gets its migrations recorded on the first start, as [migrations/README.md](migrations/README.md) describes.

@@ -188,6 +188,11 @@ func TestMigrateRefusesADatabaseItCannotBaseline(t *testing.T) {
 		{name: "in use with a table missing", want: "audit_events is missing (migrations/013_audit_events.sql)", setup: func(t *testing.T, conn *sql.Conn) {
 			mustExec(t, conn, "DROP TABLE audit_events; INSERT INTO stations (name) VALUES ('Test')")
 		}},
+		{name: "one populated table", want: "table voices is missing", setup: func(t *testing.T, conn *sql.Conn) {
+			dropAllTables(t, conn)
+			// MariaDB exposes a system-versioned table under its own TABLE_TYPE.
+			mustExec(t, conn, "CREATE TABLE stations (id INT PRIMARY KEY) /*M! WITH SYSTEM VERSIONING */; INSERT INTO stations VALUES (1)")
+		}},
 		{name: "leftover that blocks inserts", want: "bulletin_jobs.target_date is still there and needs a value", setup: func(t *testing.T, conn *sql.Conn) {
 			mustExec(t, conn, "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL")
 		}},
