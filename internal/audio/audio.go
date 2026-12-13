@@ -177,7 +177,7 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 
 // silenceTrimFilter removes leading silence, then trailing silence by running
 // the same filter on the reversed audio. The RMS level over a 10 ms window is
-// compared with thresholdDB, so a single loud sample does not end the trim.
+// compared with thresholdDB.
 func silenceTrimFilter(thresholdDB float64) string {
 	trim := fmt.Sprintf(
 		"silenceremove=start_periods=1:start_duration=0:start_threshold=%.1fdB:detection=rms:window=0.01",
