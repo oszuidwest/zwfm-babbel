@@ -75,43 +75,33 @@ var refusingForeignKeys = []string{
 func checkManualSchema(schema schemaFacts) (problems, warnings []string) {
 	notUTF8MB4 := map[string]bool{}
 	for _, check := range manualSchemaChecks {
-		if check.column == "" && !check.absent && schema.tables[check.table] {
-			notUTF8MB4[check.table] = true
+		name := check.table
+		badCharset, present := schema.tables[name]
+		if check.column != "" {
+			name += "." + check.column
+			_, present = schema.columns[name]
+		} else if !check.absent && badCharset {
+			notUTF8MB4[name] = true
 		}
-		problem, warning := check.compare(schema)
-		if problem != "" {
-			problems = append(problems, problem)
-		}
-		if warning != "" {
-			warnings = append(warnings, warning)
+		switch {
+		case !present && !check.absent:
+			if check.file == "" {
+				problems = append(problems, fmt.Sprintf("table %s is missing", name))
+			} else {
+				problems = append(problems, fmt.Sprintf("%s is missing (migrations/%s)", name, check.file))
+			}
+		case present && check.absent:
+			if schema.columns[name] && !updatedOnlyTables[check.table] {
+				problems = append(problems, fmt.Sprintf("%s is still there and needs a value Babbel does not give on insert (migrations/%s removes it)", name, check.file))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("%s is still there; migrations/%s removes it", name, check.file))
+			}
 		}
 	}
 	if len(notUTF8MB4) > 0 {
 		warnings = append(warnings, fmt.Sprintf("tables %s are not utf8mb4, so text such as emoji fails in them; migrations/019_utf8mb4_tables.sql converts them", sortedNames(notUTF8MB4)))
 	}
 	return append(problems, checkForeignKeys(schema)...), warnings
-}
-
-// compare returns a problem or a warning when the database differs from 021
-// in what this check covers.
-func (c schemaCheck) compare(schema schemaFacts) (problem, warning string) {
-	name := c.table
-	_, present := schema.tables[c.table]
-	if c.column != "" {
-		name = c.table + "." + c.column
-		_, present = schema.columns[name]
-	}
-	switch {
-	case !c.absent && !present && c.file == "":
-		return fmt.Sprintf("table %s is missing", name), ""
-	case !c.absent && !present:
-		return fmt.Sprintf("%s is missing (migrations/%s)", name, c.file), ""
-	case c.absent && present && schema.columns[name] && !updatedOnlyTables[c.table]:
-		return fmt.Sprintf("%s is still there and needs a value Babbel does not give on insert (migrations/%s removes it)", name, c.file), ""
-	case c.absent && present:
-		return "", fmt.Sprintf("%s is still there; migrations/%s removes it", name, c.file)
-	}
-	return "", ""
 }
 
 func checkForeignKeys(schema schemaFacts) []string {

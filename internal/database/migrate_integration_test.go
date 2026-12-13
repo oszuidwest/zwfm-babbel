@@ -147,9 +147,14 @@ func TestMigrateBaselinesADatabaseMigratedByHand(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			conn := openMigrationConn(t)
 			mustExec(t, conn, untrack)
+			mustExec(t, conn, "INSERT INTO stations (name) VALUES ('keep on baseline')")
 
 			if _, err := migrate(t.Context(), conn, manualFiles(t), applyAll); err != nil {
 				t.Fatal(err)
+			}
+			var count int
+			if err := conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM stations WHERE name = 'keep on baseline'").Scan(&count); err != nil || count != 1 {
+				t.Fatalf("station after baseline: count=%d, err=%v", count, err)
 			}
 			if got, want := recorded(t, conn), slices.Sorted(maps.Keys(versionsUpTo(lastManualVersion))); !slices.Equal(got, want) {
 				t.Errorf("recorded %v, want %v", got, want)
