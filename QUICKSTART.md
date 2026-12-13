@@ -258,7 +258,7 @@ A newer MySQL version in the compose file upgrades the database files on its fir
 - Check that stories are scheduled for the current day, by their dates and their weekdays
 - Check that the voice of each story is linked to the station in `/api/v1/station-voices`
 - For TTS, verify `BABBEL_ELEVENLABS_API_KEY` is set and the selected voice has an `elevenlabs_voice_id`
-- If `GET /api/v1/settings/tts` returns `tts_settings.not_initialized`, restore the `tts_settings` row with `id = 1` from the database backup
+- If `GET /api/v1/settings/tts` returns `tts_settings.not_initialized`, restore the `tts_settings` table from the database backup; with `tts_settings.row_missing`, restore its row with `id = 1`
 
 **Database connection issues?**
 - Check MySQL is running: `docker compose ps`
@@ -472,7 +472,7 @@ export BABBEL_DB_PASSWORD=your_local_db_password
 # Run development server
 make run
 
-# Once it runs, add the admin / admin development login
+# In a second terminal, once it runs, add the admin / admin development login
 mysql -u root -p babbel < tests/fixtures/dev-admin.sql
 
 # Run tests

@@ -39,6 +39,9 @@ func TestPendingMigrations(t *testing.T) {
 		{name: "pending in order", applied: map[int]bool{1: true, 2: true}, wantPending: []int{3, 4}},
 		{name: "newer database", applied: map[int]bool{1: true, 5: true}, wantErr: "records migration 5"},
 		{name: "no base record", applied: map[int]bool{2: true}, wantErr: "does not record version 1"},
+		// A step runs at most once, also when it stopped halfway.
+		{name: "stopped halfway", applied: map[int]bool{1: true, 2: true, -3: true}, wantErr: "migration 3 stopped halfway"},
+		{name: "gap", applied: map[int]bool{1: true, 3: true}, wantErr: "records migration 3 but not 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -76,16 +79,26 @@ func TestCheckAdoption(t *testing.T) {
 		}, wantProblem: "it lacks " + restrict},
 		{name: "leftover nullable column", change: func(fp, _ map[string]bool) { fp["stories.idempotency_key"] = true }, wantWarning: "stories.idempotency_key are not in the schema"},
 		{name: "leftover column of a table Babbel only updates", change: func(fp, _ map[string]bool) { fp["tts_settings.model required"] = true }, wantWarning: "tts_settings.model required are not in the schema"},
-		{name: "leftover column that blocks inserts", change: func(fp, _ map[string]bool) { fp["bulletin_jobs.target_date required"] = true }, wantProblem: "bulletin_jobs.target_date required are not in the schema of Babbel 1.1 and need a value"},
+		{name: "leftover column that blocks inserts", change: func(fp, _ map[string]bool) { fp["bulletin_jobs.target_date required"] = true }, wantProblem: "bulletin_jobs.target_date required are not in the schema of Babbel 1.1 and change what an insert"},
+		// Extra keys refuse or delete writes Babbel makes; an extra index only
+		// costs time.
+		{name: "extra unique key", change: func(fp, _ map[string]bool) { fp["stories unique (status)"] = true }, wantProblem: "stories unique (status) are not in the schema"},
+		{name: "extra foreign key", change: func(fp, _ map[string]bool) {
+			fp["stories foreign key (old_voice) references voices (id) on delete CASCADE"] = true
+		}, wantProblem: "stories foreign key (old_voice)"},
+		{name: "extra index", change: func(fp, _ map[string]bool) { fp["stories index idx_old (title)"] = true }, wantWarning: "stories index idx_old (title) are not in the schema"},
+		{name: "missing index", change: func(fp, _ map[string]bool) {
+			delete(fp, "audit_events index idx_audit_entity (entity_type,entity_id,occurred_at)")
+		}, wantProblem: "it lacks audit_events index idx_audit_entity"},
 		{name: "latin1", change: func(_, latin map[string]bool) { latin["users"] = true }, wantWarning: "tables users are not utf8mb4"},
-		{name: "a table Babbel does not have", change: func(fp, latin map[string]bool) { fp["wp_posts.id required"], latin["wp_posts"] = true, true }},
+		{name: "latin1 in a table Babbel does not have", change: func(_, latin map[string]bool) { latin["wp_posts"] = true }},
 	}
 	contains := func(list []string, want string) bool {
 		return slices.ContainsFunc(list, func(p string) bool { return strings.Contains(p, want) })
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fingerprint, notUTF8MB4 := fingerprintLines(baseFingerprint), map[string]bool{}
+			fingerprint, notUTF8MB4 := baseFingerprintLines(), map[string]bool{}
 			tt.change(fingerprint, notUTF8MB4)
 			problems, warnings := checkAdoption(fingerprint, notUTF8MB4)
 			switch {

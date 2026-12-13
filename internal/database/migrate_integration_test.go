@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -202,7 +203,8 @@ func TestMigrateRefusesADatabaseItCannotAdopt(t *testing.T) {
 		{name: "in use with a table missing", setup: "DROP TABLE audit_events; INSERT INTO stations (name) VALUES ('Test')", want: "audit_events.action required"},
 		// MariaDB lists a system-versioned table under its own TABLE_TYPE.
 		{name: "one populated system-versioned table", fromEmpty: true, setup: "CREATE TABLE stations (id INT PRIMARY KEY) /*M! WITH SYSTEM VERSIONING */; INSERT INTO stations VALUES (1)", want: "voices.id"},
-		{name: "a leftover that blocks inserts", setup: "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL", want: "bulletin_jobs.target_date required are not in the schema of Babbel 1.1 and need a value"},
+		{name: "a leftover that blocks inserts", setup: "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL", want: "bulletin_jobs.target_date required are not in the schema of Babbel 1.1 and change what an insert"},
+		{name: "a unique key on a prefix", setup: "ALTER TABLE stories DROP INDEX idx_stories_external_id, ADD UNIQUE KEY idx_stories_external_id (external_id(1))", want: "stories unique (external_id(1))"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -233,10 +235,13 @@ func TestMigrateAppliesStepsAndStopsAtAFailure(t *testing.T) {
 	)
 
 	_, err := migrate(t.Context(), conn, steps, false, testLockWait)
-	wantError(t, err, fmt.Sprintf("migration %d may be half applied", next+1))
-	if got := recorded(t, conn); !slices.Contains(got, next) || slices.Contains(got, next+1) || slices.Contains(got, next+2) {
-		t.Errorf("recorded %v, want %d and not %d or %d", got, next, next+1, next+2)
+	wantError(t, err, fmt.Sprintf("apply migration %d", next+1))
+	if got := recorded(t, conn); !slices.Contains(got, next) || !slices.Contains(got, -(next+1)) || slices.Contains(got, next+1) || slices.Contains(got, next+2) {
+		t.Errorf("recorded %v, want %d and %d, not %d or %d", got, next, -(next + 1), next+1, next+2)
 	}
+	// The next start does not run the half step again.
+	_, err = migrate(t.Context(), conn, steps, false, testLockWait)
+	wantError(t, err, fmt.Sprintf("migration %d stopped halfway", next+1))
 	columns, err := queryMap[string, bool](t.Context(), conn, `SELECT COLUMN_NAME, TRUE FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stations'`)
 	if err != nil {
@@ -272,30 +277,25 @@ func TestMigrateWaitsForAnotherInstance(t *testing.T) {
 	}
 }
 
-// schemaSignature describes the tables, columns, indexes, foreign keys and
-// checks of the database, independent of the order they were created in.
+// autoIncrement is the counter SHOW CREATE TABLE shows, which data moves.
+var autoIncrement = regexp.MustCompile(` AUTO_INCREMENT=\d+`)
+
+// schemaSignature is SHOW CREATE TABLE of every table, without the counter.
 func schemaSignature(t *testing.T, conn *sql.Conn) map[string]bool {
 	t.Helper()
-	rows, err := queryMap[string, bool](t.Context(), conn, `SELECT CONCAT_WS(' ', 'table', TABLE_NAME, TABLE_COLLATION), TRUE FROM information_schema.TABLES
-			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
-		UNION ALL
-		SELECT CONCAT_WS(' ', 'column', TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COALESCE(COLUMN_DEFAULT, '<none>'), EXTRA,
-			COALESCE(COLLATION_NAME, '<none>')), TRUE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
-		UNION ALL
-		SELECT CONCAT_WS(' ', 'index', TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, COLLATION, NON_UNIQUE), TRUE FROM information_schema.STATISTICS
-			WHERE TABLE_SCHEMA = DATABASE()
-		UNION ALL
-		SELECT CONCAT_WS(' ', 'foreign key', k.TABLE_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE), TRUE
-			FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
-				ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
-			WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL
-		UNION ALL
-		SELECT CONCAT_WS(' ', 'check', CONSTRAINT_NAME, CHECK_CLAUSE), TRUE FROM information_schema.CHECK_CONSTRAINTS
-			WHERE CONSTRAINT_SCHEMA = DATABASE()`)
+	tables, err := baseTables(t.Context(), conn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rows
+	signature := map[string]bool{}
+	for table := range tables {
+		var name, create string
+		if err := conn.QueryRowContext(t.Context(), "SHOW CREATE TABLE `"+table+"`").Scan(&name, &create); err != nil {
+			t.Fatal(err)
+		}
+		signature[autoIncrement.ReplaceAllString(create, "")] = true
+	}
+	return signature
 }
 
 // A new install and an upgraded database of Babbel 1.1 must end up with the
@@ -310,7 +310,7 @@ func TestNewAndUpgradedDatabasesMatch(t *testing.T) {
 	fresh := schemaSignature(t, conn)
 
 	loadBabbel11(t)
-	if got, err := schemaFingerprint(t.Context(), conn); err != nil || !maps.Equal(got, fingerprintLines(baseFingerprint)) {
+	if got, err := schemaFingerprint(t.Context(), conn); err != nil || !maps.Equal(got, baseFingerprintLines()) {
 		t.Errorf("baseFingerprint does not match testdata/schema_babbel_1_1.sql (%v)", err)
 	}
 	if err := Migrate(t.Context(), appConfig(t)); err != nil {
@@ -355,7 +355,9 @@ func TestMigrateAcceptsLeftoversThatDoNotBlockInserts(t *testing.T) {
 	mustExec(t, setupConn(t), `ALTER TABLE stories ADD COLUMN idempotency_key VARCHAR(100) NULL;
 		ALTER TABLE tts_settings ADD COLUMN model VARCHAR(64) NOT NULL DEFAULT 'x';
 		ALTER TABLE tts_settings ALTER COLUMN model DROP DEFAULT;
-		CREATE TABLE other_tool (id INT PRIMARY KEY) CHARACTER SET latin1`)
+		CREATE TABLE other_tool (id INT PRIMARY KEY) CHARACTER SET latin1;
+		CREATE TABLE `+"`stories backup`"+` (id INT NOT NULL);
+		CREATE TABLE Stories (id INT PRIMARY KEY, code INT NOT NULL, UNIQUE KEY (code))`)
 
 	if err := Migrate(t.Context(), appConfig(t)); err != nil {
 		t.Fatalf("Migrate() refused leftovers Babbel works with: %v", err)

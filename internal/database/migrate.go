@@ -100,8 +100,10 @@ func migrate(ctx context.Context, conn *sql.Conn, steps []migration, planOnly bo
 	return nil, nil
 }
 
-// executePlan makes the changes planRun decided on. Each step is recorded
-// after its last statement.
+// executePlan makes the changes planRun decided on. A step is recorded as
+// -version before its first statement and as version after its last, so a
+// step that stopped halfway, also one the server finished after Babbel gave
+// up, never runs again unseen.
 func executePlan(ctx context.Context, conn *sql.Conn, plan migrationPlan) error {
 	if plan.create || plan.adopt {
 		var statements []string
@@ -109,13 +111,18 @@ func executePlan(ctx context.Context, conn *sql.Conn, plan migrationPlan) error 
 			logger.Info("Creating the schema in the empty database", "version", baseVersion)
 			statements = baseSchema
 		}
-		if err := execStatements(ctx, conn, slices.Concat(statements, []string{createLedger}), baseVersion); err != nil {
+		statements = slices.Concat(statements, []string{createLedger, fmt.Sprintf("INSERT INTO schema_migrations (version) VALUES (%d)", baseVersion)})
+		if err := execStatements(ctx, conn, statements, baseVersion); err != nil {
 			return err
 		}
 	}
 	for _, step := range plan.run {
-		if err := execStatements(ctx, conn, step.statements, step.version); err != nil {
-			return fmt.Errorf("%w. MySQL commits each schema change at once, so migration %d may be half applied: check the database against it before you start again; later migrations were not applied", err, step.version)
+		statements := slices.Concat(
+			[]string{fmt.Sprintf("INSERT INTO schema_migrations (version) VALUES (%d)", -step.version)},
+			step.statements,
+			[]string{fmt.Sprintf("UPDATE schema_migrations SET version = %d WHERE version = %d", step.version, -step.version)})
+		if err := execStatements(ctx, conn, statements, step.version); err != nil {
+			return fmt.Errorf("%w; later migrations were not applied", err)
 		}
 		logger.Info("Applied database migration", "version", step.version)
 	}
@@ -128,23 +135,30 @@ func execStatements(ctx context.Context, conn *sql.Conn, statements []string, ve
 			return fmt.Errorf("apply migration %d: %w", version, err)
 		}
 	}
-	if _, err := conn.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES (?)", version); err != nil {
-		return fmt.Errorf("record migration %d: %w", version, err)
-	}
 	return nil
 }
 
 // pendingMigrations returns the steps the database has not recorded. It
-// refuses a database that records a version this Babbel does not have, and
-// one without baseVersion, which Babbel records first.
+// refuses a database with a step that stopped halfway, one that records a
+// version this Babbel does not have or one after a missing version, and one
+// without baseVersion, which Babbel records first.
 func pendingMigrations(steps []migration, applied map[int]bool) ([]migration, error) {
+	for version := range applied {
+		if version < 0 {
+			return nil, fmt.Errorf("migration %d stopped halfway on an earlier start: schema_migrations records %d. Babbel changes nothing. Compare the database with migration %d in internal/database/schema.go, complete it by hand, then change that record to %d",
+				-version, version, -version, -version)
+		}
+	}
 	unknown := maps.Clone(applied)
 	delete(unknown, baseVersion)
 	var pending []migration
 	for _, step := range steps {
 		delete(unknown, step.version)
-		if !applied[step.version] {
+		switch {
+		case !applied[step.version]:
 			pending = append(pending, step)
+		case len(pending) > 0:
+			return nil, fmt.Errorf("the database records migration %d but not %d before it, which Babbel never leaves. Babbel changes nothing", step.version, pending[0].version)
 		}
 	}
 	if len(unknown) > 0 {
@@ -197,8 +211,8 @@ func appliedVersions(ctx context.Context, conn *sql.Conn) (map[int]bool, error) 
 }
 
 // queryMap maps the first column of every row to the second.
-func queryMap[K comparable, V any](ctx context.Context, conn *sql.Conn, query string) (map[K]V, error) {
-	rows, err := conn.QueryContext(ctx, query)
+func queryMap[K comparable, V any](ctx context.Context, conn *sql.Conn, query string, args ...any) (map[K]V, error) {
+	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read the schema: %w", err)
 	}

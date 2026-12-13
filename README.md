@@ -204,11 +204,11 @@ docker compose pull babbel
 docker compose run --rm --no-deps babbel ./babbel -check-migrations
 ```
 
-A migration cannot be undone. Once a newer version has applied one, an older version does not start on that database, because it records a migration the older version does not have. To go back, restore the pre-update backup into an empty database before starting the older Babbel version.
+A migration cannot be undone. Once a newer version has applied one, an older version that applies its own migrations does not start on that database, because it records a migration the older version does not have. Babbel 1.1 does not check this and may start against a schema it does not know. To go back, restore the pre-update backup into an empty database before starting the older Babbel version.
 
 A second instance waits up to 1 minute for the lock. If the first is still migrating then, the second stops with an error; with a restart policy such as `restart: always` it starts again and waits once more, until the migration has finished.
 
-On the first start of this version, a database of Babbel 1.1 gets its schema recorded as migration 1. Babbel first compares the tables, columns and keys with those of Babbel 1.1 and refuses a database that differs, without changing it. Update an older database to Babbel 1.1 first, with the migrations in [`migrations/` of v1.1.1](https://github.com/oszuidwest/zwfm-babbel/tree/v1.1.1/migrations).
+On the first start of this version, a database of Babbel 1.1 gets its schema recorded as migration 1. Babbel first compares its tables, columns, indexes and keys with those of Babbel 1.1. It refuses, without changing anything, a database that lacks one of them or has an extra column, unique key or foreign key that changes what Babbel's writes do; it accepts other leftovers with a warning in the log. Update an older database to Babbel 1.1 first, with the migrations in [`migrations/` of v1.1.1](https://github.com/oszuidwest/zwfm-babbel/tree/v1.1.1/migrations).
 
 ### Audio tools
 

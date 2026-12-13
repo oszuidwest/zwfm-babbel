@@ -41,11 +41,12 @@ test-integration:
 		if [ $$i -ge 60 ]; then echo "MySQL not healthy after 60s"; exit 1; fi; \
 		sleep 1; \
 	done
-	$(MAKE) db-reset
 	docker compose stop babbel
+	docker compose exec -T mysql mysql -u babbel -pbabbel -e 'DROP DATABASE babbel; CREATE DATABASE babbel'
 	docker run --rm --network container:babbel-mysql -v "$(CURDIR)":/src -w /src -v babbel-go:/go -e TZ -e GOCACHE=/go/cache \
 		-e BABBEL_TEST_DB_DSN='babbel:babbel@tcp(127.0.0.1:3306)/babbel?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27&clientFoundRows=true' \
-		$(GO_IMAGE) sh -c 'apk add --no-cache ffmpeg tzdata setpriv >/dev/null && setpriv --reuid $(shell id -u) --regid $(shell id -g) --groups $(shell id -G | tr ' ' ,) go test -count=1 -p 1 -tags=integration ./internal/...'
+		$(GO_IMAGE) sh -c 'apk add --no-cache ffmpeg tzdata setpriv >/dev/null && setpriv --reuid $(shell id -u) --regid $(shell id -g) --groups $(shell id -G | tr ' ' ,) \
+			sh -c "go test -count=1 -tags=integration -run TestMigrateCreatesTheSchemaInAnEmptyDatabase ./internal/database && go test -count=1 -p 1 -tags=integration ./internal/..."'
 
 # Quality
 lint:
@@ -129,19 +130,14 @@ docker-logs:
 	docker-compose logs -f
 
 db-reset:
-	@if ! command -v docker >/dev/null 2>&1; then \
-		echo "Docker not installed"; \
-		exit 1; \
-	fi
-	@if ! docker ps | grep -q babbel-mysql; then \
-		echo "babbel-mysql container not running. Start with: docker-compose up -d"; \
-		exit 1; \
-	fi
+	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+	@# Build first: a failed build leaves the database as it was.
+	docker compose build babbel
 	docker compose stop babbel
-	docker exec babbel-mysql mysql -u babbel -pbabbel -e 'DROP DATABASE babbel; CREATE DATABASE babbel'
+	docker compose exec -T mysql mysql -u babbel -pbabbel -e 'DROP DATABASE babbel; CREATE DATABASE babbel'
 	@# Babbel creates the schema when it starts; dev-admin then adds the login.
-	docker compose up -d babbel dev-admin
-	docker compose wait dev-admin
+	docker compose up -d babbel
+	docker compose run --rm -T dev-admin
 
 test-all:
 	@if ! command -v node >/dev/null 2>&1; then \

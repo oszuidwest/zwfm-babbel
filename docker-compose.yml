@@ -54,18 +54,15 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # Adds the admin/admin login once Babbel has created the tables. Never in
-  # production.
+  # Adds the admin/admin login once Babbel has migrated the database and
+  # serves requests. Never in production.
   dev-admin:
     image: mysql:9.7
     volumes:
       - ./tests/fixtures/dev-admin.sql:/dev-admin.sql:ro
-    entrypoint:
-      - sh
-      - -c
-      - until mysql -h mysql -u babbel -pbabbel babbel -e 'SELECT 1 FROM schema_migrations' >/dev/null 2>&1; do sleep 1; done; mysql -h mysql -u babbel -pbabbel babbel < /dev-admin.sql
+    entrypoint: ["sh", "-c", "mysql -h mysql -u babbel -pbabbel babbel < /dev-admin.sql"]
     depends_on:
-      mysql:
+      babbel:
         condition: service_healthy
 
 volumes:
