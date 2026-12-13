@@ -5808,6 +5808,16 @@ components:
                 instance: "/api/v1/stories/1/tts"
                 code: "tts.upstream_failed"
                 hint: "Check the ElevenLabs API key and account access"
+            database_busy:
+              summary: A deadlock or lock wait timeout in the database
+              value:
+                type: "https://babbel.api/problems/internal.database_busy"
+                title: "Service Unavailable"
+                status: 503
+                detail: "The database is busy"
+                instance: "/api/v1/station-voices/1"
+                code: "internal.database_busy"
+                hint: "Check the current state, then try again"
     UnprocessableEntity:
       description: |
         The request is well-formed, but the API rejects one or more values.
