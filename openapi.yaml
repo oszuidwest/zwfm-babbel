@@ -5061,7 +5061,7 @@ components:
           (503 when ElevenLabs rejects the API credentials)
         - `audio.processing_failed` - 500 FFmpeg processing error
         - `internal.database_error` - 500 unexpected database error
-        - `internal.database_busy` - 503 a deadlock or lock wait timeout in the database; check the current state, then try again
+        - `internal.database_busy` - 503 deadlock or lock wait timeout; check the current state, then try again
         - `internal.timeout` - 504 operation timed out
       required:
         - type

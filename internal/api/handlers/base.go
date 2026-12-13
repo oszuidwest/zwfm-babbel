@@ -353,8 +353,8 @@ func handleAvailabilityError(c *gin.Context, err error) bool {
 		return true
 	}
 
-	// A deadlock or lock wait timeout fails only this request, so it is not
-	// counted as a database failure.
+	// MySQL 1213 (ER_LOCK_DEADLOCK) and 1205 (ER_LOCK_WAIT_TIMEOUT) fail only
+	// this request, so they do not alert.
 	if mysqlErr, ok := errors.AsType[*mysql.MySQLError](err); ok && (mysqlErr.Number == 1213 || mysqlErr.Number == 1205) {
 		logErrorWithCause("database", "database_busy", err, mysqlErr)
 		utils.ProblemExtended(c, http.StatusServiceUnavailable,
@@ -422,10 +422,11 @@ func errorLevel(errorType string) slog.Level {
 		// Client errors and disconnects: the response tells the client what
 		// to fix, or nobody reads it, and the access log records the status.
 		return slog.LevelDebug
-	case "rate_limited", "upstream_failed", "no_stories":
-		// Operational signals: ElevenLabs quota, credentials or failures, and
-		// stations without stories. An operator may need to act, and the
-		// services that return these errors send the alerts.
+	case "rate_limited", "upstream_failed", "no_stories", "database_busy":
+		// Operational signals: ElevenLabs quota, credentials or failures,
+		// stations without stories, and database lock contention. An operator
+		// may need to act if they repeat. Only the services behind the first
+		// three send alerts.
 		return slog.LevelWarn
 	default:
 		// Server failures (database_error, audio_failed, and not_initialized
