@@ -106,9 +106,9 @@ func TestStoryNormalizationFilter(t *testing.T) {
 
 func TestSilenceTrimFilter(t *testing.T) {
 	t.Parallel()
-	trim := "silenceremove=start_periods=1:start_duration=0:start_threshold=-50.0dB:detection=rms:window=0.01"
-	if got, want := silenceTrimFilter(-50), trim+",areverse,"+trim+",areverse"; got != want {
-		t.Fatalf("silenceTrimFilter(-50) = %q, want %q", got, want)
+	trim := "silenceremove=start_periods=1:start_duration=0:start_threshold=-42.5dB:detection=rms:window=0.01"
+	if got, want := silenceTrimFilter(-42.5), trim+",areverse,"+trim+",areverse"; got != want {
+		t.Fatalf("silenceTrimFilter(-42.5) = %q, want %q", got, want)
 	}
 }
 
@@ -285,7 +285,7 @@ func TestService_ConvertStoryToWAVLimitsShortClip(t *testing.T) {
 		t,
 		ffmpegPath,
 		"-f", "lavfi",
-		"-i", "sine=frequency=1000:duration=0.1",
+		"-i", "sine=frequency=1000:duration=0.04",
 		"-af", "volume=21dB",
 		"-c:a", "pcm_f32le",
 		"-y", inputPath,
@@ -335,8 +335,6 @@ func TestService_ConvertStoryToWAVLoudnessFloor(t *testing.T) {
 func TestService_ConvertStoryToWAVTrimsSilence(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
-	trimming, _ := newFFmpegService(t)
-	trimming.config.Audio.TrimSilenceDB = new(-50.0)
 	tempDir := t.TempDir()
 
 	// Two seconds of tone with 0.8 s of silence before and 0.5 s after, the
@@ -345,8 +343,18 @@ func TestService_ConvertStoryToWAVTrimsSilence(t *testing.T) {
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=2",
 		"-af", "volume=-12dB,adelay=800,apad=pad_dur=0.5", "-ar", "48000", "-ac", "1", "-y", inputPath)
 
+	untrimmed := filepath.Join(tempDir, "untrimmed.wav")
+	duration, err := svc.ConvertStoryToWAV(t.Context(), inputPath, untrimmed)
+	if err != nil {
+		t.Fatalf("ConvertStoryToWAV(no trimming) error: %v", err)
+	}
+	if math.Abs(duration-3.3) > 0.05 {
+		t.Fatalf("untrimmed duration = %.3f s, want about 3.3 s", duration)
+	}
+
+	svc.config.Audio.TrimSilenceDB = new(-50.0)
 	trimmed := filepath.Join(tempDir, "trimmed.wav")
-	duration, err := trimming.ConvertStoryToWAV(t.Context(), inputPath, trimmed)
+	duration, err = svc.ConvertStoryToWAV(t.Context(), inputPath, trimmed)
 	if err != nil {
 		t.Fatalf("ConvertStoryToWAV(trimming) error: %v", err)
 	}
@@ -356,39 +364,24 @@ func TestService_ConvertStoryToWAVTrimsSilence(t *testing.T) {
 	if stats := measureLoudness(t, ffmpegPath, trimmed); math.Abs(stats.Integrated+16) > 0.5 {
 		t.Fatalf("trimmed loudness = %.1f LUFS, want -16 LUFS", stats.Integrated)
 	}
-
-	untrimmed := filepath.Join(tempDir, "untrimmed.wav")
-	duration, err = svc.ConvertStoryToWAV(t.Context(), inputPath, untrimmed)
-	if err != nil {
-		t.Fatalf("ConvertStoryToWAV(no trimming) error: %v", err)
-	}
-	if math.Abs(duration-3.3) > 0.05 {
-		t.Fatalf("untrimmed duration = %.3f s, want about 3.3 s", duration)
-	}
 }
 
 func TestService_ConvertStoryToWAVRejectsWhatTrimmingEmpties(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
-	trimming, _ := newFFmpegService(t)
-	trimming.config.Audio.TrimSilenceDB = new(-50.0)
+	svc.config.Audio.TrimSilenceDB = new(-50.0)
 	tempDir := t.TempDir()
 
 	silence := filepath.Join(tempDir, "silence.wav")
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2", "-y", silence)
-	assertRejectedAsSilent(t, trimming, silence)
+	assertRejectedAsSilent(t, svc, silence)
 
 	// A 40 ms click in a second of silence is loud enough to pass the
 	// loudness floor, but too short to be a story once trimmed.
 	click := filepath.Join(tempDir, "click.wav")
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=0.04",
 		"-af", "adelay=500,apad=pad_dur=0.5", "-ar", "48000", "-ac", "1", "-y", click)
-	assertRejectedAsSilent(t, trimming, click)
-
-	// Untrimmed, the same click is a one-second story, as before.
-	if _, err := svc.ConvertStoryToWAV(t.Context(), click, filepath.Join(tempDir, "click-out.wav")); err != nil {
-		t.Fatalf("ConvertStoryToWAV(click, no trimming) error: %v", err)
-	}
+	assertRejectedAsSilent(t, svc, click)
 }
 
 func assertRejectedAsSilent(t *testing.T, svc *Service, inputPath string) {

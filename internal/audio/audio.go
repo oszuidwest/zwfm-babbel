@@ -133,10 +133,8 @@ func (s *Service) ConvertJingleToWAV(ctx context.Context, inputPath, outputPath 
 
 // ConvertStoryToWAV converts story audio to mono WAV, targeting -16 LUFS with
 // a -1 dBTP ceiling, preserving dynamics when possible.
-// It returns the duration in seconds.
-//
-// With silence trimming configured, both passes work on the audio left after
-// trimming, and the returned duration is that of the trimmed audio.
+// Both passes use the trimmed audio when trimming is enabled.
+// It returns the output duration in seconds.
 //
 // It returns [ErrUndecodable] when the input is not decodable audio, and a
 // [SilentError] without leaving outputPath when the input is silent, below
@@ -306,8 +304,7 @@ func (s *Service) measureLoudnessWithArgs(ctx context.Context, args ...string) (
 	return stats, nil
 }
 
-// storyNormalizationFilter applies prefix, the filters the measurement pass
-// ran, and uses dynamic mode when integrated loudness is unavailable.
+// storyNormalizationFilter uses dynamic mode when integrated loudness is unavailable.
 func storyNormalizationFilter(prefix string, stats loudnormStats) string {
 	filter := prefix + "," + loudnessNormalizationFilter
 	if math.IsInf(stats.Integrated, -1) {

@@ -134,7 +134,7 @@ Recordings often start and end with a moment of silence. Babbel keeps that silen
 
 | Env var | Default | Description |
 |---|---|---|
-| `BABBEL_AUDIO_TRIM_SILENCE_DB` | unset | A level in dBFS from -90 to -20, for example `-50`. Babbel removes the leading and trailing story audio that stays below this level. When it is unset, Babbel does not trim. |
+| `BABBEL_AUDIO_TRIM_SILENCE_DB` | unset | A level in dBFS from -90 to -20, for example `-50`. Babbel removes the leading and trailing story audio that stays below this level. |
 
 Babbel trims the mono downmix before both `loudnorm` passes, so the measurement covers only the audio that stays. It compares the RMS level over 10 ms windows with the threshold, at the start and, on the reversed audio, at the end. Silence inside a story stays. With trimming, `pause_seconds` is the whole gap between two stories.
 

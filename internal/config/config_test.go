@@ -62,6 +62,7 @@ func TestValidateMaxOpenConns(t *testing.T) {
 
 func TestLoadFixedAudioSettings(t *testing.T) {
 	t.Setenv("BABBEL_BULLETIN_RETENTION", "24h")
+	t.Setenv("BABBEL_AUDIO_TRIM_SILENCE_DB", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -83,17 +84,8 @@ func TestLoadFixedAudioSettings(t *testing.T) {
 func TestLoadTrimSilence(t *testing.T) {
 	const key = "BABBEL_AUDIO_TRIM_SILENCE_DB"
 
-	t.Setenv(key, "")
-	cfg, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Audio.TrimSilenceDB != nil {
-		t.Fatalf("empty %s = %v, want trimming off", key, *cfg.Audio.TrimSilenceDB)
-	}
-
 	t.Setenv(key, "-50")
-	cfg, err = Load()
+	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
