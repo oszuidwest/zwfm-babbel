@@ -275,7 +275,7 @@ func TestHandleServiceError_QueryShapeErrors(t *testing.T) {
 // errors. A client that went away logs at Debug; the same canceled query on a
 // live or expired request context, and any other database error after a
 // disconnect, are database failures. Only database and unhandled errors alert
-// from here; the services alert for operational signals.
+// from here.
 func TestErrorLogLevelsByClass(t *testing.T) {
 	serviceError := func(err error) func(*gin.Context) {
 		return func(c *gin.Context) { handleServiceError(c, err, "Story") }
@@ -567,7 +567,7 @@ func TestHandleServiceError_ContractStatuses(t *testing.T) {
 		},
 		{
 			name:       "lock contention",
-			err:        fmt.Errorf("commit: %w", &mysql.MySQLError{Number: 1213}),
+			err:        &mysql.MySQLError{Number: 1213},
 			wantStatus: http.StatusServiceUnavailable,
 			wantCode:   "internal.database_busy",
 		},
