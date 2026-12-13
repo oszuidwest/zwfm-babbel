@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
@@ -25,10 +26,10 @@ func TestStationVoiceService_JingleCommitsAfterRequestCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	service.txManager = cancelAfterPublish{TxManager: &jingleTxManager{}, t: t,
-		finalPath: utils.JinglePath(service.config, stationVoice.StationID, stationVoice.VoiceID), cancel: cancel}
+		finalPath: utils.StationVoicePath(service.config, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle), cancel: cancel}
 	input := lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=880:duration=1")
-	if err := service.ProcessJingle(ctx, stationVoice, input); err != nil {
-		t.Fatalf("ProcessJingle = %v, want success after the request was cancelled", err)
+	if err := service.ProcessPart(ctx, stationVoice, models.PartJingle, input); err != nil {
+		t.Fatalf("ProcessPart(jingle) = %v, want success after the request was cancelled", err)
 	}
 	if ctx.Err() == nil {
 		t.Fatal("request was not cancelled during publication")
@@ -47,10 +48,10 @@ func TestStationVoiceService_JingleCommitFailureReportsLiveFile(t *testing.T) {
 	alerts := &capturingAlerter{}
 	service.alerts = alerts
 	logs := testutil.CaptureLogs(t, slog.LevelInfo)
-	path := utils.JinglePath(service.config, stationVoice.StationID, stationVoice.VoiceID)
+	path := utils.StationVoicePath(service.config, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle)
 	input := lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=880:duration=1")
-	if err := service.ProcessJingle(t.Context(), stationVoice, input); !errors.Is(err, cause) {
-		t.Fatalf("ProcessJingle = %v, want %v", err, cause)
+	if err := service.ProcessPart(t.Context(), stationVoice, models.PartJingle, input); !errors.Is(err, cause) {
+		t.Fatalf("ProcessPart(jingle) = %v, want %v", err, cause)
 	}
 	if len(alerts.events) != 1 || alerts.events[0].Key != "stationvoice:unrecorded-audio:3" ||
 		alerts.events[0].RequiresThreshold || !strings.Contains(alerts.events[0].Details, path) ||
@@ -60,7 +61,7 @@ func TestStationVoiceService_JingleCommitFailureReportsLiveFile(t *testing.T) {
 	assertJinglePublicationLog(t, logs, stationVoice.ID, path, cause)
 	// A later successful upload resolves precisely this incident.
 	service.txManager = &jingleTxManager{}
-	if err := service.ProcessJingle(t.Context(), stationVoice, input); err != nil {
+	if err := service.ProcessPart(t.Context(), stationVoice, models.PartJingle, input); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(alerts.resolved, []string{"stationvoice:unrecorded-audio:3"}) {

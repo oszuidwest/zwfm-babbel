@@ -76,18 +76,14 @@ func (r *StationVoiceRepository) IsCombinationTaken(ctx context.Context, station
 	return count > 0, nil
 }
 
-// UpdateAudio updates the audio file reference for a station-voice relationship.
-func (r *StationVoiceRepository) UpdateAudio(ctx context.Context, id int64, audioFile string) error {
-	return r.UpdateByID(ctx, id, map[string]any{"audio_file": audioFile})
-}
-
-// UpdateSegment records the intro or outro file of a station-voice and its
-// duration. An empty file with a nil duration clears the segment.
-func (r *StationVoiceRepository) UpdateSegment(ctx context.Context, id int64, segment models.Segment, file string, duration *float64) error {
-	return r.UpdateByID(ctx, id, map[string]any{
-		string(segment) + "_file":             file,
-		string(segment) + "_duration_seconds": duration,
-	})
+// UpdatePart records the file of a station-voice part, and the duration of
+// an intro or outro. An empty file with a nil duration clears the part.
+func (r *StationVoiceRepository) UpdatePart(ctx context.Context, id int64, part models.StationVoicePart, file string, duration *float64) error {
+	columns := map[string]any{part.FileColumn(): file}
+	if part != models.PartJingle {
+		columns[part.Route()+"_duration_seconds"] = duration
+	}
+	return r.UpdateByID(ctx, id, columns)
 }
 
 var stationVoiceFieldMapping = FieldMapping{

@@ -30,7 +30,7 @@ func TestBuildBulletinMixWithoutSegmentsIsUnchanged(t *testing.T) {
 	voiceID := int64(4)
 	station := &models.Station{ID: 3, PauseSeconds: 0.5}
 	stories := []repository.BulletinStoryData{{Story: models.Story{ID: 11}}, {Story: models.Story{ID: 12}}}
-	writeAudioStub(t, utils.JinglePath(service.config, station.ID, voiceID), 1)
+	writeAudioStub(t, utils.StationVoicePath(service.config, station.ID, voiceID, models.PartJingle), 1)
 
 	inputs, filters, err := service.buildBulletinMix(t.Context(), station, stories, JingleContext{VoiceID: &voiceID, MixPoint: 2.5})
 	if err != nil {
@@ -69,11 +69,11 @@ func TestBuildBulletinMixWithSegmentsAndBedOptions(t *testing.T) {
 		{Story: models.Story{ID: 11, DurationSeconds: new(0.0)}},
 		{Story: models.Story{ID: 12, DurationSeconds: new(40.0)}},
 	}
-	writeAudioStub(t, utils.SegmentPath(service.config, station.ID, voiceID, models.SegmentIntro), 1)
+	writeAudioStub(t, utils.StationVoicePath(service.config, station.ID, voiceID, models.PartIntro), 1)
 	writeAudioStub(t, utils.StoryPath(service.config, 11), 1)
 	writeAudioStub(t, utils.StoryPath(service.config, 12), 2)
-	writeAudioStub(t, utils.SegmentPath(service.config, station.ID, voiceID, models.SegmentOutro), 1)
-	writeAudioStub(t, utils.JinglePath(service.config, station.ID, voiceID), 4)
+	writeAudioStub(t, utils.StationVoicePath(service.config, station.ID, voiceID, models.PartOutro), 1)
+	writeAudioStub(t, utils.StationVoicePath(service.config, station.ID, voiceID, models.PartJingle), 4)
 	jingle := JingleContext{VoiceID: &voiceID, MixPoint: 2.5, Intro: true, Outro: true, BedLoop: true, BedFadeOut: 4}
 
 	inputs, filters, err := service.buildBulletinMix(t.Context(), station, stories, jingle)
@@ -118,9 +118,9 @@ func TestStationVoiceFilesDropUnreadableSegments(t *testing.T) {
 	alerts := &alertRecorder{}
 	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}}, alerts)
 	voiceID := int64(4)
-	introPath := utils.SegmentPath(service.config, 3, voiceID, models.SegmentIntro)
+	introPath := utils.StationVoicePath(service.config, 3, voiceID, models.PartIntro)
 	writeAudioStub(t, introPath, 1)
-	writeAudioStub(t, utils.JinglePath(service.config, 3, voiceID), 1)
+	writeAudioStub(t, utils.StationVoicePath(service.config, 3, voiceID, models.PartJingle), 1)
 
 	// Each flag selects only its own segment, and an unset one resolves its alert.
 	if _, intro, outro := service.stationVoiceFiles(t.Context(), 3, JingleContext{VoiceID: &voiceID, Outro: true}); intro != "" || outro != "" {
@@ -153,7 +153,7 @@ func renderBulletin(t *testing.T, storySeconds float64, jingle JingleContext, be
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=3000:duration=%g", storySeconds),
 		"-ar", "48000", "-ac", "1", "-y", utils.StoryPath(svc.config, 1))
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", bedSource,
-		"-ar", "48000", "-ac", "2", "-y", utils.JinglePath(svc.config, station.ID, voiceID))
+		"-ar", "48000", "-ac", "2", "-y", utils.StationVoicePath(svc.config, station.ID, voiceID, models.PartJingle))
 	outputPath := filepath.Join(t.TempDir(), "bulletin.wav")
 
 	// Without ffprobe, every length has to come from a WAV header.

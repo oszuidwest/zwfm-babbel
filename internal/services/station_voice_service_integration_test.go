@@ -29,11 +29,11 @@ func TestStationVoiceService_JinglePersistsAfterRequestCancel(t *testing.T) {
 	defer cancel()
 	f.service.txManager = cancelAfterPublish{TxManager: repository.NewTxManager(f.db),
 		t: t, finalPath: f.jinglePath, cancel: cancel}
-	if err := f.service.ProcessJingle(ctx, f.stationVoice, f.input); err != nil {
-		t.Fatalf("ProcessJingle = %v, want success after cancellation", err)
+	if err := f.service.ProcessPart(ctx, f.stationVoice, models.PartJingle, f.input); err != nil {
+		t.Fatalf("ProcessPart(jingle) = %v, want success after cancellation", err)
 	}
 	stored, err := f.service.GetByID(t.Context(), f.stationVoice.ID)
-	want := utils.JingleFilename(f.stationVoice.StationID, f.stationVoice.VoiceID)
+	want := models.PartJingle.Filename(f.stationVoice.StationID, f.stationVoice.VoiceID)
 	if err != nil || stored.AudioFile != want {
 		t.Fatalf("GetByID = %+v, %v; want audio_file %q", stored, err, want)
 	}
@@ -53,8 +53,8 @@ func TestStationVoiceService_DeleteRacingFirstJingleUpload(t *testing.T) {
 			return
 		}
 		uploaded = true
-		if err := f.service.ProcessJingle(t.Context(), f.stationVoice, f.input); err != nil {
-			t.Errorf("ProcessJingle() during delete: %v", err)
+		if err := f.service.ProcessPart(t.Context(), f.stationVoice, models.PartJingle, f.input); err != nil {
+			t.Errorf("ProcessPart() during delete: %v", err)
 		}
 		if _, err := os.Stat(f.jinglePath); err != nil {
 			t.Errorf("jingle after upload: %v", err)
@@ -74,9 +74,9 @@ func TestStationVoiceService_DeleteRacingFirstJingleUpload(t *testing.T) {
 	}
 
 	// An upload that loaded the row before the delete finishes after it.
-	err := f.service.ProcessJingle(t.Context(), f.stationVoice, f.input)
+	err := f.service.ProcessPart(t.Context(), f.stationVoice, models.PartJingle, f.input)
 	if _, ok := errors.AsType[*apperrors.NotFoundError](err); !ok {
-		t.Fatalf("ProcessJingle() after delete = %v, want not found", err)
+		t.Fatalf("ProcessPart() after delete = %v, want not found", err)
 	}
 	if _, err := os.Stat(f.jinglePath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("jingle after late upload: %v, want removed", err)
@@ -144,8 +144,8 @@ func TestStationVoiceService_DeleteRemovesJingleOfCommittedPair(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := newJingleDirTestService(t, db)
 	stations, voices, stationVoice := createStationVoiceFixture(t, db, noJingle)
-	oldPair := utils.JinglePath(service.config, stations[0].ID, voices[0].ID)
-	newPair := utils.JinglePath(service.config, stations[1].ID, voices[0].ID)
+	oldPair := utils.StationVoicePath(service.config, stations[0].ID, voices[0].ID, models.PartJingle)
+	newPair := utils.StationVoicePath(service.config, stations[1].ID, voices[0].ID, models.PartJingle)
 
 	// An open transaction moves the row to the second station and gives it a
 	// jingle there, and gives the old pair and its jingle to a new row.
@@ -156,13 +156,13 @@ func TestStationVoiceService_DeleteRemovesJingleOfCommittedPair(t *testing.T) {
 	t.Cleanup(func() { move.Rollback() })
 	if err := move.Model(&models.StationVoice{}).Where("id = ?", stationVoice.ID).Updates(map[string]any{
 		"station_id": stations[1].ID,
-		"audio_file": utils.JingleFilename(stations[1].ID, voices[0].ID),
+		"audio_file": models.PartJingle.Filename(stations[1].ID, voices[0].ID),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	// The voice's cleanup removes this row.
 	other := models.StationVoice{StationID: stations[0].ID, VoiceID: voices[0].ID, MixPoint: 1,
-		AudioFile: utils.JingleFilename(stations[0].ID, voices[0].ID)}
+		AudioFile: models.PartJingle.Filename(stations[0].ID, voices[0].ID)}
 	if err := move.Create(&other).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func newJingleDeleteFixture(t *testing.T) jingleDeleteFixture {
 		txManager:    txManager,
 		service:      service,
 		stationVoice: stationVoice,
-		jinglePath:   utils.JinglePath(cfg, station.ID, voice.ID),
+		jinglePath:   utils.StationVoicePath(cfg, station.ID, voice.ID, models.PartJingle),
 		input:        lavfiFixture(t, ffmpegPath, "sine=frequency=440:duration=1"),
 	}
 }
@@ -285,7 +285,7 @@ func (f jingleDeleteFixture) replaceAndUploadJingle(t *testing.T) error {
 	if err != nil {
 		return err
 	}
-	return f.service.ProcessJingle(ctx, replacement, f.input)
+	return f.service.ProcessPart(ctx, replacement, models.PartJingle, f.input)
 }
 
 // afterCommitTxManager calls afterCommit once, right after the next
@@ -311,7 +311,7 @@ func TestStationVoiceService_JingleUploadRefusesChangedPair(t *testing.T) {
 
 	stored, err := f.uploadAfterUpdate(t, &UpdateStationVoiceRequest{StationID: &otherStation.ID})
 	if conflict, ok := errors.AsType[*apperrors.ConflictError](err); !ok || conflict.Code != "stationvoice.pair_changed" {
-		t.Fatalf("ProcessJingle() = %v, want stationvoice.pair_changed conflict", err)
+		t.Fatalf("ProcessPart() = %v, want stationvoice.pair_changed conflict", err)
 	}
 	if stored.StationID != otherStation.ID || stored.AudioFile != "" {
 		t.Fatalf("stored row = %+v, want station %d without a jingle", stored, otherStation.ID)
@@ -329,9 +329,9 @@ func TestStationVoiceService_JingleUploadKeepsUnchangedPair(t *testing.T) {
 
 	stored, err := f.uploadAfterUpdate(t, &UpdateStationVoiceRequest{MixPoint: &mixPoint})
 	if err != nil {
-		t.Fatalf("ProcessJingle() = %v, want success", err)
+		t.Fatalf("ProcessPart() = %v, want success", err)
 	}
-	filename := utils.JingleFilename(f.stationVoice.StationID, f.stationVoice.VoiceID)
+	filename := models.PartJingle.Filename(f.stationVoice.StationID, f.stationVoice.VoiceID)
 	if stored.StationID != f.stationVoice.StationID || stored.MixPoint != mixPoint || stored.AudioFile != filename {
 		t.Fatalf("stored row = %+v, want station %d, mix point %v and jingle %q", stored, f.stationVoice.StationID, mixPoint, filename)
 	}
@@ -343,14 +343,14 @@ func TestStationVoiceService_JingleUploadKeepsUnchangedPair(t *testing.T) {
 
 // uploadAfterUpdate commits req and then uploads a jingle for the row as
 // loaded before req, like a request whose conversion outlasted the update.
-// ProcessJingle reads the row only in its publication transaction. It returns
+// ProcessPart reads the row only in its publication transaction. It returns
 // the stored row and the upload's error.
 func (f jingleDeleteFixture) uploadAfterUpdate(t *testing.T, req *UpdateStationVoiceRequest) (models.StationVoice, error) {
 	t.Helper()
 	if _, err := f.service.Update(t.Context(), f.stationVoice.ID, req); err != nil {
 		t.Fatalf("Update() = %v", err)
 	}
-	uploadErr := f.service.ProcessJingle(t.Context(), f.stationVoice, f.input)
+	uploadErr := f.service.ProcessPart(t.Context(), f.stationVoice, models.PartJingle, f.input)
 	var stored models.StationVoice
 	if err := f.db.First(&stored, f.stationVoice.ID).Error; err != nil {
 		t.Fatal(err)
@@ -432,7 +432,7 @@ func TestStationVoiceService_UpdateSeesUncommittedJingle(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := newStationVoiceTestService(db)
 	stations, _, stationVoice := createStationVoiceFixture(t, db, noJingle)
-	jingle := utils.JingleFilename(stationVoice.StationID, stationVoice.VoiceID)
+	jingle := models.PartJingle.Filename(stationVoice.StationID, stationVoice.VoiceID)
 
 	// An open transaction that has written the jingle holds the row lock, as
 	// an upload does between its row update and commit.
@@ -501,9 +501,9 @@ func createStationVoiceFixture(t *testing.T, db *gorm.DB, jingle fixtureJingle) 
 	stationVoice := models.StationVoice{StationID: stations[0].ID, VoiceID: voices[0].ID, MixPoint: 1}
 	switch jingle {
 	case pairJingle:
-		stationVoice.AudioFile = utils.JingleFilename(stations[0].ID, voices[0].ID)
+		stationVoice.AudioFile = models.PartJingle.Filename(stations[0].ID, voices[0].ID)
 	case staleJingle:
-		stationVoice.AudioFile = utils.JingleFilename(stations[1].ID, voices[0].ID)
+		stationVoice.AudioFile = models.PartJingle.Filename(stations[1].ID, voices[0].ID)
 	}
 	if err := db.Create(&stationVoice).Error; err != nil {
 		t.Fatal(err)

@@ -43,9 +43,9 @@ func (r *jingleAudioRepository) GetForUpdate(ctx context.Context, id int64) (*mo
 	return &row, nil
 }
 
-func (r *jingleAudioRepository) UpdateAudio(ctx context.Context, id int64, filename string) error {
+func (r *jingleAudioRepository) UpdatePart(ctx context.Context, id int64, _ models.StationVoicePart, filename string, _ *float64) error {
 	if ctx.Value(jingleTxKey{}) == nil {
-		return errors.New("UpdateAudio ran outside the transaction")
+		return errors.New("UpdatePart ran outside the transaction")
 	}
 	if r.update != nil {
 		r.update()
@@ -104,14 +104,14 @@ func TestStationVoiceService_CancelledJingleKeepsExistingAudio(t *testing.T) {
 	done := make(chan error, 1)
 	stopped := make(chan struct{})
 	go func() {
-		done <- service.ProcessJingle(ctx, stationVoice, input)
+		done <- service.ProcessPart(ctx, stationVoice, models.PartJingle, input)
 		close(stopped)
 	}()
 	defer func() { cancel(); <-stopped }()
 
 	// More bytes than the old jingle proves FFmpeg has written output. The
 	// live path is watched too, so conversion straight onto it also fails.
-	livePath := utils.JinglePath(service.config, stationVoice.StationID, stationVoice.VoiceID)
+	livePath := utils.StationVoicePath(service.config, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle)
 	written := func() bool {
 		converted, _ := filepath.Glob(filepath.Join(service.config.Audio.ProcessedPath, "*.processing", "*"))
 		for _, path := range append(converted, livePath) {
@@ -132,7 +132,7 @@ func TestStationVoiceService_CancelledJingleKeepsExistingAudio(t *testing.T) {
 	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("ProcessJingle() = %v, want context.Canceled", err)
+		t.Fatalf("ProcessPart() = %v, want context.Canceled", err)
 	}
 	assertJingleContent(t, service, stationVoice, existing)
 	assertNoProcessingJingles(t, service, stationVoice)
@@ -146,9 +146,9 @@ func TestStationVoiceService_JingleDatabaseFailureKeepsExistingAudio(t *testing.
 	input := lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=880:duration=1")
 	existing := seedJingle(t, service, stationVoice)
 
-	err := service.ProcessJingle(t.Context(), stationVoice, input)
+	err := service.ProcessPart(t.Context(), stationVoice, models.PartJingle, input)
 	if _, ok := errors.AsType[*apperrors.DatabaseError](err); !ok || !errors.Is(err, databaseDown) {
-		t.Fatalf("ProcessJingle() = %v, want the database error", err)
+		t.Fatalf("ProcessPart() = %v, want the database error", err)
 	}
 	assertJingleContent(t, service, stationVoice, existing)
 	assertNoProcessingJingles(t, service, stationVoice)
@@ -171,12 +171,12 @@ func TestStationVoiceService_JingleTransactionFailuresAreDatabaseErrors(t *testi
 			input := lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=880:duration=1")
 			existing := seedJingle(t, service, stationVoice)
 
-			err := service.ProcessJingle(t.Context(), stationVoice, input)
+			err := service.ProcessPart(t.Context(), stationVoice, models.PartJingle, input)
 			dbErr, ok := errors.AsType[*apperrors.DatabaseError](err)
 			if !ok || dbErr.Resource != "StationVoice" || dbErr.Operation != apperrors.OpUpdate.String() || !errors.Is(err, cause) {
-				t.Fatalf("ProcessJingle() = %v, want a StationVoice update database error caused by %v", err, cause)
+				t.Fatalf("ProcessPart() = %v, want a StationVoice update database error caused by %v", err, cause)
 			}
-			path := utils.JinglePath(service.config, stationVoice.StationID, stationVoice.VoiceID)
+			path := utils.StationVoicePath(service.config, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle)
 			if tt.beginFails {
 				assertJingleContent(t, service, stationVoice, existing)
 			} else {
@@ -229,7 +229,7 @@ func TestStationVoiceService_ConcurrentJingleRequestsPublishOwnFiles(t *testing.
 					wantErr = errors.New("database down")
 				}
 				repo.err = wantErr
-				if err := service.ProcessJingle(t.Context(), stationVoice, otherInput); !errors.Is(err, wantErr) {
+				if err := service.ProcessPart(t.Context(), stationVoice, models.PartJingle, otherInput); !errors.Is(err, wantErr) {
 					t.Fatalf("other request = %v, want %v", err, wantErr)
 				}
 				repo.err = nil
@@ -237,16 +237,16 @@ func TestStationVoiceService_ConcurrentJingleRequestsPublishOwnFiles(t *testing.
 					assertJingleContent(t, service, stationVoice, existing)
 				}
 			}
-			if err := service.ProcessJingle(t.Context(), stationVoice, input); err != nil {
+			if err := service.ProcessPart(t.Context(), stationVoice, models.PartJingle, input); err != nil {
 				t.Fatalf("first request = %v, want success", err)
 			}
 			// The first request publishes last and must publish its own bytes.
 			assertJingleContent(t, service, stationVoice, expected)
-			filename := utils.JingleFilename(stationVoice.StationID, stationVoice.VoiceID)
+			filename := models.PartJingle.Filename(stationVoice.StationID, stationVoice.VoiceID)
 			if repo.id != stationVoice.ID || repo.audioFile != filename {
 				t.Fatalf("row = %d, %q; want %d, %q", repo.id, repo.audioFile, stationVoice.ID, filename)
 			}
-			assertUmaskMode(t, utils.JinglePath(service.config, stationVoice.StationID, stationVoice.VoiceID))
+			assertUmaskMode(t, utils.StationVoicePath(service.config, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle))
 			assertNoProcessingJingles(t, service, stationVoice)
 		})
 	}
@@ -280,15 +280,15 @@ func TestStationVoiceService_JingleRenameFailure(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err := service.ProcessJingle(t.Context(), stationVoice, input)
+			err := service.ProcessPart(t.Context(), stationVoice, models.PartJingle, input)
 			_, isDatabaseErr := errors.AsType[*apperrors.DatabaseError](err)
 			if audioErr, ok := errors.AsType[*apperrors.AudioError](err); !ok || audioErr.Operation != "finalize" || isDatabaseErr {
-				t.Fatalf("ProcessJingle() = %v, want finalize error", err)
+				t.Fatalf("ProcessPart() = %v, want finalize error", err)
 			}
 			if !service.txManager.(*jingleTxManager).rolledBack {
 				t.Fatal("row update was not rolled back")
 			}
-			path := utils.JinglePath(service.config, stationVoice.StationID, stationVoice.VoiceID)
+			path := utils.StationVoicePath(service.config, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle)
 			if tt.hasJingle {
 				assertJingleContent(t, service, stationVoice, existing)
 			} else if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -318,10 +318,10 @@ func TestStationVoiceService_JingleRefusesChangedPair(t *testing.T) {
 			// An Update moved the row after the upload loaded it.
 			repo.row.StationID, repo.row.VoiceID = tt.stationID, tt.voiceID
 
-			err := service.ProcessJingle(t.Context(), stationVoice, input)
+			err := service.ProcessPart(t.Context(), stationVoice, models.PartJingle, input)
 			_, isDatabaseErr := errors.AsType[*apperrors.DatabaseError](err)
 			if conflict, ok := errors.AsType[*apperrors.ConflictError](err); !ok || conflict.Code != "stationvoice.pair_changed" || isDatabaseErr {
-				t.Fatalf("ProcessJingle() = %v, want stationvoice.pair_changed conflict", err)
+				t.Fatalf("ProcessPart() = %v, want stationvoice.pair_changed conflict", err)
 			}
 			if repo.audioFile != "" {
 				t.Fatalf("row jingle = %q, want unchanged", repo.audioFile)
@@ -343,10 +343,10 @@ func TestStationVoiceService_JingleForDeletedStationVoice(t *testing.T) {
 	input := lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=880:duration=1")
 	repo.row = models.StationVoice{}
 
-	err := service.ProcessJingle(t.Context(), stationVoice, input)
+	err := service.ProcessPart(t.Context(), stationVoice, models.PartJingle, input)
 	if notFound, ok := errors.AsType[*apperrors.NotFoundError](err); !ok || notFound.Resource != "StationVoice" ||
 		notFound.ID == nil || *notFound.ID != stationVoice.ID {
-		t.Fatalf("ProcessJingle() = %v, want StationVoice %d not found", err, stationVoice.ID)
+		t.Fatalf("ProcessPart() = %v, want StationVoice %d not found", err, stationVoice.ID)
 	}
 	if repo.audioFile != "" {
 		t.Fatalf("row jingle = %q, want none", repo.audioFile)
@@ -388,7 +388,7 @@ func seedJingle(t *testing.T, service *StationVoiceService, stationVoice *models
 	t.Helper()
 	data := []byte("existing jingle must stay intact")
 	// #nosec G703 - storage root and numeric IDs are controlled by the test.
-	if err := os.WriteFile(utils.JinglePath(service.config, stationVoice.StationID, stationVoice.VoiceID), data, 0o600); err != nil {
+	if err := os.WriteFile(utils.StationVoicePath(service.config, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return data
@@ -397,7 +397,7 @@ func seedJingle(t *testing.T, service *StationVoiceService, stationVoice *models
 func assertJingleContent(t *testing.T, service *StationVoiceService, stationVoice *models.StationVoice, want []byte) {
 	t.Helper()
 	// #nosec G304 - canonical jingle path inside t.TempDir.
-	got, err := os.ReadFile(utils.JinglePath(service.config, stationVoice.StationID, stationVoice.VoiceID))
+	got, err := os.ReadFile(utils.StationVoicePath(service.config, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle))
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("jingle: %v, bytes match = %v; want the expected bytes", err, bytes.Equal(got, want))
 	}
@@ -411,7 +411,7 @@ func assertNoProcessingJingles(t *testing.T, service *StationVoiceService, stati
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || entry.Name() != utils.JingleFilename(stationVoice.StationID, stationVoice.VoiceID) {
+		if !entry.Type().IsRegular() || entry.Name() != models.PartJingle.Filename(stationVoice.StationID, stationVoice.VoiceID) {
 			t.Fatalf("leftover %q, want only the live jingle", entry.Name())
 		}
 	}

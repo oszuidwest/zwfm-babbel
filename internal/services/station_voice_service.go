@@ -41,8 +41,7 @@ type stationVoiceRepository interface {
 	Update(context.Context, int64, *repository.StationVoiceUpdate) error
 	IsCombinationTaken(context.Context, int64, int64, *int64) (bool, error)
 	Delete(context.Context, int64) error
-	UpdateAudio(context.Context, int64, string) error
-	UpdateSegment(context.Context, int64, models.Segment, string, *float64) error
+	UpdatePart(context.Context, int64, models.StationVoicePart, string, *float64) error
 	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.StationVoice], error)
 }
 
@@ -248,12 +247,8 @@ func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpDelete, err)
 		}
 
-		jinglePath := utils.JinglePath(s.config, stationVoice.StationID, stationVoice.VoiceID)
-		if err := removePairFile(stationVoice, "jingle", jinglePath); err != nil {
-			return err
-		}
-		for _, segment := range []models.Segment{models.SegmentIntro, models.SegmentOutro} {
-			if err := s.removeSegmentFile(stationVoice, segment); err != nil {
+		for _, part := range models.StationVoiceParts {
+			if err := s.removePartFile(stationVoice, part); err != nil {
 				return err
 			}
 		}
@@ -261,28 +256,22 @@ func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
 	})
 }
 
-// removeSegmentFile removes the canonical intro or outro file of
-// stationVoice's pair.
-func (s *StationVoiceService) removeSegmentFile(stationVoice *models.StationVoice, segment models.Segment) error {
-	return removePairFile(stationVoice, string(segment),
-		utils.SegmentPath(s.config, stationVoice.StationID, stationVoice.VoiceID, segment))
-}
-
-// removePairFile removes the name file at path of stationVoice. A file that
-// is already gone is not an error.
-func removePairFile(stationVoice *models.StationVoice, name, path string) error {
+// removePartFile removes the canonical part file of stationVoice's pair. A
+// file that is already gone is not an error.
+func (s *StationVoiceService) removePartFile(stationVoice *models.StationVoice, part models.StationVoicePart) error {
+	path := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
 	if err := os.Remove(path); err == nil {
-		logger.Info("Removed station-voice audio file", "part", name, "station_voice_id", stationVoice.ID,
+		logger.Info("Removed station-voice audio file", "part", part, "station_voice_id", stationVoice.ID,
 			"station_id", stationVoice.StationID, "voice_id", stationVoice.VoiceID)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove %s %s of station-voice %d: %w", name, path, stationVoice.ID, err)
+		return fmt.Errorf("remove %s %s of station-voice %d: %w", part, path, stationVoice.ID, err)
 	}
 	return nil
 }
 
 // DeleteSegment clears the intro or outro of a station-voice and removes its
 // canonical file, under the same lock, ordering and timeout as Delete.
-func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segment models.Segment) error {
+func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segment models.StationVoicePart) error {
 	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stationVoiceDeleteTimeout)
 	defer cancel()
 	return inTransaction(deleteCtx, s.txManager, "StationVoice", apperrors.OpUpdate, func(txCtx context.Context) error {
@@ -290,96 +279,61 @@ func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segme
 		if err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
 		}
-		if err := s.stationVoiceRepo.UpdateSegment(txCtx, id, segment, "", nil); err != nil {
+		if err := s.stationVoiceRepo.UpdatePart(txCtx, id, segment, "", nil); err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpUpdate, err)
 		}
-		return s.removeSegmentFile(stationVoice, segment)
+		return s.removePartFile(stationVoice, segment)
 	})
 }
 
-// ProcessJingle converts an uploaded audio file without changing its level
-// and publishes it as the jingle of the already-loaded station-voice; see
-// publish.
-func (s *StationVoiceService) ProcessJingle(ctx context.Context, stationVoice *models.StationVoice, tempPath string) error {
-	outputPath := utils.JinglePath(s.config, stationVoice.StationID, stationVoice.VoiceID)
+// ProcessPart converts an uploaded part and publishes it for the
+// already-loaded station-voice; see publish. The jingle keeps its level. An
+// intro or outro is converted like story audio, to mono at -16 LUFS, since
+// the newsreader speaks it, and records its duration. An undecodable upload,
+// or a silent intro or outro, is a client error in the field named after
+// part.
+func (s *StationVoiceService) ProcessPart(ctx context.Context, stationVoice *models.StationVoice, part models.StationVoicePart, tempPath string) error {
+	outputPath := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
 	convertedPath, cleanup, err := utils.ProcessingPath(outputPath,
-		fmt.Sprintf("station_%d_voice_%d", stationVoice.StationID, stationVoice.VoiceID))
+		fmt.Sprintf("station_%d_voice_%d_%s", stationVoice.StationID, stationVoice.VoiceID, part))
 	if err != nil {
 		return apperrors.Audio("StationVoice", "convert", err)
 	}
 	defer cleanup()
 
-	if err := s.audioSvc.ConvertJingleToWAV(ctx, tempPath, convertedPath); err != nil {
-		if errors.Is(err, audio.ErrUndecodable) {
-			return undecodableUpload("jingle", err)
-		}
-		return apperrors.Audio("StationVoice", "convert", err)
+	var duration *float64
+	if part == models.PartJingle {
+		err = s.audioSvc.ConvertJingleToWAV(ctx, tempPath, convertedPath)
+	} else {
+		var seconds float64
+		seconds, err = s.audioSvc.ConvertStoryToWAV(ctx, tempPath, convertedPath)
+		duration = &seconds
 	}
-
-	return s.publish(ctx, stationVoice, publication{
-		name:          "jingle",
-		alertKey:      fmt.Sprintf("stationvoice:unrecorded-audio:%d", stationVoice.ID),
-		convertedPath: convertedPath,
-		outputPath:    outputPath,
-		record: func(txCtx context.Context, filename string) error {
-			return s.stationVoiceRepo.UpdateAudio(txCtx, stationVoice.ID, filename)
-		},
-	})
-}
-
-// ProcessSegment converts an uploaded intro or outro like story audio, to
-// mono at -16 LUFS, since the newsreader speaks it, and publishes it for the
-// already-loaded station-voice; see publish. A silent or undecodable upload
-// is a client error in the field named after segment.
-func (s *StationVoiceService) ProcessSegment(ctx context.Context, stationVoice *models.StationVoice, segment models.Segment, tempPath string) error {
-	outputPath := utils.SegmentPath(s.config, stationVoice.StationID, stationVoice.VoiceID, segment)
-	convertedPath, cleanup, err := utils.ProcessingPath(outputPath,
-		fmt.Sprintf("station_%d_voice_%d_%s", stationVoice.StationID, stationVoice.VoiceID, segment))
-	if err != nil {
-		return apperrors.Audio("StationVoice", "convert", err)
-	}
-	defer cleanup()
-
-	duration, err := s.audioSvc.ConvertStoryToWAV(ctx, tempPath, convertedPath)
 	if err != nil {
 		if errors.Is(err, audio.ErrUndecodable) {
-			return undecodableUpload(string(segment), err)
+			return undecodableUpload(string(part), err)
 		}
 		if silent, ok := errors.AsType[*audio.SilentError](err); ok {
-			return silentUpload(string(segment), silent)
+			return silentUpload(string(part), silent)
 		}
 		return apperrors.Audio("StationVoice", "convert", err)
 	}
 
-	return s.publish(ctx, stationVoice, publication{
-		name:          string(segment),
-		alertKey:      fmt.Sprintf("stationvoice:unrecorded-%s:%d", segment, stationVoice.ID),
-		convertedPath: convertedPath,
-		outputPath:    outputPath,
-		record: func(txCtx context.Context, filename string) error {
-			return s.stationVoiceRepo.UpdateSegment(txCtx, stationVoice.ID, segment, filename, &duration)
-		},
-	})
+	return s.publish(ctx, stationVoice, part, convertedPath, duration)
 }
 
-// publication is a converted file waiting to become one of a station-voice's
-// files.
-type publication struct {
-	// name is the part as clients know it: jingle, intro or outro.
-	name                      string
-	alertKey                  string
-	convertedPath, outputPath string
-	// record stores the canonical filename on the locked row.
-	record func(ctx context.Context, filename string) error
-}
-
-// publish renames p's converted file onto its canonical path and records it.
+// publish renames the converted file of part onto its canonical path and
+// records it, with the duration of an intro or outro.
 // It refuses to publish when the row moved to another pair since it was
 // loaded, because the file is named after the loaded pair. The database
 // stores the canonical filename, not the absolute output path.
 // Publication ignores request cancellation and has its own deadline, so a
 // disconnect cannot roll back an already-live file.
-func (s *StationVoiceService) publish(ctx context.Context, stationVoice *models.StationVoice, p publication) error {
+func (s *StationVoiceService) publish(ctx context.Context, stationVoice *models.StationVoice, part models.StationVoicePart,
+	convertedPath string, duration *float64,
+) error {
+	outputPath := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
+	alertKey := fmt.Sprintf("stationvoice:unrecorded-%s:%d", part.Route(), stationVoice.ID)
 	// Check the pair and rename under the row lock, so a concurrent Update
 	// cannot move the row and a concurrent Delete cannot remove the row and its
 	// files before the rename. A failed check, update or rename rolls back and
@@ -396,12 +350,12 @@ func (s *StationVoiceService) publish(ctx context.Context, stationVoice *models.
 		if current.StationID != stationVoice.StationID || current.VoiceID != stationVoice.VoiceID {
 			return apperrors.Conflict("stationvoice.pair_changed",
 				"the station-voice moved to another station or voice during the upload",
-				fmt.Sprintf("Upload the %s again", p.name))
+				fmt.Sprintf("Upload the %s again", part))
 		}
-		if err := p.record(txCtx, filepath.Base(p.outputPath)); err != nil {
+		if err := s.stationVoiceRepo.UpdatePart(txCtx, stationVoice.ID, part, filepath.Base(outputPath), duration); err != nil {
 			return err
 		}
-		if err := os.Rename(p.convertedPath, p.outputPath); err != nil {
+		if err := os.Rename(convertedPath, outputPath); err != nil {
 			return apperrors.Audio("StationVoice", "finalize", err)
 		}
 		published = true
@@ -418,25 +372,25 @@ func (s *StationVoiceService) publish(ctx context.Context, stationVoice *models.
 			return conflict
 		}
 		if published {
-			err = fmt.Errorf("station-voice %d %s published to %s but commit failed: %w", stationVoice.ID, p.name, p.outputPath, err)
+			err = fmt.Errorf("station-voice %d %s published to %s but commit failed: %w", stationVoice.ID, part, outputPath, err)
 			// Report the live file now and per station-voice: on a timeout the
 			// handler logs neither this cause nor an alert, and its database
 			// alert is per route and waits for a threshold.
 			logger.Error("Station-voice audio is live but its database record may be missing",
-				"part", p.name, "station_voice_id", stationVoice.ID, "path", p.outputPath, "error", err)
+				"part", part, "station_voice_id", stationVoice.ID, "path", outputPath, "error", err)
 			s.alerts.Alert(ctx, notify.Event{
-				Key:     p.alertKey,
-				Summary: fmt.Sprintf("Station-voice %d %s is live but its database record may be missing", stationVoice.ID, p.name),
-				Details: err.Error() + fmt.Sprintf("\n\nUpload this station-voice's %s again to record it.", p.name),
+				Key:     alertKey,
+				Summary: fmt.Sprintf("Station-voice %d %s is live but its database record may be missing", stationVoice.ID, part),
+				Details: err.Error() + fmt.Sprintf("\n\nUpload this station-voice's %s again to record it.", part),
 			})
 		}
 		return apperrors.TranslateRepoErrorWithID("StationVoice", stationVoice.ID, apperrors.OpUpdate, err)
 	}
-	s.alerts.Resolve(ctx, p.alertKey,
-		fmt.Sprintf("Station-voice %d %s recorded again", stationVoice.ID, p.name),
-		fmt.Sprintf("A later publication saved the station-voice's %s file.", p.name))
+	s.alerts.Resolve(ctx, alertKey,
+		fmt.Sprintf("Station-voice %d %s recorded again", stationVoice.ID, part),
+		fmt.Sprintf("A later publication saved the station-voice's %s file.", part))
 
-	logger.Info("Processed audio for station-voice", "part", p.name, "station_voice_id", stationVoice.ID, "filename", p.outputPath)
+	logger.Info("Processed audio for station-voice", "part", part, "station_voice_id", stationVoice.ID, "filename", outputPath)
 	return nil
 }
 

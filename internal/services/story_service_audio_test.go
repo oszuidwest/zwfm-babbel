@@ -134,11 +134,11 @@ func TestUploadsRejectUndecodableAudioAndKeepExistingFiles(t *testing.T) {
 		{
 			field: "jingle",
 			finalPath: func(cfg *config.Config) string {
-				return utils.JinglePath(cfg, stationVoice.StationID, stationVoice.VoiceID)
+				return utils.StationVoicePath(cfg, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle)
 			},
 			upload: func(ctx context.Context, cfg *config.Config, inputPath string) error {
 				service := &StationVoiceService{config: cfg, audioSvc: audio.NewService(cfg, nil)}
-				return service.ProcessJingle(ctx, stationVoice, inputPath)
+				return service.ProcessPart(ctx, stationVoice, models.PartJingle, inputPath)
 			},
 		},
 	}

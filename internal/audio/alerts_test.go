@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
@@ -39,7 +40,7 @@ func TestStationVoiceFilesAlertsAndResolvesPerStation(t *testing.T) {
 	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-jingle:station:3" {
 		t.Fatalf("events = %+v", alerts.events)
 	}
-	writeAudioStub(t, utils.JinglePath(service.config, 3, availableVoiceID), 1)
+	writeAudioStub(t, utils.StationVoicePath(service.config, 3, availableVoiceID, models.PartJingle), 1)
 	alerts.resolved = nil
 	service.stationVoiceFiles(t.Context(), 3, JingleContext{VoiceID: &availableVoiceID})
 

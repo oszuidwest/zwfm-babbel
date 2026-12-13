@@ -119,23 +119,49 @@ type StationVoice struct {
 
 // segmentURL returns the API URL of a station-voice's intro or outro, or nil
 // when file is empty.
-func segmentURL(id int64, segment Segment, file string) *string {
+func segmentURL(id int64, part StationVoicePart, file string) *string {
 	if file == "" {
 		return nil
 	}
-	return new(fmt.Sprintf("/station-voices/%d/%s", id, segment))
+	return new(fmt.Sprintf("/station-voices/%d/%s", id, part.Route()))
 }
 
-// Segment names a spoken part of a station-voice that plays around the
-// stories of a bulletin.
-type Segment string
+// StationVoicePart names one audio file of a station-voice. The name is the
+// upload form field, the suffix of the filename and the download prefix.
+type StationVoicePart string
 
 const (
-	// SegmentIntro plays before the first story.
-	SegmentIntro Segment = "intro"
-	// SegmentOutro plays after the last story.
-	SegmentOutro Segment = "outro"
+	// PartJingle opens the bulletin and can play as a bed under it.
+	PartJingle StationVoicePart = "jingle"
+	// PartIntro is spoken before the first story.
+	PartIntro StationVoicePart = "intro"
+	// PartOutro is spoken after the last story.
+	PartOutro StationVoicePart = "outro"
 )
+
+// StationVoiceParts lists every part of a station-voice.
+var StationVoiceParts = []StationVoicePart{PartJingle, PartIntro, PartOutro}
+
+// Filename returns the canonical filename of p for a station/voice pair.
+func (p StationVoicePart) Filename(stationID, voiceID int64) string {
+	return fmt.Sprintf("station_%d_voice_%d_%s.wav", stationID, voiceID, p)
+}
+
+// Route returns the name of p in its route under /station-voices/{id}, its
+// station_voices columns and its publication alert keys. There the jingle
+// keeps its original name, audio.
+func (p StationVoicePart) Route() string {
+	if p == PartJingle {
+		return "audio"
+	}
+	return string(p)
+}
+
+// FileColumn returns the station_voices column that records the filename of
+// p.
+func (p StationVoicePart) FileColumn() string {
+	return p.Route() + "_file"
+}
 
 // AfterFind populates computed fields from preloaded relations.
 func (sv *StationVoice) AfterFind(_ *gorm.DB) error {
@@ -148,9 +174,9 @@ func (sv *StationVoice) AfterFind(_ *gorm.DB) error {
 	}
 
 	// Always generate an audio URL; the endpoint may return 404 if no file exists.
-	sv.AudioURL = fmt.Sprintf("/station-voices/%d/audio", sv.ID)
-	sv.IntroURL = segmentURL(sv.ID, SegmentIntro, sv.IntroFile)
-	sv.OutroURL = segmentURL(sv.ID, SegmentOutro, sv.OutroFile)
+	sv.AudioURL = fmt.Sprintf("/station-voices/%d/%s", sv.ID, PartJingle.Route())
+	sv.IntroURL = segmentURL(sv.ID, PartIntro, sv.IntroFile)
+	sv.OutroURL = segmentURL(sv.ID, PartOutro, sv.OutroFile)
 
 	return nil
 }

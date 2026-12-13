@@ -20,17 +20,6 @@ func StoryFilename(storyID int64) string {
 	return fmt.Sprintf("story_%d.wav", storyID)
 }
 
-// JingleFilename returns the canonical jingle filename for a station/voice pair.
-func JingleFilename(stationID, voiceID int64) string {
-	return fmt.Sprintf("station_%d_voice_%d_jingle.wav", stationID, voiceID)
-}
-
-// SegmentFilename returns the canonical filename of a station/voice pair's
-// intro or outro.
-func SegmentFilename(stationID, voiceID int64, segment models.Segment) string {
-	return fmt.Sprintf("station_%d_voice_%d_%s.wav", stationID, voiceID, segment)
-}
-
 // BulletinFilename returns the output filename for a generated station bulletin.
 func BulletinFilename(stationID int64, timestamp time.Time) string {
 	return fmt.Sprintf("bulletin_%d_%s.wav", stationID, timestamp.Format("20060102_150405.000000000"))
@@ -46,15 +35,10 @@ func StoryPath(config *config.Config, storyID int64) string {
 	return filepath.Join(config.Audio.ProcessedPath, StoryFilename(storyID))
 }
 
-// JinglePath returns the absolute filesystem path for a station-voice jingle.
-func JinglePath(config *config.Config, stationID, voiceID int64) string {
-	return filepath.Join(config.Audio.ProcessedPath, JingleFilename(stationID, voiceID))
-}
-
-// SegmentPath returns the absolute filesystem path for a station-voice intro
-// or outro.
-func SegmentPath(config *config.Config, stationID, voiceID int64, segment models.Segment) string {
-	return filepath.Join(config.Audio.ProcessedPath, SegmentFilename(stationID, voiceID, segment))
+// StationVoicePath returns the absolute filesystem path of a station/voice
+// pair's part.
+func StationVoicePath(config *config.Config, stationID, voiceID int64, part models.StationVoicePart) string {
+	return filepath.Join(config.Audio.ProcessedPath, part.Filename(stationID, voiceID))
 }
 
 // BulletinPath returns the absolute filesystem path for a bulletin filename.
