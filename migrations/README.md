@@ -23,18 +23,6 @@ files, so a deploy needs only the image.
   `version` and `applied_at`: another migration tool, such as golang-migrate or
   dbmate, may use the database. It never advises loading `001` on a database
   that is in use, because `001` drops every table.
-- A later migration may already be in the database without a record, when it
-  shipped in a version that did not apply its own migrations, or was applied by
-  hand. For those migrations Babbel knows a column or table that shows it is
-  there (`presentBeforeTracking` in `internal/database/manual_schema.go`) and
-  records them instead of running them again. With
-  `BABBEL_DB_AUTO_MIGRATE=false` it asks you to record them with
-  `INSERT INTO schema_migrations (version) VALUES (<number>);`. `022` is the
-  only one.
-- If some tables of the snapshot are missing and the `stations` and `users`
-  tables are empty, the first start most likely stopped while loading `001`.
-  Babbel then says so: drop the tables or recreate the database, and start
-  Babbel again.
 - Babbel then applies every newer migration in order and records each one. It
   stops at the first that fails and names the file. MySQL commits each DDL
   statement on its own, so fix a half-applied migration by hand before you
@@ -50,8 +38,8 @@ it applies nothing and only checks that the database has every migration of
 its version. Load `schema_migrations_baseline.sql` once by hand in that case.
 
 `babbel -check-migrations` reports what a start would do (load the snapshot,
-record the baseline, record or apply which migrations, and the warnings) and
-changes nothing. Run it with the new image before an update, as the README
+record the baseline, apply which migrations, and the warnings) and changes
+nothing. Run it with the new image before an update, as the README
 shows. `BABBEL_DB_MIGRATION_TIMEOUT` (default `30m`) bounds the whole run at
 startup.
 

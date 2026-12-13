@@ -15,9 +15,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
-
-	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 	"github.com/oszuidwest/zwfm-babbel/migrations"
 )
 
@@ -31,12 +28,7 @@ var (
 // database back to the snapshot afterwards for the tests that follow.
 func openMigrationConn(t *testing.T) *sql.Conn {
 	t.Helper()
-	cfg, err := mysql.ParseDSN(testutil.IntegrationDSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.MultiStatements = true
-	db, err := sql.Open("mysql", cfg.FormatDSN())
+	db, err := openMigrationDB(appConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,45 +96,12 @@ func withExtra(t *testing.T, extra fstest.MapFS) fstest.MapFS {
 	return files
 }
 
-func TestMigrateLoadsTheSnapshotIntoAnEmptyDatabase(t *testing.T) {
-	conn := openMigrationConn(t)
-	dropAllTables(t, conn)
-
-	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := recorded(t, conn), shippedVersions(t); !slices.Equal(got, want) {
-		t.Errorf("recorded %v, want %v", got, want)
-	}
-	// A second start has nothing to do.
-	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
-		t.Errorf("second run: %v", err)
-	}
-}
-
-// A migration folded into the snapshot must not run again on a new database,
-// even when the snapshot's own list leaves it out.
-func TestMigrateRecordsEveryShippedMigrationOnAnEmptyDatabase(t *testing.T) {
-	conn := openMigrationConn(t)
-	dropAllTables(t, conn)
-	files := withExtra(t, fstest.MapFS{
-		"900_folded.sql": {Data: []byte("ALTER TABLE no_such_table ADD COLUMN x INT NULL;")},
-	})
-
-	if _, err := migrate(t.Context(), conn, files, applyAll); err != nil {
-		t.Fatalf("migrate() ran a migration the snapshot contains: %v", err)
-	}
-	if !slices.Contains(recorded(t, conn), 900) {
-		t.Errorf("recorded %v, want 900 among them", recorded(t, conn))
-	}
-}
-
 func TestMigrateRefusesAnEmptyDatabaseWithoutApply(t *testing.T) {
 	conn := openMigrationConn(t)
 	dropAllTables(t, conn)
 
 	_, err := migrate(t.Context(), conn, migrations.Files, verifyOnly)
-	if err == nil || !strings.Contains(err.Error(), "the database is empty") {
+	if err == nil || !strings.Contains(err.Error(), "into the empty database") {
 		t.Fatalf("migrate() error = %v, want the empty database refused", err)
 	}
 	if tables, err := baseTables(t.Context(), conn); err != nil || len(tables) > 0 {
@@ -150,51 +109,75 @@ func TestMigrateRefusesAnEmptyDatabaseWithoutApply(t *testing.T) {
 	}
 }
 
-// A database loaded from the snapshot or migrated by hand before Babbel
-// tracked its migrations.
 // manualFiles returns the shipped files up to 021 plus extra ones. A test that
 // starts from the current snapshot without schema_migrations uses it, because
 // that snapshot may already hold migrations after 021.
-func manualFiles(t *testing.T, extra fstest.MapFS) fstest.MapFS {
+func manualFiles(t *testing.T) fstest.MapFS {
 	t.Helper()
-	files := fstest.MapFS{}
-	for name, file := range withExtra(t, nil) {
-		if m := migrationFileName.FindStringSubmatch(name); m == nil || m[1] <= fmt.Sprintf("%03d", lastManualVersion) {
-			files[name] = file
+	files := withExtra(t, nil)
+	for name := range files {
+		if m := migrationFileName.FindStringSubmatch(name); m != nil && m[1] > fmt.Sprintf("%03d", lastManualVersion) {
+			delete(files, name)
 		}
 	}
-	maps.Copy(files, extra)
 	return files
 }
 
+// A database migrated by hand has no tracking table, or an empty one when a
+// baseline stopped between creating and filling it.
 func TestMigrateBaselinesADatabaseMigratedByHand(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "DROP TABLE schema_migrations")
-	files := manualFiles(t, nil)
+	for name, untrack := range map[string]string{"no tracking table": "DROP TABLE schema_migrations", "empty tracking table": "DELETE FROM schema_migrations"} {
+		t.Run(name, func(t *testing.T) {
+			conn := openMigrationConn(t)
+			mustExec(t, conn, untrack)
 
-	if _, err := migrate(t.Context(), conn, files, applyAll); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := recorded(t, conn), slices.Sorted(maps.Keys(versionsUpTo(lastManualVersion))); !slices.Equal(got, want) {
-		t.Errorf("recorded %v, want %v", got, want)
+			if _, err := migrate(t.Context(), conn, manualFiles(t), applyAll); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := recorded(t, conn), slices.Sorted(maps.Keys(versionsUpTo(lastManualVersion))); !slices.Equal(got, want) {
+				t.Errorf("recorded %v, want %v", got, want)
+			}
+		})
 	}
 }
 
-func TestMigrateRefusesADatabaseBehind021(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "DROP TABLE schema_migrations")
-	mustExec(t, conn, "ALTER TABLE stories DROP INDEX idx_stories_external_id, DROP COLUMN external_id")
+// A refusal records nothing and never advises loading the snapshot, which
+// drops every table.
+func TestMigrateRefusesADatabaseItCannotBaseline(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(*testing.T, *sql.Conn)
+		want  string
+	}{
+		{name: "behind 021", want: "stories.external_id is missing (migrations/018_story_external_id.sql)", setup: func(t *testing.T, conn *sql.Conn) {
+			mustExec(t, conn, "ALTER TABLE stories DROP INDEX idx_stories_external_id, DROP COLUMN external_id")
+		}},
+		// 020 is only in place when all three keys exist, whatever their names.
+		{name: "without a 020 foreign key", want: "foreign key stories.voice_id->voices is missing", setup: func(t *testing.T, conn *sql.Conn) {
+			var name string
+			err := conn.QueryRowContext(t.Context(), `SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+				WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stories' AND COLUMN_NAME = 'voice_id' AND REFERENCED_TABLE_NAME = 'voices'`).Scan(&name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustExec(t, conn, "ALTER TABLE stories DROP FOREIGN KEY `"+name+"`")
+		}},
+		{name: "leftover that blocks inserts", want: "bulletin_jobs.target_date is still there and needs a value", setup: func(t *testing.T, conn *sql.Conn) {
+			mustExec(t, conn, "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := openMigrationConn(t)
+			mustExec(t, conn, "DROP TABLE schema_migrations")
+			tt.setup(t, conn)
 
-	_, err := migrate(t.Context(), conn, migrations.Files, applyAll)
-	if err == nil || !strings.Contains(err.Error(), "migrations/018_story_external_id.sql") {
-		t.Fatalf("migrate() error = %v, want one naming 018", err)
-	}
-	tables, err := baseTables(t.Context(), conn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tables["schema_migrations"] {
-		t.Error("a refused database got schema_migrations")
+			_, err := migrate(t.Context(), conn, manualFiles(t), applyAll)
+			refusalOnADatabaseInUse(t, err, tt.want)
+			if tables, err := baseTables(t.Context(), conn); err != nil || tables["schema_migrations"] {
+				t.Errorf("a refused database got schema_migrations (%v)", err)
+			}
+		})
 	}
 }
 
@@ -202,8 +185,9 @@ func TestMigrateAppliesPendingMigrationsAndStopsAtAFailure(t *testing.T) {
 	conn := openMigrationConn(t)
 	files := withExtra(t, fstest.MapFS{
 		"900_add_column.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_test INT NULL;\nINSERT INTO schema_migrations (version) VALUES (900);")},
-		"901_broken.sql":     {Data: []byte("ALTER TABLE no_such_table ADD COLUMN x INT NULL;")},
-		"902_never.sql":      {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_never INT NULL;")},
+		// The driver must report a statement after the first that fails.
+		"901_broken.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_half INT NULL;\nALTER TABLE no_such_table ADD COLUMN x INT NULL;\nINSERT INTO schema_migrations (version) VALUES (901);")},
+		"902_never.sql":  {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_never INT NULL;")},
 	})
 
 	_, err := migrate(t.Context(), conn, files, applyAll)
@@ -214,13 +198,13 @@ func TestMigrateAppliesPendingMigrationsAndStopsAtAFailure(t *testing.T) {
 	if !slices.Contains(got, 900) || slices.Contains(got, 901) || slices.Contains(got, 902) {
 		t.Errorf("recorded %v, want 900 and not 901 or 902", got)
 	}
-	columns, err := queryStrings(t.Context(), conn, `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+	columns, err := queryMap[string, bool](t.Context(), conn, `SELECT COLUMN_NAME, TRUE FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stations'`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !columns["migrate_test"] || columns["migrate_never"] {
-		t.Errorf("stations columns = %v, want migrate_test and not migrate_never", columns)
+	if !columns["migrate_test"] || !columns["migrate_half"] || columns["migrate_never"] {
+		t.Errorf("stations columns = %v, want migrate_test and migrate_half, not migrate_never", columns)
 	}
 }
 
@@ -236,15 +220,6 @@ func TestMigrateWithoutApplyNamesTheMissingMigrations(t *testing.T) {
 	}
 	if slices.Contains(recorded(t, conn), 900) {
 		t.Error("a check-only run recorded 900")
-	}
-}
-
-func TestMigrateRefusesAMigrationItDoesNotShip(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "INSERT INTO schema_migrations (version) VALUES (999)")
-
-	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err == nil || !strings.Contains(err.Error(), "records migration 999") {
-		t.Fatalf("migrate() error = %v, want one naming 999", err)
 	}
 }
 
@@ -268,84 +243,28 @@ func TestMigrateWaitsForAnotherInstance(t *testing.T) {
 	}
 }
 
-// 020 is only in place when all three keys exist, whatever their names.
-func TestMigrateRefusesADatabaseWithoutA020ForeignKey(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "DROP TABLE schema_migrations")
-	var name string
-	err := conn.QueryRowContext(t.Context(), `SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stories' AND COLUMN_NAME = 'voice_id' AND REFERENCED_TABLE_NAME = 'voices'`).Scan(&name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustExec(t, conn, "ALTER TABLE stories DROP FOREIGN KEY `"+name+"`")
-
-	_, err = migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
-	if err == nil || !strings.Contains(err.Error(), "foreign key stories.voice_id->voices is missing") {
-		t.Fatalf("migrate() error = %v, want the missing key named", err)
-	}
-}
-
-func TestMigrateRecognisesAnInterruptedFirstStart(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "DROP TABLE schema_migrations, audit_events, bulletin_jobs")
-
-	_, err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
-	if err == nil || !strings.Contains(err.Error(), "a first start that stopped") {
-		t.Fatalf("migrate() error = %v, want an interrupted first start recognised", err)
-	}
-
-	// With a station, the database is in use, so the tables are not dropped.
-	mustExec(t, conn, "INSERT INTO stations (name) VALUES ('Test')")
-	_, err = migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
-	if err == nil || strings.Contains(err.Error(), "a first start that stopped") || !strings.Contains(err.Error(), "migrations/013_audit_events.sql") {
-		t.Fatalf("migrate() error = %v, want the missing migrations named", err)
-	}
-}
-
-// A migration that shipped before Babbel applied its own may already be in a
-// database that does not record its migrations; it must not run twice.
-func TestMigrateBaselineRecordsAMigrationTheDatabaseAlreadyHas(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "DROP TABLE schema_migrations")
-	mustExec(t, conn, "ALTER TABLE stations ADD COLUMN migrate_probe INT NULL")
-	presentBeforeTracking[900] = presenceProbe{table: "stations", column: "migrate_probe"}
-	t.Cleanup(func() { delete(presentBeforeTracking, 900) })
-	files := manualFiles(t, fstest.MapFS{
-		"900_add_probe.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_probe INT NULL;")},
-		"901_add_other.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_other INT NULL;")},
-	})
-
-	if _, err := migrate(t.Context(), conn, files, applyAll); err != nil {
-		t.Fatalf("migrate() ran a migration the database already has: %v", err)
-	}
-	if got := recorded(t, conn); !slices.Contains(got, 900) || !slices.Contains(got, 901) {
-		t.Errorf("recorded %v, want 900 and 901", got)
-	}
-}
-
 // schemaSignature describes the tables, columns, indexes, foreign keys and
 // checks of the database, independent of the order they were created in.
 func schemaSignature(t *testing.T, conn *sql.Conn) []string {
 	t.Helper()
 	queries := []string{
-		`SELECT CONCAT_WS(' ', 'table', TABLE_NAME, TABLE_COLLATION) FROM information_schema.TABLES
+		`SELECT CONCAT_WS(' ', 'table', TABLE_NAME, TABLE_COLLATION), TRUE FROM information_schema.TABLES
 			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`,
 		`SELECT CONCAT_WS(' ', 'column', TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COALESCE(COLUMN_DEFAULT, '<none>'), EXTRA,
-			COALESCE(COLLATION_NAME, '<none>')) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`,
-		`SELECT CONCAT_WS(' ', 'index', TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, NON_UNIQUE) FROM information_schema.STATISTICS
+			COALESCE(COLLATION_NAME, '<none>')), TRUE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`,
+		`SELECT CONCAT_WS(' ', 'index', TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, NON_UNIQUE), TRUE FROM information_schema.STATISTICS
 			WHERE TABLE_SCHEMA = DATABASE()`,
-		`SELECT CONCAT_WS(' ', 'foreign key', k.TABLE_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE)
+		`SELECT CONCAT_WS(' ', 'foreign key', k.TABLE_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE), TRUE
 			FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
 				ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
 			WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL`,
-		`SELECT CONCAT_WS(' ', 'check', CONSTRAINT_NAME, CHECK_CLAUSE) FROM information_schema.CHECK_CONSTRAINTS
+		`SELECT CONCAT_WS(' ', 'check', CONSTRAINT_NAME, CHECK_CLAUSE), TRUE FROM information_schema.CHECK_CONSTRAINTS
 			WHERE CONSTRAINT_SCHEMA = DATABASE()`,
-		`SELECT CONCAT('migration ', version) FROM schema_migrations`,
+		`SELECT CONCAT('migration ', version), TRUE FROM schema_migrations`,
 	}
 	var signature []string
 	for _, query := range queries {
-		rows, err := queryStrings(t.Context(), conn, query)
+		rows, err := queryMap[string, bool](t.Context(), conn, query)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -362,6 +281,13 @@ func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
 	dropAllTables(t, conn)
 	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
 		t.Fatal(err)
+	}
+	if got, want := recorded(t, conn), shippedVersions(t); !slices.Equal(got, want) {
+		t.Errorf("recorded %v, want %v", got, want)
+	}
+	// A second start has nothing to do.
+	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+		t.Errorf("second run: %v", err)
 	}
 	fresh := schemaSignature(t, conn)
 
@@ -400,19 +326,6 @@ func refusalOnADatabaseInUse(t *testing.T, err error, want string) {
 	}
 }
 
-// A baseline that stopped between creating schema_migrations and filling it.
-func TestMigrateBaselinesADatabaseWithAnEmptyTrackingTable(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "DELETE FROM schema_migrations")
-
-	if _, err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := recorded(t, conn), slices.Sorted(maps.Keys(versionsUpTo(lastManualVersion))); !slices.Equal(got, want) {
-		t.Errorf("recorded %v, want %v", got, want)
-	}
-}
-
 func TestMigrateLoadsTheSnapshotBesideAnEmptyTrackingTable(t *testing.T) {
 	conn := openMigrationConn(t)
 	dropAllTables(t, conn)
@@ -446,14 +359,6 @@ func TestMigrateRefusesAForeignTrackingTable(t *testing.T) {
 	}
 }
 
-func TestMigrateRefusesATrackingTableWithoutTheSnapshot(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "DELETE FROM schema_migrations WHERE version = 1")
-
-	_, err := migrate(t.Context(), conn, migrations.Files, applyAll)
-	refusalOnADatabaseInUse(t, err, "does not record version 001")
-}
-
 func TestMigrateAcceptsLeftoversThatDoNotBlockInserts(t *testing.T) {
 	conn := openMigrationConn(t)
 	mustExec(t, conn, "DROP TABLE schema_migrations")
@@ -463,59 +368,11 @@ func TestMigrateAcceptsLeftoversThatDoNotBlockInserts(t *testing.T) {
 	mustExec(t, conn, "CREATE TABLE other_tool (id INT PRIMARY KEY) CHARACTER SET latin1")
 	t.Cleanup(func() { _, _ = conn.ExecContext(context.Background(), "DROP TABLE IF EXISTS other_tool") })
 
-	if _, err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll); err != nil {
+	if _, err := migrate(t.Context(), conn, manualFiles(t), applyAll); err != nil {
 		t.Fatalf("migrate() refused leftovers Babbel works with: %v", err)
 	}
 	if got := recorded(t, conn); len(got) != lastManualVersion {
 		t.Errorf("recorded %v, want 001 to 021", got)
-	}
-}
-
-func TestMigrateRefusesALeftoverThatBlocksInserts(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "DROP TABLE schema_migrations")
-	mustExec(t, conn, "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL")
-
-	_, err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
-	refusalOnADatabaseInUse(t, err, "bulletin_jobs.target_date is still there and needs a value")
-}
-
-// The driver must report a statement after the first that fails.
-func TestMigrateStopsAtALaterStatementOfAFile(t *testing.T) {
-	conn := openMigrationConn(t)
-	files := withExtra(t, fstest.MapFS{
-		"900_two_statements.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_first INT NULL;\nALTER TABLE no_such_table ADD COLUMN x INT NULL;\nINSERT INTO schema_migrations (version) VALUES (900);")},
-	})
-
-	_, err := migrate(t.Context(), conn, files, applyAll)
-	if err == nil || !strings.Contains(err.Error(), "migrations/900_two_statements.sql") {
-		t.Fatalf("migrate() error = %v, want one naming 900", err)
-	}
-	if slices.Contains(recorded(t, conn), 900) {
-		t.Error("a half-applied migration was recorded")
-	}
-}
-
-// A pending migration whose probe is present was applied by hand: apply
-// records it, verify asks to record it rather than to apply it again.
-func TestMigrateRecordsAPendingMigrationTheDatabaseHas(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "ALTER TABLE stations ADD COLUMN migrate_probe INT NULL")
-	presentBeforeTracking[900] = presenceProbe{table: "stations", column: "migrate_probe"}
-	t.Cleanup(func() { delete(presentBeforeTracking, 900) })
-	files := withExtra(t, fstest.MapFS{
-		"900_add_probe.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_probe INT NULL;")},
-	})
-
-	_, err := migrate(t.Context(), conn, files, verifyOnly)
-	if err == nil || !strings.Contains(err.Error(), "has migrations/900_add_probe.sql but does not record it") {
-		t.Fatalf("verify error = %v, want 900 to be recorded by hand", err)
-	}
-	if _, err := migrate(t.Context(), conn, files, applyAll); err != nil {
-		t.Fatalf("apply ran a migration the database has: %v", err)
-	}
-	if !slices.Contains(recorded(t, conn), 900) {
-		t.Error("900 was not recorded")
 	}
 }
 
@@ -527,7 +384,7 @@ func TestMigratePlanChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report) != 1 || !strings.HasPrefix(report[0], "Would load migrations/001_complete_schema.sql") {
+	if len(report) != 1 || report[0] != "A start would load migrations/001_complete_schema.sql into the empty database" {
 		t.Errorf("report = %q, want the snapshot load", report)
 	}
 	if tables, err := baseTables(t.Context(), conn); err != nil || len(tables) > 0 {
@@ -544,7 +401,7 @@ func TestMigratePlanChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(report, "Would apply migrations/900_add.sql") || !strings.HasPrefix(report[0], "Would record migrations 001 to 021") {
+	if !slices.Contains(report, "A start would apply migrations/900_add.sql") || !slices.Contains(report, "A start would load migrations/schema_migrations_baseline.sql to record migrations 001 to 021") {
 		t.Errorf("report = %q, want the baseline and 900", report)
 	}
 	if tables, err := baseTables(t.Context(), conn); err != nil || tables["schema_migrations"] {

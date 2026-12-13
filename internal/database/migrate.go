@@ -86,14 +86,13 @@ func runMigrations(ctx context.Context, cfg *config.Config, mode migrateMode) ([
 	}
 	defer func() { _ = db.Close() }()
 
-	report, err := func() ([]string, error) {
-		conn, err := db.Conn(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("connect to database for migrations: %w", err)
-		}
-		defer func() { _ = conn.Close() }()
-		return migrate(ctx, conn, migrations.Files, migrateOptions{mode: mode, lockWait: migrationLockWait})
-	}()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("connect to database for migrations: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	report, err := migrate(ctx, conn, migrations.Files, migrateOptions{mode: mode, lockWait: migrationLockWait})
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, fmt.Errorf("the migrations did not finish within %s (BABBEL_DB_MIGRATION_TIMEOUT): %w", cfg.Database.MigrationTimeout, err)
 	}
@@ -137,30 +136,26 @@ func migrate(ctx context.Context, conn *sql.Conn, files fs.FS, opts migrateOptio
 	if err != nil {
 		return nil, err
 	}
-	switch opts.mode {
-	case modePlan:
+	if opts.mode == modePlan {
 		return plan.describe(), nil
-	case modeVerify:
-		plan.logWarnings()
-		return nil, plan.verify()
-	default:
-		plan.logWarnings()
-		return nil, executePlan(ctx, conn, files, shipped, plan)
 	}
+	plan.logWarnings()
+	if opts.mode == modeVerify {
+		err = plan.verify()
+	} else {
+		err = executePlan(ctx, conn, files, plan)
+	}
+	if err == nil {
+		logger.Info("Database schema is up to date", "version", plan.current)
+	}
+	return nil, err
 }
 
 // executePlan makes the changes planRun decided on.
-func executePlan(ctx context.Context, conn *sql.Conn, files fs.FS, shipped []migration, plan migrationPlan) error {
+func executePlan(ctx context.Context, conn *sql.Conn, files fs.FS, plan migrationPlan) error {
 	if plan.loadSnapshot {
 		logger.Info("Loading the schema into the empty database", "file", snapshotFile)
-		if err := execFile(ctx, conn, files, snapshotFile); err != nil {
-			return err
-		}
-		if err := recordShipped(ctx, conn, shipped); err != nil {
-			return err
-		}
-		logger.Info("Database schema is up to date", "version", plan.current)
-		return nil
+		return execFile(ctx, conn, files, snapshotFile)
 	}
 	if plan.baseline {
 		if err := execFile(ctx, conn, files, baselineFile); err != nil {
@@ -168,18 +163,11 @@ func executePlan(ctx context.Context, conn *sql.Conn, files fs.FS, shipped []mig
 		}
 		logger.Info("Recorded the migrations of a database migrated by hand", "first", 1, "last", lastManualVersion, "file", baselineFile)
 	}
-	for _, m := range plan.present {
-		if err := recordVersion(ctx, conn, m); err != nil {
-			return err
-		}
-		logger.Info("Recorded a migration the database already has", "file", m.name)
-	}
 	for _, m := range plan.run {
 		if err := applyMigration(ctx, conn, files, m); err != nil {
 			return err
 		}
 	}
-	logger.Info("Database schema is up to date", "version", plan.current)
 	return nil
 }
 
@@ -204,25 +192,6 @@ func recordVersion(ctx context.Context, conn *sql.Conn, m migration) error {
 	return nil
 }
 
-// recordShipped records every shipped migration as applied, because the
-// snapshot already contains them all. The snapshot records them too, for
-// databases that load it without Babbel; this covers a version left out of
-// that list.
-func recordShipped(ctx context.Context, conn *sql.Conn, shipped []migration) error {
-	placeholders := make([]string, len(shipped))
-	versions := make([]any, len(shipped))
-	for i, m := range shipped {
-		placeholders[i] = "(?)"
-		versions[i] = m.version
-	}
-	// #nosec G202 -- only placeholders are concatenated.
-	query := "INSERT IGNORE INTO schema_migrations (version) VALUES " + strings.Join(placeholders, ", ")
-	if _, err := conn.ExecContext(ctx, query, versions...); err != nil {
-		return fmt.Errorf("record the migrations of %s: %w", snapshotFile, err)
-	}
-	return nil
-}
-
 // listMigrations returns the numbered files in version order. The baseline is
 // the only other .sql file it accepts: a misnamed migration would otherwise
 // never run.
@@ -231,7 +200,9 @@ func listMigrations(files fs.FS) ([]migration, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list migrations: %w", err)
 	}
-	byVersion := map[int]string{}
+	// fs.Glob returns the names sorted, and the version is zero-padded, so the
+	// list comes out in version order.
+	var list []migration
 	for _, name := range names {
 		if name == baselineFile {
 			continue
@@ -240,21 +211,14 @@ func listMigrations(files fs.FS) ([]migration, error) {
 		if match == nil {
 			return nil, fmt.Errorf("migrations/%s is not named like a migration (NNN_description.sql)", name)
 		}
-		version, err := strconv.Atoi(match[1])
-		if err != nil {
-			return nil, fmt.Errorf("migration %s: %w", name, err)
+		version, _ := strconv.Atoi(match[1]) // three digits always parse
+		if n := len(list); n > 0 && list[n-1].version == version {
+			return nil, fmt.Errorf("migrations %s and %s share version %03d", list[n-1].name, name, version)
 		}
-		if other, ok := byVersion[version]; ok {
-			return nil, fmt.Errorf("migrations %s and %s share version %03d", other, name, version)
-		}
-		byVersion[version] = name
+		list = append(list, migration{version: version, name: name})
 	}
-	if byVersion[1] != snapshotFile {
+	if len(list) == 0 || list[0].name != snapshotFile {
 		return nil, fmt.Errorf("the migrations lack %s", snapshotFile)
-	}
-	list := make([]migration, 0, len(byVersion))
-	for _, version := range slices.Sorted(maps.Keys(byVersion)) {
-		list = append(list, migration{version: version, name: byVersion[version]})
 	}
 	return list, nil
 }
@@ -348,47 +312,32 @@ func unlockMigrations(ctx context.Context, conn *sql.Conn) error {
 }
 
 func baseTables(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
-	return queryStrings(ctx, conn, `SELECT TABLE_NAME FROM information_schema.TABLES
+	return queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, TRUE FROM information_schema.TABLES
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`)
 }
 
 func appliedVersions(ctx context.Context, conn *sql.Conn) (map[int]bool, error) {
-	rows, err := conn.QueryContext(ctx, "SELECT version FROM schema_migrations")
-	if err != nil {
-		return nil, fmt.Errorf("read schema_migrations: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	applied := map[int]bool{}
-	for rows.Next() {
-		var version int
-		if err := rows.Scan(&version); err != nil {
-			return nil, fmt.Errorf("read schema_migrations: %w", err)
-		}
-		applied[version] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read schema_migrations: %w", err)
-	}
-	return applied, nil
+	return queryMap[int, bool](ctx, conn, "SELECT version, TRUE FROM schema_migrations")
 }
 
-// queryStrings returns the first column of every row as a set.
-func queryStrings(ctx context.Context, conn *sql.Conn, query string, args ...any) (map[string]bool, error) {
-	rows, err := conn.QueryContext(ctx, query, args...)
+// queryMap maps the first column of every row to the second.
+func queryMap[K comparable, V any](ctx context.Context, conn *sql.Conn, query string) (map[K]V, error) {
+	rows, err := conn.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("read the schema: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	set := map[string]bool{}
+	result := map[K]V{}
 	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
+		var key K
+		var value V
+		if err := rows.Scan(&key, &value); err != nil {
 			return nil, fmt.Errorf("read the schema: %w", err)
 		}
-		set[value] = true
+		result[key] = value
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read the schema: %w", err)
 	}
-	return set, nil
+	return result, nil
 }

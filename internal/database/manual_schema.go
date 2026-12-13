@@ -4,7 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
+	"maps"
+	"slices"
 )
 
 // schemaFacts is what checkManualSchema needs to know about a database.
@@ -17,12 +18,6 @@ type schemaFacts struct {
 	notUTF8MB4 map[string]bool
 	// foreignKeys maps "table.column->referenced_table" to the delete rule.
 	foreignKeys map[string]string
-}
-
-// babbelTables are the tables of the snapshot, apart from schema_migrations.
-var babbelTables = []string{
-	"stations", "voices", "stories", "bulletins", "bulletin_stories", "bulletin_jobs",
-	"users", "station_voices", "tts_settings", "pronunciation_rules", "audit_events",
 }
 
 // updatedOnlyTables are tables Babbel never inserts into: tts_settings holds
@@ -74,31 +69,6 @@ var refusingForeignKeys = []string{
 	"stories.voice_id->voices",
 	"station_voices.station_id->stations",
 	"station_voices.voice_id->voices",
-}
-
-// presenceProbe is a column or table whose presence shows that a migration is
-// already in the database.
-type presenceProbe struct {
-	table  string
-	column string // empty probes the table itself
-}
-
-// presentBeforeTracking names, for a migration after 021, a probe that shows
-// it is already in a database that does not record it: one migrated by hand,
-// or created from a snapshot that contained the migration, by a Babbel version
-// that did not apply its own migrations. Only migrations that shipped in such
-// a version need an entry. Babbel records them instead of running them again.
-var presentBeforeTracking = map[int]presenceProbe{
-	// 022 (station-voice intro and outro) may ship before this runner does.
-	22: {table: "station_voices", column: "intro_file"},
-}
-
-func (p presenceProbe) presentIn(schema schemaFacts) bool {
-	if p.column == "" {
-		return schema.tables[p.table]
-	}
-	_, ok := schema.columns[p.table+"."+p.column]
-	return ok
 }
 
 // checkManualSchema compares a database that does not record its migrations
@@ -156,104 +126,33 @@ func checkForeignKeys(schema schemaFacts) []string {
 	return problems
 }
 
-// missingTables reports whether a table every Babbel database has is missing,
-// which a first start that stopped while loading the snapshot leaves.
-func missingTables(schema schemaFacts) bool {
-	for _, check := range manualSchemaChecks {
-		if check.column == "" && !check.absent && !schema.tables[check.table] {
-			return true
-		}
-	}
-	return false
+// isBabbelTable reports whether every Babbel database at 021 has the table.
+func isBabbelTable(table string) bool {
+	return slices.ContainsFunc(manualSchemaChecks, func(c schemaCheck) bool {
+		return c.table == table && c.column == "" && !c.absent
+	})
 }
 
 func readSchemaFacts(ctx context.Context, conn *sql.Conn, tables map[string]bool) (schemaFacts, error) {
-	columns, err := readColumns(ctx, conn)
-	if err != nil {
-		return schemaFacts{}, err
-	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(babbelTables)), ", ")
-	args := make([]any, len(babbelTables))
-	for i, table := range babbelTables {
-		args[i] = table
-	}
-	// #nosec G202 -- only placeholders are concatenated.
-	notUTF8MB4, err := queryStrings(ctx, conn, `SELECT TABLE_NAME FROM information_schema.TABLES
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION NOT LIKE 'utf8mb4%'
-		AND TABLE_NAME IN (`+placeholders+`)`, args...)
-	if err != nil {
-		return schemaFacts{}, err
-	}
-	foreignKeys, err := readForeignKeys(ctx, conn)
-	if err != nil {
-		return schemaFacts{}, err
-	}
-	return schemaFacts{tables: tables, columns: columns, notUTF8MB4: notUTF8MB4, foreignKeys: foreignKeys}, nil
-}
-
-func readColumns(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME),
+	columns, err := queryMap[string, bool](ctx, conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME),
 			IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL AND EXTRA NOT LIKE '%auto_increment%' AND EXTRA NOT LIKE '%GENERATED%'
 		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`)
 	if err != nil {
-		return nil, fmt.Errorf("read the columns: %w", err)
+		return schemaFacts{}, err
 	}
-	defer func() { _ = rows.Close() }()
-	columns := map[string]bool{}
-	for rows.Next() {
-		var name string
-		var required bool
-		if err := rows.Scan(&name, &required); err != nil {
-			return nil, fmt.Errorf("read the columns: %w", err)
-		}
-		columns[name] = required
+	notUTF8MB4, err := queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, TRUE FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION NOT LIKE 'utf8mb4%'`)
+	if err != nil {
+		return schemaFacts{}, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the columns: %w", err)
-	}
-	return columns, nil
-}
-
-func readForeignKeys(ctx context.Context, conn *sql.Conn) (map[string]string, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT CONCAT(k.TABLE_NAME, '.', k.COLUMN_NAME, '->', k.REFERENCED_TABLE_NAME), r.DELETE_RULE
+	maps.DeleteFunc(notUTF8MB4, func(table string, _ bool) bool { return !isBabbelTable(table) })
+	foreignKeys, err := queryMap[string, string](ctx, conn, `SELECT CONCAT(k.TABLE_NAME, '.', k.COLUMN_NAME, '->', k.REFERENCED_TABLE_NAME), r.DELETE_RULE
 		FROM information_schema.KEY_COLUMN_USAGE k
 		JOIN information_schema.REFERENTIAL_CONSTRAINTS r
 			ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
 		WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL`)
 	if err != nil {
-		return nil, fmt.Errorf("read the foreign keys: %w", err)
+		return schemaFacts{}, err
 	}
-	defer func() { _ = rows.Close() }()
-	keys := map[string]string{}
-	for rows.Next() {
-		var key, rule string
-		if err := rows.Scan(&key, &rule); err != nil {
-			return nil, fmt.Errorf("read the foreign keys: %w", err)
-		}
-		keys[key] = rule
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the foreign keys: %w", err)
-	}
-	return keys, nil
-}
-
-// holdsData reports whether the stations or users table has a row. A first
-// start that stopped while loading the snapshot leaves both empty.
-func holdsData(ctx context.Context, conn *sql.Conn, tables map[string]bool) (bool, error) {
-	for _, table := range []string{"stations", "users"} {
-		if !tables[table] {
-			continue
-		}
-		var found int
-		// #nosec G202 -- the table name comes from the constant list above.
-		err := conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM `"+table+"`)").Scan(&found)
-		if err != nil {
-			return false, fmt.Errorf("read %s: %w", table, err)
-		}
-		if found == 1 {
-			return true, nil
-		}
-	}
-	return false, nil
+	return schemaFacts{tables: tables, columns: columns, notUTF8MB4: notUTF8MB4, foreignKeys: foreignKeys}, nil
 }

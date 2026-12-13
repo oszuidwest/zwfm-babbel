@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -37,17 +38,21 @@ func recordedIn(t *testing.T, name string) []int {
 	return versions
 }
 
+func versionsOf(list []migration) []int {
+	var versions []int
+	for _, m := range list {
+		versions = append(versions, m.version)
+	}
+	return versions
+}
+
 func shippedVersions(t *testing.T) []int {
 	t.Helper()
 	shipped, err := listMigrations(migrations.Files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	versions := make([]int, len(shipped))
-	for i, m := range shipped {
-		versions[i] = m.version
-	}
-	return versions
+	return versionsOf(shipped)
 }
 
 // A version the snapshot leaves out would run again on a new database, on
@@ -59,10 +64,7 @@ func TestSnapshotRecordsEveryShippedMigration(t *testing.T) {
 }
 
 func TestBaselineRecordsTheManualMigrations(t *testing.T) {
-	var want []int
-	for version := 1; version <= lastManualVersion; version++ {
-		want = append(want, version)
-	}
+	want := slices.Sorted(maps.Keys(versionsUpTo(lastManualVersion)))
 	if got := recordedIn(t, baselineFile); !slices.Equal(got, want) {
 		t.Errorf("%s records %v, want %v", baselineFile, got, want)
 	}
@@ -85,43 +87,36 @@ func TestLaterMigrationsRecordThemselves(t *testing.T) {
 }
 
 func TestListMigrations(t *testing.T) {
-	files := fstest.MapFS{
-		snapshotFile:   {},
-		"002_add.sql":  {},
-		"010_drop.sql": {},
-		baselineFile:   {},
-		"README.md":    {},
+	tests := []struct {
+		name    string
+		files   fstest.MapFS
+		want    []int
+		wantErr string
+	}{
+		{name: "numbered files in order", files: fstest.MapFS{snapshotFile: {}, "010_drop.sql": {}, "002_add.sql": {}, baselineFile: {}, "README.md": {}}, want: []int{1, 2, 10}},
+		{name: "shared version", files: fstest.MapFS{snapshotFile: {}, "022_a.sql": {}, "022_b.sql": {}}, wantErr: "022_a.sql and 022_b.sql"},
+		// A misnamed migration would otherwise never run.
+		{name: "unpadded", files: fstest.MapFS{snapshotFile: {}, "9_unpadded.sql": {}}, wantErr: "9_unpadded.sql"},
+		{name: "no number", files: fstest.MapFS{snapshotFile: {}, "notes.sql": {}}, wantErr: "notes.sql"},
+		{name: "dash", files: fstest.MapFS{snapshotFile: {}, "022-dash.sql": {}}, wantErr: "022-dash.sql"},
+		{name: "no snapshot", files: fstest.MapFS{"022_a.sql": {}}, wantErr: snapshotFile},
 	}
-	got, err := listMigrations(files)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []migration{{1, snapshotFile}, {2, "002_add.sql"}, {10, "010_drop.sql"}}
-	if !slices.Equal(got, want) {
-		t.Errorf("listMigrations() = %v, want %v", got, want)
-	}
-}
-
-func TestListMigrationsRefusesASharedVersion(t *testing.T) {
-	files := fstest.MapFS{snapshotFile: {}, "022_a.sql": {}, "022_b.sql": {}}
-	if _, err := listMigrations(files); err == nil || !strings.Contains(err.Error(), "022_a.sql and 022_b.sql") {
-		t.Errorf("listMigrations() error = %v, want one naming both files", err)
-	}
-}
-
-// A misnamed migration would otherwise never run.
-func TestListMigrationsRefusesAMisnamedFile(t *testing.T) {
-	for _, name := range []string{"9_unpadded.sql", "notes.sql", "022-dash.sql"} {
-		files := fstest.MapFS{snapshotFile: {}, name: {}}
-		if _, err := listMigrations(files); err == nil || !strings.Contains(err.Error(), name) {
-			t.Errorf("listMigrations() with %s: error = %v, want one naming it", name, err)
-		}
-	}
-}
-
-func TestListMigrationsNeedsTheSnapshot(t *testing.T) {
-	if _, err := listMigrations(fstest.MapFS{"022_a.sql": {}}); err == nil {
-		t.Error("listMigrations() accepted migrations without the snapshot")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := listMigrations(tt.files)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("listMigrations() error = %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(versionsOf(got), tt.want) {
+				t.Errorf("listMigrations() = %v, want versions %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -159,11 +154,7 @@ func TestPlanMigrations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var got []int
-			for _, m := range pending {
-				got = append(got, m.version)
-			}
-			if !slices.Equal(got, tt.wantPending) {
+			if got := versionsOf(pending); !slices.Equal(got, tt.wantPending) {
 				t.Errorf("pending = %v, want %v", got, tt.wantPending)
 			}
 		})
@@ -237,12 +228,11 @@ func TestCheckManualSchema(t *testing.T) {
 }
 
 func TestMigrationPlanDescribe(t *testing.T) {
-	plan := migrationPlan{baseline: true, warnings: []string{"x is still there"}, present: []migration{{22, "022_a.sql"}}, run: []migration{{23, "023_b.sql"}}, current: 23}
+	plan := migrationPlan{baseline: true, warnings: []string{"x is still there"}, run: []migration{{22, "022_a.sql"}}, current: 22}
 	want := []string{
-		"Would record migrations 001 to 021 as applied (migrations/schema_migrations_baseline.sql)",
 		"Accepted, with a warning: x is still there",
-		"Would record migrations/022_a.sql, which the database already has",
-		"Would apply migrations/023_b.sql",
+		"A start would load migrations/schema_migrations_baseline.sql to record migrations 001 to 021",
+		"A start would apply migrations/022_a.sql",
 	}
 	if got := plan.describe(); !slices.Equal(got, want) {
 		t.Errorf("describe() = %q, want %q", got, want)
@@ -256,32 +246,8 @@ func TestMigrationPlanVerify(t *testing.T) {
 	if err := (migrationPlan{current: 22}).verify(); err != nil {
 		t.Errorf("verify() of an up to date plan = %v", err)
 	}
-	err := migrationPlan{present: []migration{{22, "022_a.sql"}}, run: []migration{{23, "023_b.sql"}}}.verify()
-	if err == nil || !strings.Contains(err.Error(), "has migrations/022_a.sql but does not record it: record each with INSERT INTO schema_migrations") ||
-		!strings.Contains(err.Error(), "lacks migrations/023_b.sql") {
-		t.Errorf("verify() = %v, want 022 to be recorded and 023 applied", err)
-	}
-}
-
-func TestMissingTables(t *testing.T) {
-	schema := schemaAt021()
-	if missingTables(schema) {
-		t.Error("missingTables() = true for a schema at 021")
-	}
-	delete(schema.tables, "bulletin_jobs")
-	if !missingTables(schema) {
-		t.Error("missingTables() = false without bulletin_jobs")
-	}
-}
-
-func TestPresenceProbe(t *testing.T) {
-	schema := schemaAt021()
-	column := presenceProbe{table: "stories", column: "external_id"}
-	table := presenceProbe{table: "audit_events"}
-	if !column.presentIn(schema) || !table.presentIn(schema) {
-		t.Error("presentIn() = false for a present column or table")
-	}
-	if (presenceProbe{table: "station_voices", column: "no_such_column"}).presentIn(schema) {
-		t.Error("presentIn() = true for a missing column")
+	err := migrationPlan{run: []migration{{22, "022_a.sql"}, {23, "023_b.sql"}}}.verify()
+	if err == nil || !strings.Contains(err.Error(), "apply migrations/022_a.sql, then apply migrations/023_b.sql") {
+		t.Errorf("verify() = %v, want 022 and 023 named in order", err)
 	}
 }
