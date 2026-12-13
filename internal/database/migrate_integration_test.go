@@ -147,17 +147,25 @@ func TestMigrateRefusesAnEmptyDatabaseWithoutApply(t *testing.T) {
 
 // A database loaded from the snapshot or migrated by hand before Babbel
 // tracked its migrations.
-// The test database comes from the current snapshot, which may already hold
-// migrations after 021, so the run only sees the files up to 021.
-func TestMigrateBaselinesADatabaseMigratedByHand(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "DROP TABLE schema_migrations")
+// manualFiles returns the shipped files up to 021 plus extra ones. A test that
+// starts from the current snapshot without schema_migrations uses it, because
+// that snapshot may already hold migrations after 021.
+func manualFiles(t *testing.T, extra fstest.MapFS) fstest.MapFS {
+	t.Helper()
 	files := fstest.MapFS{}
 	for name, file := range withExtra(t, nil) {
 		if m := migrationFileName.FindStringSubmatch(name); m == nil || m[1] <= fmt.Sprintf("%03d", lastManualVersion) {
 			files[name] = file
 		}
 	}
+	maps.Copy(files, extra)
+	return files
+}
+
+func TestMigrateBaselinesADatabaseMigratedByHand(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "DROP TABLE schema_migrations")
+	files := manualFiles(t, nil)
 
 	if err := migrate(t.Context(), conn, files, applyAll); err != nil {
 		t.Fatal(err)
@@ -252,5 +260,61 @@ func TestMigrateWaitsForAnotherInstance(t *testing.T) {
 	}
 	if err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
 		t.Errorf("migrate() after the other released the lock: %v", err)
+	}
+}
+
+// 020 is only in place when all three keys exist, whatever their names.
+func TestMigrateRefusesADatabaseWithoutA020ForeignKey(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "DROP TABLE schema_migrations")
+	var name string
+	err := conn.QueryRowContext(t.Context(), `SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stories' AND COLUMN_NAME = 'voice_id' AND REFERENCED_TABLE_NAME = 'voices'`).Scan(&name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, conn, "ALTER TABLE stories DROP FOREIGN KEY `"+name+"`")
+
+	err = migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
+	if err == nil || !strings.Contains(err.Error(), "foreign key stories.voice_id->voices is missing") {
+		t.Fatalf("migrate() error = %v, want the missing key named", err)
+	}
+}
+
+func TestMigrateRecognisesAnInterruptedFirstStart(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "DROP TABLE schema_migrations, audit_events, bulletin_jobs")
+
+	err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
+	if err == nil || !strings.Contains(err.Error(), "a first start that stopped") {
+		t.Fatalf("migrate() error = %v, want an interrupted first start recognised", err)
+	}
+
+	// With a station, the database is in use, so the tables are not dropped.
+	mustExec(t, conn, "INSERT INTO stations (name) VALUES ('Test')")
+	err = migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
+	if err == nil || strings.Contains(err.Error(), "a first start that stopped") || !strings.Contains(err.Error(), "migrations/013_audit_events.sql") {
+		t.Fatalf("migrate() error = %v, want the missing migrations named", err)
+	}
+}
+
+// A migration that shipped before Babbel applied its own may already be in a
+// database that does not record its migrations; it must not run twice.
+func TestMigrateBaselineRecordsAMigrationTheDatabaseAlreadyHas(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "DROP TABLE schema_migrations")
+	mustExec(t, conn, "ALTER TABLE stations ADD COLUMN migrate_probe INT NULL")
+	presentBeforeTracking[900] = presenceProbe{table: "stations", column: "migrate_probe"}
+	t.Cleanup(func() { delete(presentBeforeTracking, 900) })
+	files := manualFiles(t, fstest.MapFS{
+		"900_add_probe.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_probe INT NULL;")},
+		"901_add_other.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_other INT NULL;")},
+	})
+
+	if err := migrate(t.Context(), conn, files, applyAll); err != nil {
+		t.Fatalf("migrate() ran a migration the database already has: %v", err)
+	}
+	if got := recorded(t, conn); !slices.Contains(got, 900) || !slices.Contains(got, 901) {
+		t.Errorf("recorded %v, want 900 and 901", got)
 	}
 }

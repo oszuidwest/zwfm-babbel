@@ -144,13 +144,19 @@ func prepareTracking(ctx context.Context, conn *sql.Conn, files fs.FS, shipped [
 		return nil
 	}
 
+	return baselineManualDatabase(ctx, conn, files, shipped, tables, apply)
+}
+
+// baselineManualDatabase records the migrations of a database that has the
+// tables but does not record its migrations: one loaded from an older
+// snapshot or migrated by hand, after checking that its schema matches 021.
+func baselineManualDatabase(ctx context.Context, conn *sql.Conn, files fs.FS, shipped []migration, tables map[string]bool, apply bool) error {
 	schema, err := readSchemaFacts(ctx, conn, tables)
 	if err != nil {
 		return err
 	}
 	if problems := checkManualSchema(schema); len(problems) > 0 {
-		return fmt.Errorf("the database does not record its migrations and its schema does not match migration %03d, so Babbel cannot tell which migrations it has: %s. Apply the missing migrations by hand as migrations/README.md describes, then start Babbel again",
-			lastManualVersion, strings.Join(problems, "; "))
+		return manualSchemaError(ctx, conn, schema, problems)
 	}
 	if !apply {
 		return fmt.Errorf("the database does not record its migrations yet: load migrations/%s once, or start with BABBEL_DB_AUTO_MIGRATE=true", baselineFile)
@@ -159,7 +165,33 @@ func prepareTracking(ctx context.Context, conn *sql.Conn, files fs.FS, shipped [
 		return err
 	}
 	logger.Info("Recorded the migrations of a database migrated by hand", "first", 1, "last", lastManualVersion, "file", baselineFile)
+
+	for _, m := range shipped {
+		probe, ok := presentBeforeTracking[m.version]
+		if !ok || !probe.presentIn(schema) {
+			continue
+		}
+		if _, err := conn.ExecContext(ctx, "INSERT IGNORE INTO schema_migrations (version) VALUES (?)", m.version); err != nil {
+			return fmt.Errorf("record migrations/%s: %w", m.name, err)
+		}
+		logger.Info("Recorded a migration the database already has", "file", m.name)
+	}
 	return nil
+}
+
+func manualSchemaError(ctx context.Context, conn *sql.Conn, schema schemaFacts, problems []string) error {
+	if missingTables(schema) {
+		hasData, err := holdsData(ctx, conn, schema.tables)
+		if err != nil {
+			return err
+		}
+		if !hasData {
+			return fmt.Errorf("the database holds part of Babbel's tables, no stations and no users, which a first start that stopped while loading migrations/%s leaves behind (%s). Drop its tables or recreate the database, then start Babbel again",
+				snapshotFile, strings.Join(problems, "; "))
+		}
+	}
+	return fmt.Errorf("the database does not record its migrations and its schema does not match migration %03d, so Babbel cannot tell which migrations it has: %s. Apply the missing migrations by hand as migrations/README.md describes, then start Babbel again. If this is a new install whose first start failed, empty the database instead",
+		lastManualVersion, strings.Join(problems, "; "))
 }
 
 // applyMigration runs one file and records it. MySQL commits each DDL
@@ -195,8 +227,9 @@ func recordShipped(ctx context.Context, conn *sql.Conn, shipped []migration) err
 	return nil
 }
 
-// listMigrations returns the numbered files in version order. Other .sql
-// files, such as the baseline, are not migrations.
+// listMigrations returns the numbered files in version order. The baseline is
+// the only other .sql file it accepts: a misnamed migration would otherwise
+// never run.
 func listMigrations(files fs.FS) ([]migration, error) {
 	names, err := fs.Glob(files, "*.sql")
 	if err != nil {
@@ -204,9 +237,12 @@ func listMigrations(files fs.FS) ([]migration, error) {
 	}
 	byVersion := map[int]string{}
 	for _, name := range names {
+		if name == baselineFile {
+			continue
+		}
 		match := migrationFileName.FindStringSubmatch(name)
 		if match == nil {
-			continue
+			return nil, fmt.Errorf("migrations/%s is not named like a migration (NNN_description.sql)", name)
 		}
 		version, err := strconv.Atoi(match[1])
 		if err != nil {
