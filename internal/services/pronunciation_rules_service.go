@@ -243,7 +243,8 @@ func translatePronunciationRulesRepoError(op apperrors.Operation, err error) err
 	if errors.Is(err, repository.ErrSchemaUnavailable) {
 		return apperrors.NotInitialized(
 			"pronunciation_rules",
-			apperrors.MissingTableHint,
+			// A rule update also locks tts_settings, so either table can be gone.
+			"restore the pronunciation_rules and tts_settings tables from the database backup",
 			err,
 		)
 	}
