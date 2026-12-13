@@ -94,13 +94,40 @@ func TestStoryNormalizationFilter(t *testing.T) {
 	stats := loudnormStats{Integrated: -19.76, TruePeak: -1, LRA: 4, Threshold: -30.03, TargetOffset: 0.43}
 	want := "aformat=channel_layouts=mono," +
 		"loudnorm=I=-16:TP=-1:LRA=11:measured_I=-19.76:measured_LRA=4.00:measured_TP=-1.00:measured_thresh=-30.03:offset=0.43"
-	if got := storyNormalizationFilter(stats); got != want {
+	if got := storyNormalizationFilter(monoDownmixFilter, stats); got != want {
 		t.Fatalf("storyNormalizationFilter = %q, want %q", got, want)
 	}
 
 	short := loudnormStats{Integrated: math.Inf(-1), TruePeak: -1}
-	if got := storyNormalizationFilter(short); got != monoDownmixFilter+","+loudnessNormalizationFilter {
+	if got := storyNormalizationFilter(monoDownmixFilter, short); got != monoDownmixFilter+","+loudnessNormalizationFilter {
 		t.Fatalf("storyNormalizationFilter(short clip) = %q, want normalization without measurements", got)
+	}
+}
+
+func TestSilenceTrimFilter(t *testing.T) {
+	t.Parallel()
+	trim := "silenceremove=start_periods=1:start_duration=0:start_threshold=-50.0dB:detection=rms:window=0.01"
+	if got, want := silenceTrimFilter(-50), trim+",areverse,"+trim+",areverse"; got != want {
+		t.Fatalf("silenceTrimFilter(-50) = %q, want %q", got, want)
+	}
+	if got := silenceTrimFilter(-42.5); !strings.Contains(got, "start_threshold=-42.5dB") {
+		t.Fatalf("silenceTrimFilter(-42.5) = %q, want threshold -42.5dB", got)
+	}
+}
+
+func TestStoryFilterPrefix(t *testing.T) {
+	t.Parallel()
+	// Without a threshold both passes keep the exact filters they had before
+	// trimming existed.
+	off := NewService(&config.Config{}, nil)
+	if got := off.storyFilterPrefix(); got != monoDownmixFilter {
+		t.Fatalf("storyFilterPrefix() without trimming = %q, want %q", got, monoDownmixFilter)
+	}
+
+	threshold := -50.0
+	on := NewService(&config.Config{Audio: config.AudioConfig{TrimSilenceDB: &threshold}}, nil)
+	if got, want := on.storyFilterPrefix(), monoDownmixFilter+","+silenceTrimFilter(-50); got != want {
+		t.Fatalf("storyFilterPrefix() with trimming = %q, want %q", got, want)
 	}
 }
 
@@ -321,6 +348,69 @@ func TestService_ConvertStoryToWAVLoudnessFloor(t *testing.T) {
 	outputPath := filepath.Join(tempDir, "output.wav")
 	if _, err := svc.ConvertStoryToWAV(t.Context(), quietSine("-27dB"), outputPath); err != nil {
 		t.Fatalf("ConvertStoryToWAV(above floor) error: %v", err)
+	}
+}
+
+func TestService_ConvertStoryToWAVTrimsSilence(t *testing.T) {
+	t.Parallel()
+	svc, ffmpegPath := newFFmpegService(t)
+	threshold := -50.0
+	trimming := NewService(&config.Config{Audio: config.AudioConfig{
+		FFmpegPath: svc.config.Audio.FFmpegPath, FFprobePath: svc.config.Audio.FFprobePath, TrimSilenceDB: &threshold,
+	}}, nil)
+	tempDir := t.TempDir()
+
+	// Two seconds of tone with 0.8 s of silence before and 0.5 s after, the
+	// way a hand-cut recording often starts and ends.
+	inputPath := filepath.Join(tempDir, "padded.wav")
+	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=2",
+		"-af", "volume=-12dB,adelay=800,apad=pad_dur=0.5", "-ar", "48000", "-ac", "1", "-y", inputPath)
+
+	trimmed := filepath.Join(tempDir, "trimmed.wav")
+	duration, err := trimming.ConvertStoryToWAV(t.Context(), inputPath, trimmed)
+	if err != nil {
+		t.Fatalf("ConvertStoryToWAV(trimming) error: %v", err)
+	}
+	if math.Abs(duration-2) > 0.05 {
+		t.Fatalf("trimmed duration = %.3f s, want about 2 s", duration)
+	}
+	if stats := measureLoudness(t, ffmpegPath, trimmed); math.Abs(stats.Integrated+16) > 0.5 {
+		t.Fatalf("trimmed loudness = %.1f LUFS, want -16 LUFS", stats.Integrated)
+	}
+
+	untrimmed := filepath.Join(tempDir, "untrimmed.wav")
+	duration, err = svc.ConvertStoryToWAV(t.Context(), inputPath, untrimmed)
+	if err != nil {
+		t.Fatalf("ConvertStoryToWAV(no trimming) error: %v", err)
+	}
+	if math.Abs(duration-3.3) > 0.05 {
+		t.Fatalf("untrimmed duration = %.3f s, want about 3.3 s", duration)
+	}
+}
+
+func TestService_ConvertStoryToWAVRejectsWhatTrimmingEmpties(t *testing.T) {
+	t.Parallel()
+	svc, ffmpegPath := newFFmpegService(t)
+	threshold := -50.0
+	trimming := NewService(&config.Config{Audio: config.AudioConfig{
+		FFmpegPath: svc.config.Audio.FFmpegPath, FFprobePath: svc.config.Audio.FFprobePath, TrimSilenceDB: &threshold,
+	}}, nil)
+	tempDir := t.TempDir()
+
+	silence := filepath.Join(tempDir, "silence.wav")
+	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2", "-y", silence)
+	assertRejectedAsSilent(t, trimming, silence)
+
+	// A 40 ms click in a second of silence is loud enough to pass the
+	// loudness floor, but too short to be a story once trimmed.
+	click := filepath.Join(tempDir, "click.wav")
+	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=0.04",
+		"-af", "adelay=500,apad=pad_dur=0.5", "-ar", "48000", "-ac", "1", "-y", click)
+	assertRejectedAsSilent(t, trimming, click)
+
+	// Untrimmed, the same click is a one-second story, as before.
+	if _, err := svc.ConvertStoryToWAV(t.Context(), click, filepath.Join(tempDir, "click-out.wav")); err != nil {
+		t.Fatalf("ConvertStoryToWAV(click, no trimming) error: %v", err)
 	}
 }
 

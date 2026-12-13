@@ -45,6 +45,9 @@ const (
 	minStoryLoudnessLUFS = -50
 	// monoDownmixFilter keeps both loudnorm passes on the same mono signal.
 	monoDownmixFilter = "aformat=channel_layouts=mono"
+	// minTrimmedStorySeconds is the shortest story audio accepted after
+	// silence trimming; anything shorter is a click or a breath.
+	minTrimmedStorySeconds = 0.1
 )
 
 // conversionTimeout bounds all passes of one story, TTS or jingle conversion.
@@ -132,16 +135,21 @@ func (s *Service) ConvertJingleToWAV(ctx context.Context, inputPath, outputPath 
 // a -1 dBTP ceiling, preserving dynamics when possible.
 // It returns the duration in seconds.
 //
+// With silence trimming configured, both passes work on the audio left after
+// trimming, and the returned duration is that of the trimmed audio.
+//
 // It returns [ErrUndecodable] when the input is not decodable audio, and a
-// [SilentError] without writing outputPath when the input is silent or below
-// -50 LUFS (-50 dBTP when integrated loudness is unavailable).
+// [SilentError] without leaving outputPath when the input is silent, below
+// -50 LUFS (-50 dBTP when integrated loudness is unavailable), or shorter
+// than 100 ms after trimming.
 func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath string) (float64, error) {
 	ctx, cancel := context.WithTimeout(ctx, conversionTimeout)
 	defer cancel()
 	if err := s.probeAudio(ctx, inputPath); err != nil {
 		return 0, err
 	}
-	stats, err := s.measureLoudness(ctx, inputPath)
+	prefix := s.storyFilterPrefix()
+	stats, err := s.measureLoudness(ctx, inputPath, prefix)
 	if err != nil {
 		return 0, err
 	}
@@ -150,10 +158,40 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 		return 0, &SilentError{stats: stats}
 	}
 
-	if err := s.convertToWAV(ctx, inputPath, outputPath, Mono, storyNormalizationFilter(stats)); err != nil {
+	if err := s.convertToWAV(ctx, inputPath, outputPath, Mono, storyNormalizationFilter(prefix, stats)); err != nil {
 		return 0, err
 	}
-	return s.Duration(ctx, outputPath)
+	duration, err := s.Duration(ctx, outputPath)
+	if err != nil {
+		return 0, err
+	}
+	// Loudness alone does not catch a short click that trimming left behind.
+	if s.config.Audio.TrimSilenceDB != nil && duration < minTrimmedStorySeconds {
+		if removeErr := os.Remove(outputPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return 0, fmt.Errorf("remove trimmed story audio: %w", removeErr)
+		}
+		return 0, &SilentError{stats: stats}
+	}
+	return duration, nil
+}
+
+// storyFilterPrefix downmixes story audio to mono and, when configured, trims
+// leading and trailing silence, so both loudness passes see the same signal.
+func (s *Service) storyFilterPrefix() string {
+	if s.config.Audio.TrimSilenceDB == nil {
+		return monoDownmixFilter
+	}
+	return monoDownmixFilter + "," + silenceTrimFilter(*s.config.Audio.TrimSilenceDB)
+}
+
+// silenceTrimFilter removes leading silence, then trailing silence by running
+// the same filter on the reversed audio. The RMS level over a 10 ms window is
+// compared with thresholdDB, so a single quiet sample does not end the trim.
+func silenceTrimFilter(thresholdDB float64) string {
+	trim := fmt.Sprintf(
+		"silenceremove=start_periods=1:start_duration=0:start_threshold=%.1fdB:detection=rms:window=0.01",
+		thresholdDB)
+	return trim + ",areverse," + trim + ",areverse"
 }
 
 // probeAudio reads until ffprobe decodes an audio frame, including codecs
@@ -253,10 +291,10 @@ func (s *Service) convertToWAV(
 	return nil
 }
 
-func (s *Service) measureLoudness(ctx context.Context, inputPath string) (loudnormStats, error) {
+func (s *Service) measureLoudness(ctx context.Context, inputPath, prefix string) (loudnormStats, error) {
 	return s.measureLoudnessWithArgs(ctx,
 		"-i", inputPath,
-		"-af", monoDownmixFilter+","+loudnessMeasurementFilter,
+		"-af", prefix+","+loudnessMeasurementFilter,
 	)
 }
 
@@ -282,9 +320,10 @@ func (s *Service) measureLoudnessWithArgs(ctx context.Context, args ...string) (
 	return stats, nil
 }
 
-// storyNormalizationFilter uses dynamic mode when integrated loudness is unavailable.
-func storyNormalizationFilter(stats loudnormStats) string {
-	filter := monoDownmixFilter + "," + loudnessNormalizationFilter
+// storyNormalizationFilter applies prefix, the filters the measurement pass
+// ran, and uses dynamic mode when integrated loudness is unavailable.
+func storyNormalizationFilter(prefix string, stats loudnormStats) string {
+	filter := prefix + "," + loudnessNormalizationFilter
 	if math.IsInf(stats.Integrated, -1) {
 		return filter
 	}
