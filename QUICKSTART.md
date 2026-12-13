@@ -227,6 +227,8 @@ docker exec babbel-mysql sh -c \
 
 # Update Babbel (pull latest image)
 docker pull ghcr.io/oszuidwest/zwfm-babbel:latest
+# Check what the new version would do to the database; this changes nothing
+docker compose run --rm --no-deps babbel ./babbel -check-migrations
 docker compose up -d
 ```
 

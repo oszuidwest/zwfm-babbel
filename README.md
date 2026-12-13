@@ -194,6 +194,16 @@ Babbel creates the tables on an empty database and applies the migrations of a n
 | Env var | Default | Description |
 |---|---:|---|
 | `BABBEL_DB_AUTO_MIGRATE` | `true` | With `false`, Babbel changes no tables. It checks that the database has every migration of its version and does not start otherwise. |
+| `BABBEL_DB_MIGRATION_TIMEOUT` | `30m` | The longest the migrations at startup may take, the lock wait included. Babbel stops with an error after it. |
+
+The database user needs the CREATE privilege for `schema_migrations` and the ALTER, INDEX, DROP and REFERENCES privileges for migrations. `GRANT ALL ON babbel.*` gives them, and so does the MySQL image for `MYSQL_USER`.
+
+Before an update, check what the new version would do to the database. This changes nothing and stops with an error where the new version would refuse to start:
+
+```bash
+docker compose pull babbel
+docker compose run --rm --no-deps babbel ./babbel -check-migrations
+```
 
 A migration cannot be undone. Once a newer version has applied one, an older version does not start on that database, because it records a migration the older version does not have. To go back, restore the backup from before the update.
 

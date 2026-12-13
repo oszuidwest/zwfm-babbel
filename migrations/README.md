@@ -6,20 +6,31 @@ lock keeps two instances from migrating at the same time. Babbel embeds the
 files, so a deploy needs only the image.
 
 - On an empty database, Babbel loads `001_complete_schema.sql`.
-- On a database that has the tables but no `schema_migrations`, Babbel first
-  checks that the schema matches `021`, then loads
+- On a database that has the tables but no `schema_migrations`, or an empty
+  one, Babbel first checks that the schema matches `021`, then loads
   `schema_migrations_baseline.sql`, which records `001` to `021` as applied.
-  Such a database was loaded from an older snapshot or migrated by hand. If
-  the check fails, Babbel does not start and names the migrations the
-  database lacks; apply them by hand as described below. The check looks at
-  tables, columns, character sets and the three foreign keys of `020`, which it
-  finds by column, whatever their names. It cannot see `015` and `016`, which
-  only change data.
-- A later migration may already be in such a database, when it shipped in a
-  version that did not apply its own migrations. For those migrations Babbel
-  knows a column or table that shows it is there (`presentBeforeTracking` in
-  `internal/database/manual_schema.go`) and records them with the baseline
-  instead of running them again. `022` is the only one.
+  Such a database was loaded from an older snapshot or migrated by hand, or a
+  baseline stopped halfway. Babbel refuses to start when the database lacks
+  what the code needs: a table, a column, one of the three foreign keys of
+  `020` (found by column, whatever their names) or the delete rule `020` gives
+  them. It then names the migrations to apply by hand as described below. It
+  also refuses a leftover column that a cleanup migration removes when inserts
+  fail on it, such as `bulletin_jobs.target_date` without `012`. Other leftovers
+  of cleanup migrations (`008`, `010`, `017`, `021`) and Babbel tables that are
+  not utf8mb4 (`019`) only give a warning in the log, which names the file that
+  cleans them up. The check cannot see `015` and `016`, which only change data.
+- Babbel refuses a `schema_migrations` table with other columns than
+  `version` and `applied_at`: another migration tool, such as golang-migrate or
+  dbmate, may use the database. It never advises loading `001` on a database
+  that is in use, because `001` drops every table.
+- A later migration may already be in the database without a record, when it
+  shipped in a version that did not apply its own migrations, or was applied by
+  hand. For those migrations Babbel knows a column or table that shows it is
+  there (`presentBeforeTracking` in `internal/database/manual_schema.go`) and
+  records them instead of running them again. With
+  `BABBEL_DB_AUTO_MIGRATE=false` it asks you to record them with
+  `INSERT INTO schema_migrations (version) VALUES (<number>);`. `022` is the
+  only one.
 - If some tables of the snapshot are missing and the `stations` and `users`
   tables are empty, the first start most likely stopped while loading `001`.
   Babbel then says so: drop the tables or recreate the database, and start
@@ -37,6 +48,12 @@ cannot be undone, so going back to an older version means restoring a backup.
 Babbel never applies `002` to `021` itself. With `BABBEL_DB_AUTO_MIGRATE=false`
 it applies nothing and only checks that the database has every migration of
 its version. Load `schema_migrations_baseline.sql` once by hand in that case.
+
+`babbel -check-migrations` reports what a start would do (load the snapshot,
+record the baseline, record or apply which migrations, and the warnings) and
+changes nothing. Run it with the new image before an update, as the README
+shows. `BABBEL_DB_MIGRATION_TIMEOUT` (default `30m`) bounds the whole run at
+startup.
 
 `001_complete_schema.sql` is the consolidated snapshot: it drops and recreates
 every table, `schema_migrations` included, and records every migration it
