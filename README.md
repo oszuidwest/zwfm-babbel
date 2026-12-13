@@ -195,7 +195,11 @@ Babbel creates the tables on an empty database and applies the migrations of a n
 |---|---:|---|
 | `BABBEL_DB_AUTO_MIGRATE` | `true` | With `false`, Babbel changes no tables. It checks that the database has every migration of its version and does not start otherwise. |
 
-Babbel does not start when the database records a migration that its version does not have, for example after a downgrade. [migrations/README.md](migrations/README.md) describes the first start on a database that was migrated by hand.
+A migration cannot be undone. Once a newer version has applied one, an older version does not start on that database, because it records a migration the older version does not have. To go back, restore the backup from before the update.
+
+A second instance waits up to 1 minute for the lock. If the first is still migrating then, the second stops with an error; with a restart policy such as `restart: always` it starts again and waits once more, until the migration has finished.
+
+[migrations/README.md](migrations/README.md) describes the first start on a database that was migrated by hand.
 
 ### Audio tools
 

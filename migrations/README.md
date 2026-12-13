@@ -11,12 +11,28 @@ files, so a deploy needs only the image.
   `schema_migrations_baseline.sql`, which records `001` to `021` as applied.
   Such a database was loaded from an older snapshot or migrated by hand. If
   the check fails, Babbel does not start and names the migrations the
-  database lacks; apply them by hand as described below. The check cannot see
-  `015` and `016`, which only change data.
+  database lacks; apply them by hand as described below. The check looks at
+  tables, columns, character sets and the three foreign keys of `020`, which it
+  finds by column, whatever their names. It cannot see `015` and `016`, which
+  only change data.
+- A later migration may already be in such a database, when it shipped in a
+  version that did not apply its own migrations. For those migrations Babbel
+  knows a column or table that shows it is there (`presentBeforeTracking` in
+  `internal/database/manual_schema.go`) and records them with the baseline
+  instead of running them again. `022` is the only one.
+- If some tables of the snapshot are missing and the `stations` and `users`
+  tables are empty, the first start most likely stopped while loading `001`.
+  Babbel then says so: drop the tables or recreate the database, and start
+  Babbel again.
 - Babbel then applies every newer migration in order and records each one. It
   stops at the first that fails and names the file. MySQL commits each DDL
   statement on its own, so fix a half-applied migration by hand before you
   start Babbel again.
+
+Babbel refuses a `.sql` file here that is not named `NNN_description.sql`,
+other than the baseline, because it would never run. It also refuses a
+database that records a migration its version does not have: a migration
+cannot be undone, so going back to an older version means restoring a backup.
 
 Babbel never applies `002` to `021` itself. With `BABBEL_DB_AUTO_MIGRATE=false`
 it applies nothing and only checks that the database has every migration of
