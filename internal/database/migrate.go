@@ -120,7 +120,7 @@ func executePlan(ctx context.Context, conn *sql.Conn, plan migrationPlan) error 
 		statements := slices.Concat(
 			[]string{fmt.Sprintf("INSERT INTO schema_migrations (version) VALUES (%d)", -step.version)},
 			step.statements,
-			[]string{fmt.Sprintf("UPDATE schema_migrations SET version = %d WHERE version = %d", step.version, -step.version)})
+			[]string{fmt.Sprintf("UPDATE schema_migrations SET version = %d, applied_at = CURRENT_TIMESTAMP WHERE version = %d", step.version, -step.version)})
 		if err := execStatements(ctx, conn, statements, step.version); err != nil {
 			return fmt.Errorf("%w; later migrations were not applied", err)
 		}
@@ -145,8 +145,8 @@ func execStatements(ctx context.Context, conn *sql.Conn, statements []string, ve
 func pendingMigrations(steps []migration, applied map[int]bool) ([]migration, error) {
 	for version := range applied {
 		if version < 0 {
-			return nil, fmt.Errorf("migration %d stopped halfway on an earlier start: schema_migrations records %d. Babbel changes nothing. Compare the database with migration %d in internal/database/schema.go, complete it by hand, then change that record to %d",
-				-version, version, -version, -version)
+			return nil, fmt.Errorf("schema_migrations records %d: migration %d started and did not finish. Babbel changes nothing. If another Babbel instance is migrating, wait until it is done and check again; otherwise the migration stopped halfway: compare the database with migration %d in internal/database/schema.go, complete it by hand and change that record to %d",
+				version, -version, -version, -version)
 		}
 	}
 	unknown := maps.Clone(applied)

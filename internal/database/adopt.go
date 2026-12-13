@@ -240,22 +240,14 @@ func blocks(line string) bool {
 // name, as the code forces some by name, and per whole foreign key with its
 // delete rule. Names are matched byte for byte, whatever the collation.
 func schemaFingerprint(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
-	tables := slices.Sorted(maps.Keys(babbelTables()))
-	in := "IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(tables)), ", ") + ")"
-	args := make([]any, 0, 3*len(tables))
-	for range 3 {
-		for _, table := range tables {
-			args = append(args, table)
-		}
-	}
-	// #nosec G202 -- in holds placeholders only.
+	names := strings.Join(slices.Sorted(maps.Keys(babbelTables())), ",")
 	return queryMap[string, bool](ctx, conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME,
 			IF(IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL AND EXTRA NOT LIKE '%auto_increment%' AND EXTRA NOT LIKE '%GENERATED%', ' required', '')), TRUE
-		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND CAST(TABLE_NAME AS BINARY) `+in+`
+		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND FIND_IN_SET(CAST(TABLE_NAME AS BINARY), ?)
 		UNION ALL
 		SELECT CONCAT(TABLE_NAME, IF(MAX(NON_UNIQUE) = 0, ' unique', CONCAT(' index ', INDEX_NAME)), ' (',
 			GROUP_CONCAT(COALESCE(COLUMN_NAME, '(expression)'), IF(SUB_PART IS NULL, '', CONCAT('(', SUB_PART, ')')) ORDER BY SEQ_IN_INDEX), ')'), TRUE
-		FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND CAST(TABLE_NAME AS BINARY) `+in+`
+		FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND FIND_IN_SET(CAST(TABLE_NAME AS BINARY), ?)
 		GROUP BY TABLE_NAME, INDEX_NAME
 		UNION ALL
 		SELECT CONCAT(k.TABLE_NAME, ' foreign key (', GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION), ') references ',
@@ -265,6 +257,6 @@ func schemaFingerprint(ctx context.Context, conn *sql.Conn) (map[string]bool, er
 		FROM information_schema.KEY_COLUMN_USAGE k
 		JOIN information_schema.REFERENTIAL_CONSTRAINTS r
 			ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
-		WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL AND CAST(k.TABLE_NAME AS BINARY) `+in+`
-		GROUP BY k.TABLE_NAME, k.CONSTRAINT_NAME`, args...)
+		WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL AND FIND_IN_SET(CAST(k.TABLE_NAME AS BINARY), ?)
+		GROUP BY k.TABLE_NAME, k.CONSTRAINT_NAME`, names, names, names)
 }

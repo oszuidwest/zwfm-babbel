@@ -241,7 +241,7 @@ func TestMigrateAppliesStepsAndStopsAtAFailure(t *testing.T) {
 	}
 	// The next start does not run the half step again.
 	_, err = migrate(t.Context(), conn, steps, false, testLockWait)
-	wantError(t, err, fmt.Sprintf("migration %d stopped halfway", next+1))
+	wantError(t, err, fmt.Sprintf("migration %d started and did not finish", next+1))
 	columns, err := queryMap[string, bool](t.Context(), conn, `SELECT COLUMN_NAME, TRUE FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stations'`)
 	if err != nil {
@@ -357,7 +357,7 @@ func TestMigrateAcceptsLeftoversThatDoNotBlockInserts(t *testing.T) {
 		ALTER TABLE tts_settings ALTER COLUMN model DROP DEFAULT;
 		CREATE TABLE other_tool (id INT PRIMARY KEY) CHARACTER SET latin1;
 		CREATE TABLE `+"`stories backup`"+` (id INT NOT NULL);
-		CREATE TABLE Stories (id INT PRIMARY KEY, code INT NOT NULL, UNIQUE KEY (code))`)
+		CREATE TABLE IF NOT EXISTS Stories (id INT PRIMARY KEY, code INT NOT NULL, UNIQUE KEY (code))`)
 
 	if err := Migrate(t.Context(), appConfig(t)); err != nil {
 		t.Fatalf("Migrate() refused leftovers Babbel works with: %v", err)

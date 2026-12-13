@@ -69,7 +69,7 @@ async function globalSetup() {
     });
 
     console.log('\nStep 3/4: Starting Docker containers...');
-    execFileSync('docker', ['compose', 'up', '-d'], {
+    execFileSync('docker', ['compose', 'up', '-d', 'babbel'], {
       cwd: PROJECT_ROOT,
       stdio: 'inherit'
     });

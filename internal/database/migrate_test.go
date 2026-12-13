@@ -40,7 +40,7 @@ func TestPendingMigrations(t *testing.T) {
 		{name: "newer database", applied: map[int]bool{1: true, 5: true}, wantErr: "records migration 5"},
 		{name: "no base record", applied: map[int]bool{2: true}, wantErr: "does not record version 1"},
 		// A step runs at most once, also when it stopped halfway.
-		{name: "stopped halfway", applied: map[int]bool{1: true, 2: true, -3: true}, wantErr: "migration 3 stopped halfway"},
+		{name: "stopped halfway", applied: map[int]bool{1: true, 2: true, -3: true}, wantErr: "migration 3 started and did not finish"},
 		{name: "gap", applied: map[int]bool{1: true, 3: true}, wantErr: "records migration 3 but not 2"},
 	}
 	for _, tt := range tests {

@@ -18,9 +18,10 @@ type migration struct {
 	statements []string
 }
 
-// migrations are the changes after baseSchema, from version 2 on, in order. Each statement runs
-// on its own; MySQL commits a schema change at once, so a step that fails
-// halfway stays half applied and is not recorded.
+// migrations are the changes after baseSchema, from version 2 on, in order.
+// Each statement runs on its own, and MySQL commits a schema change at once.
+// A step that fails halfway stays half applied and recorded as -version,
+// which stops the next start until someone completes it by hand.
 var migrations = []migration{}
 
 // baseSchema creates the schema of Babbel 1.1 in an empty database.
