@@ -174,7 +174,8 @@ func TestMigrateRefusesADatabaseItCannotBaseline(t *testing.T) {
 		{name: "behind 021", want: "stories.external_id is missing (migrations/018_story_external_id.sql)", setup: func(t *testing.T, conn *sql.Conn) {
 			mustExec(t, conn, "ALTER TABLE stories DROP INDEX idx_stories_external_id, DROP COLUMN external_id")
 		}},
-		// 020 is only in place when all three keys exist, whatever their names.
+		// 020 is only in place when all three keys exist, whatever their names,
+		// and point at id: a key on another column protects nothing.
 		{name: "without a 020 foreign key", want: "foreign key stories.voice_id->voices is missing", setup: func(t *testing.T, conn *sql.Conn) {
 			var name string
 			err := conn.QueryRowContext(t.Context(), `SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
@@ -183,6 +184,7 @@ func TestMigrateRefusesADatabaseItCannotBaseline(t *testing.T) {
 				t.Fatal(err)
 			}
 			mustExec(t, conn, "ALTER TABLE stories DROP FOREIGN KEY `"+name+"`")
+			mustExec(t, conn, "ALTER TABLE voices ADD other_id INT UNIQUE; ALTER TABLE stories ADD FOREIGN KEY (voice_id) REFERENCES voices(other_id) ON DELETE RESTRICT")
 		}},
 		// 001 drops every table, so a database in use is never taken for empty.
 		{name: "in use with a table missing", want: "audit_events is missing (migrations/013_audit_events.sql)", setup: func(t *testing.T, conn *sql.Conn) {
