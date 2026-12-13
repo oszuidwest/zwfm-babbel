@@ -124,8 +124,10 @@ Two station-voice settings change how the bed ends:
 
 | Setting | Default | Effect |
 |---|---|---|
-| `bed_loop` | `false` | The jingle repeats when it is shorter than the bulletin. Without it, a short jingle stops and the rest of the bulletin has no bed. |
-| `bed_fade_out` | `0` | The jingle plays on for this many seconds (0 to 30) after the last spoken audio and fades out. With `0`, the bed stops with the last spoken audio. |
+| `bed_loop` | `false` | The jingle repeats from the `mix_point` when it is shorter than the bulletin, so a sting before the voice starts is heard once. Without it, a short jingle stops and the rest of the bulletin has no bed. |
+| `bed_fade_out` | `0` | The jingle plays on for this many seconds (0 to 30) after the last spoken audio and fades out. Without `bed_loop`, the fade-out ends where the jingle ends, so a jingle shorter than the bulletin gets no fade-out and leaves no silence. With `0`, the bed stops with the last spoken audio. |
+
+Babbel times the fade-out from the real length of the audio files, and stores the length of the rendered bulletin as its `duration_seconds`.
 
 If the file of a recorded intro or outro is missing, Babbel makes the bulletin without it and sends an alert.
 

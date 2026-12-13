@@ -127,7 +127,7 @@ func (s *BulletinService) create(
 
 	jingle := s.audioSvc.AvailableSegments(ctx, station, prepareStoriesForPlayback(stories, rand.Shuffle))
 
-	bulletinPath, err := s.generateBulletinAudio(ctx, station, stories, jingle)
+	bulletinPath, totalDuration, err := s.generateBulletinAudio(ctx, station, stories, jingle)
 	if err != nil {
 		s.reportGeneration(ctx, stationID, err)
 		return 0, err
@@ -137,7 +137,6 @@ func (s *BulletinService) create(
 	if fi, err := os.Stat(bulletinPath); err == nil {
 		fileSize = fi.Size()
 	}
-	totalDuration := audio.BulletinSeconds(station, stories, jingle)
 
 	return s.saveBulletinToDatabase(ctx, saveBulletinParams{
 		StationID:    stationID,
@@ -155,8 +154,8 @@ func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle f
 	jingle := audio.JingleContext{
 		VoiceID:    first.VoiceID,
 		MixPoint:   first.MixPoint,
-		Intro:      segmentSeconds(first.IntroFile, first.IntroDurationSeconds),
-		Outro:      segmentSeconds(first.OutroFile, first.OutroDurationSeconds),
+		Intro:      first.IntroFile != "",
+		Outro:      first.OutroFile != "",
 		BedLoop:    first.BedLoop,
 		BedFadeOut: first.BedFadeOut,
 	}
@@ -167,13 +166,14 @@ func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle f
 }
 
 // generateBulletinAudio renders to a temporary file and publishes the completed
-// WAV by renaming it, so readers cannot open a partially rendered bulletin.
+// WAV by renaming it, so readers cannot open a partially rendered bulletin. It
+// returns the path and the rendered length in seconds.
 func (s *BulletinService) generateBulletinAudio(
 	ctx context.Context,
 	station *models.Station,
 	stories []repository.BulletinStoryData,
 	jingle audio.JingleContext,
-) (string, error) {
+) (string, float64, error) {
 	timestamp := time.Now()
 	bulletinPath := utils.GenerateBulletinPaths(s.config, station.ID, timestamp)
 	temporaryPath := bulletinPath + ".tmp.wav"
@@ -183,27 +183,15 @@ func (s *BulletinService) generateBulletinAudio(
 		}
 	}()
 
-	if err := s.audioSvc.CreateBulletin(ctx, station, stories, jingle, temporaryPath); err != nil {
-		return "", apperrors.Audio("Bulletin", "generate", err)
+	duration, err := s.audioSvc.CreateBulletin(ctx, station, stories, jingle, temporaryPath)
+	if err != nil {
+		return "", 0, apperrors.Audio("Bulletin", "generate", err)
 	}
 	if err := os.Rename(temporaryPath, bulletinPath); err != nil {
-		return "", apperrors.Audio("Bulletin", "publish", err)
+		return "", 0, apperrors.Audio("Bulletin", "publish", err)
 	}
 
-	return bulletinPath, nil
-}
-
-// segmentSeconds returns the duration of a recorded intro or outro, or nil
-// when file is empty because the station-voice has none.
-func segmentSeconds(file string, duration *float64) *float64 {
-	if file == "" {
-		return nil
-	}
-	seconds := 0.0
-	if duration != nil {
-		seconds = *duration
-	}
-	return &seconds
+	return bulletinPath, duration, nil
 }
 
 type saveBulletinParams struct {

@@ -75,29 +75,15 @@ func TestPrepareStoriesForPlaybackCapturesJingleBeforeShuffle(t *testing.T) {
 
 func TestPrepareStoriesForPlaybackCapturesSegmentsAndBed(t *testing.T) {
 	voiceID := int64(11)
-	introSeconds := 3.5
 	stories := []repository.BulletinStoryData{
-		{ID: 1, VoiceID: &voiceID, IntroFile: "station_1_voice_11_intro.wav", IntroDurationSeconds: &introSeconds,
-			OutroFile: "station_1_voice_11_outro.wav", BedLoop: true, BedFadeOut: 2},
-		{ID: 2, VoiceID: &voiceID},
+		{ID: 1, VoiceID: &voiceID, IntroFile: "station_1_voice_11_intro.wav", BedLoop: true, BedFadeOut: 2},
+		{ID: 2, VoiceID: &voiceID, OutroFile: "station_1_voice_11_outro.wav"},
 	}
 
 	jingle := prepareStoriesForPlayback(stories, func(int, func(int, int)) {})
 
-	if jingle.Intro == nil || *jingle.Intro != 3.5 {
-		t.Fatalf("Intro = %v, want 3.5 s", jingle.Intro)
-	}
-	// An outro recorded without a duration still plays; it adds nothing to
-	// the computed length.
-	if jingle.Outro == nil || *jingle.Outro != 0 {
-		t.Fatalf("Outro = %v, want 0 s", jingle.Outro)
-	}
-	if !jingle.BedLoop || jingle.BedFadeOut != 2 {
-		t.Fatalf("jingle = %+v, want the first story's bed options", jingle)
-	}
-
-	stories[0].IntroFile, stories[0].OutroFile = "", ""
-	if jingle := prepareStoriesForPlayback(stories, func(int, func(int, int)) {}); jingle.Intro != nil || jingle.Outro != nil {
-		t.Fatalf("jingle = %+v, want no segments without files", jingle)
+	// The first story's station-voice decides, also for the outro.
+	if !jingle.Intro || jingle.Outro || !jingle.BedLoop || jingle.BedFadeOut != 2 {
+		t.Fatalf("jingle = %+v, want the first story's intro and bed options", jingle)
 	}
 }

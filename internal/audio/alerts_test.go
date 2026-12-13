@@ -30,7 +30,7 @@ func TestAddJingleMixWithoutJingleMixesMessagesOnly(t *testing.T) {
 	voiceID := int64(9)
 
 	_, filters := service.addJingleMix(
-		t.Context(), nil, nil, &models.Station{ID: 3}, JingleContext{VoiceID: &voiceID}, 1, 0,
+		t.Context(), nil, nil, &models.Station{ID: 3}, JingleContext{VoiceID: &voiceID}, 1, bedShape{},
 	)
 	if len(filters) != 1 || filters[0] != "[messages]anull[mixed]" {
 		t.Fatalf("filters = %v", filters)
@@ -44,7 +44,7 @@ func TestAddJingleMixAlertsWithoutVoice(t *testing.T) {
 	alerts := &alertRecorder{}
 	service := NewService(&config.Config{}, alerts)
 
-	service.addJingleMix(t.Context(), nil, nil, &models.Station{ID: 3}, JingleContext{}, 1, 0)
+	service.addJingleMix(t.Context(), nil, nil, &models.Station{ID: 3}, JingleContext{}, 1, bedShape{})
 	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-jingle:station:3" {
 		t.Fatalf("events = %+v", alerts.events)
 	}
@@ -57,12 +57,12 @@ func TestAddJingleMixResolvesAcrossVoiceChanges(t *testing.T) {
 	missingVoiceID, availableVoiceID := int64(9), int64(10)
 	station := &models.Station{ID: 3}
 
-	service.addJingleMix(t.Context(), nil, nil, station, JingleContext{VoiceID: &missingVoiceID}, 1, 0)
+	service.addJingleMix(t.Context(), nil, nil, station, JingleContext{VoiceID: &missingVoiceID}, 1, bedShape{})
 	availablePath := filepath.Join(processedPath, "station_3_voice_10_jingle.wav")
 	if err := os.WriteFile(availablePath, []byte("jingle"), 0o600); err != nil {
 		t.Fatalf("write jingle: %v", err)
 	}
-	service.addJingleMix(t.Context(), nil, nil, station, JingleContext{VoiceID: &availableVoiceID}, 1, 0)
+	service.addJingleMix(t.Context(), nil, nil, station, JingleContext{VoiceID: &availableVoiceID}, 1, bedShape{})
 
 	if len(alerts.resolved) != 1 || alerts.resolved[0] != "bulletin:missing-jingle:station:3" {
 		t.Fatalf("resolved = %v, want stable station jingle key", alerts.resolved)
@@ -80,7 +80,7 @@ func TestAddJingleMixRejectsNonRegularJingle(t *testing.T) {
 	}
 
 	args, filters := service.addJingleMix(
-		t.Context(), nil, nil, &models.Station{ID: 3}, JingleContext{VoiceID: &voiceID}, 1, 0,
+		t.Context(), nil, nil, &models.Station{ID: 3}, JingleContext{VoiceID: &voiceID}, 1, bedShape{},
 	)
 
 	if len(args) != 0 {
