@@ -167,7 +167,7 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 	if err := s.convertToWAV(ctx, inputPath, outputPath, Mono, storyNormalizationFilter(stats)); err != nil {
 		return 0, err
 	}
-	return s.Duration(ctx, outputPath)
+	return s.wavLength(ctx, outputPath)
 }
 
 // probeAudio reads until ffprobe decodes an audio frame, including codecs
@@ -413,19 +413,7 @@ func (s *Service) CreateBulletin(
 	if err := s.executeFFmpegCommand(ctx, args); err != nil {
 		return 0, err
 	}
-	return s.bulletinDuration(ctx, outputPath)
-}
-
-// bulletinDuration reads the rendered bulletin's length from its WAV header,
-// which saves an ffprobe run under the generation lock, and falls back to
-// ffprobe for a header it does not recognise.
-func (s *Service) bulletinDuration(ctx context.Context, path string) (float64, error) {
-	seconds, err := wavDuration(path)
-	if err == nil {
-		return seconds, nil
-	}
-	logger.Debug("Reading the bulletin length from ffprobe", "path", path, "reason", err)
-	return s.Duration(ctx, path)
+	return s.wavLength(ctx, outputPath)
 }
 
 // buildBulletinMix constructs the FFmpeg inputs and filter graph that produce
@@ -527,20 +515,10 @@ func (s *Service) shapeBed(
 	if !readable(jinglePath) {
 		return shape, nil
 	}
-	// A fade-out also needs the spoken files; they are probed together with
-	// the jingle.
-	probed := []string{jinglePath}
-	if jingle.BedFadeOut > 0 {
-		probed = append(probed, paths...)
-	}
-	lengths, failed, err := probeDurations(ctx, probed, probeConcurrency, s.Duration)
-	if failed == 0 {
+	bedSeconds, err := s.wavLength(ctx, jinglePath)
+	if err != nil {
 		return shape, fmt.Errorf("probe jingle %s: %w", jinglePath, err)
 	}
-	if err != nil {
-		return shape, fmt.Errorf("probe %s: %w", probed[failed], err)
-	}
-	bedSeconds := lengths[0]
 
 	mix := float64(mixMs) / 1000
 	if jingle.BedLoop && bedSeconds > mix {
@@ -551,10 +529,12 @@ func (s *Service) shapeBed(
 		return shape, nil
 	}
 
-	// Summed in playback order, so the fade start does not depend on which
-	// probe finished first.
 	speechEnd := mix + float64(pauseMs*(len(paths)-1))/1000
-	for _, seconds := range lengths[1:] {
+	for _, path := range paths {
+		seconds, err := s.wavLength(ctx, path)
+		if err != nil {
+			return shape, fmt.Errorf("probe %s: %w", path, err)
+		}
 		speechEnd += seconds
 	}
 	tail := jingle.BedFadeOut

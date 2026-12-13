@@ -178,16 +178,19 @@ func renderBulletin(t *testing.T, tc renderCase) (string, string, float64) {
 	tc.writeJingle(t, ffmpegPath, utils.JinglePath(svc.config, station.ID, voiceID))
 	outputPath := filepath.Join(t.TempDir(), "bulletin.wav")
 
+	// Without ffprobe, every length has to come from a WAV header.
+	ffprobePath := svc.config.Audio.FFprobePath
+	svc.config.Audio.FFprobePath = ""
 	seconds, err := svc.CreateBulletin(t.Context(), station, stories, tc.jingle, outputPath)
 	if err != nil {
 		t.Fatalf("CreateBulletin error: %v", err)
 	}
+	svc.config.Audio.FFprobePath = ffprobePath
 	probed, err := svc.Duration(t.Context(), outputPath)
 	if err != nil {
 		t.Fatalf("Duration: %v", err)
 	}
-	// The length comes from the WAV header, ffprobe prints six decimals: they
-	// agree to within one sample.
+	// ffprobe prints six decimals, so they agree to within one sample.
 	if math.Abs(seconds-probed) > 1.0/bulletinSampleRate {
 		t.Fatalf("CreateBulletin returned %.6f s, the file is %.6f s", seconds, probed)
 	}
