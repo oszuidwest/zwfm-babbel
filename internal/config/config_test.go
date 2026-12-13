@@ -105,6 +105,11 @@ func TestLoadTrimSilence(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("Validate with -50 dBFS: %v", err)
 	}
+
+	t.Setenv(key, "quiet")
+	if _, err := Load(); err == nil {
+		t.Fatalf("%s=quiet loaded without error", key)
+	}
 }
 
 func TestLoadNotificationConfig(t *testing.T) {

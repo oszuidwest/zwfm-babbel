@@ -104,6 +104,14 @@ func TestStoryNormalizationFilter(t *testing.T) {
 	}
 }
 
+func TestSilenceTrimFilter(t *testing.T) {
+	t.Parallel()
+	trim := "silenceremove=start_periods=1:start_duration=0:start_threshold=-50.0dB:detection=rms:window=0.01"
+	if got, want := silenceTrimFilter(-50), trim+",areverse,"+trim+",areverse"; got != want {
+		t.Fatalf("silenceTrimFilter(-50) = %q, want %q", got, want)
+	}
+}
+
 func TestLoudnormStatsTooQuiet(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -344,6 +352,9 @@ func TestService_ConvertStoryToWAVTrimsSilence(t *testing.T) {
 	}
 	if math.Abs(duration-2) > 0.05 {
 		t.Fatalf("trimmed duration = %.3f s, want about 2 s", duration)
+	}
+	if stats := measureLoudness(t, ffmpegPath, trimmed); math.Abs(stats.Integrated+16) > 0.5 {
+		t.Fatalf("trimmed loudness = %.1f LUFS, want -16 LUFS", stats.Integrated)
 	}
 
 	untrimmed := filepath.Join(tempDir, "untrimmed.wav")

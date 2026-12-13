@@ -152,7 +152,7 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 	if t := s.config.Audio.TrimSilenceDB; t != nil {
 		prefix += "," + silenceTrimFilter(*t)
 	}
-	stats, err := s.measureLoudness(ctx, inputPath, prefix)
+	stats, err := s.measureLoudnessWithArgs(ctx, "-i", inputPath, "-af", prefix+","+loudnessMeasurementFilter)
 	if err != nil {
 		return 0, err
 	}
@@ -169,7 +169,10 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 		return 0, err
 	}
 	if s.config.Audio.TrimSilenceDB != nil && duration < minTrimmedStorySeconds {
-		return 0, errors.Join(&SilentError{stats: stats}, os.Remove(outputPath))
+		if err := os.Remove(outputPath); err != nil {
+			return 0, fmt.Errorf("remove trimmed story audio: %w", err)
+		}
+		return 0, &SilentError{stats: stats}
 	}
 	return duration, nil
 }
@@ -279,13 +282,6 @@ func (s *Service) convertToWAV(
 		return fmt.Errorf("ffmpeg failed to convert audio: %w", commandError(ctx, err))
 	}
 	return nil
-}
-
-func (s *Service) measureLoudness(ctx context.Context, inputPath, prefix string) (loudnormStats, error) {
-	return s.measureLoudnessWithArgs(ctx,
-		"-i", inputPath,
-		"-af", prefix+","+loudnessMeasurementFilter,
-	)
 }
 
 // measureLoudnessWithArgs measures loudness using caller-supplied FFmpeg arguments.
