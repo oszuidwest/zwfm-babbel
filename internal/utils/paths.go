@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
 
@@ -22,6 +23,12 @@ func StoryFilename(storyID int64) string {
 // JingleFilename returns the canonical jingle filename for a station/voice pair.
 func JingleFilename(stationID, voiceID int64) string {
 	return fmt.Sprintf("station_%d_voice_%d_jingle.wav", stationID, voiceID)
+}
+
+// SegmentFilename returns the canonical filename of a station/voice pair's
+// intro or outro.
+func SegmentFilename(stationID, voiceID int64, segment models.Segment) string {
+	return fmt.Sprintf("station_%d_voice_%d_%s.wav", stationID, voiceID, segment)
 }
 
 // BulletinFilename returns the output filename for a generated station bulletin.
@@ -42,6 +49,12 @@ func StoryPath(config *config.Config, storyID int64) string {
 // JinglePath returns the absolute filesystem path for a station-voice jingle.
 func JinglePath(config *config.Config, stationID, voiceID int64) string {
 	return filepath.Join(config.Audio.ProcessedPath, JingleFilename(stationID, voiceID))
+}
+
+// SegmentPath returns the absolute filesystem path for a station-voice intro
+// or outro.
+func SegmentPath(config *config.Config, stationID, voiceID int64, segment models.Segment) string {
+	return filepath.Join(config.Audio.ProcessedPath, SegmentFilename(stationID, voiceID, segment))
 }
 
 // BulletinPath returns the absolute filesystem path for a bulletin filename.

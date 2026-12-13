@@ -125,7 +125,7 @@ func (s *BulletinService) create(
 
 	s.reportVoiceConsistency(ctx, stationID, stories)
 
-	jingle := prepareStoriesForPlayback(stories, rand.Shuffle)
+	jingle := s.audioSvc.AvailableSegments(ctx, station, prepareStoriesForPlayback(stories, rand.Shuffle))
 
 	bulletinPath, err := s.generateBulletinAudio(ctx, station, stories, jingle)
 	if err != nil {
@@ -137,7 +137,7 @@ func (s *BulletinService) create(
 	if fi, err := os.Stat(bulletinPath); err == nil {
 		fileSize = fi.Size()
 	}
-	totalDuration := s.calculateBulletinDuration(station, stories, jingle.MixPoint)
+	totalDuration := audio.BulletinSeconds(station, stories, jingle)
 
 	return s.saveBulletinToDatabase(ctx, saveBulletinParams{
 		StationID:    stationID,
@@ -151,9 +151,14 @@ func (s *BulletinService) create(
 // prepareStoriesForPlayback keeps the highest-priority story's jingle while
 // shuffling playback, so breaking stories have no fixed on-air position.
 func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle func(int, func(int, int))) audio.JingleContext {
+	first := stories[0]
 	jingle := audio.JingleContext{
-		VoiceID:  stories[0].VoiceID,
-		MixPoint: stories[0].MixPoint,
+		VoiceID:    first.VoiceID,
+		MixPoint:   first.MixPoint,
+		Intro:      segmentSeconds(first.IntroFile, first.IntroDurationSeconds),
+		Outro:      segmentSeconds(first.OutroFile, first.OutroDurationSeconds),
+		BedLoop:    first.BedLoop,
+		BedFadeOut: first.BedFadeOut,
 	}
 	shuffle(len(stories), func(i, j int) {
 		stories[i], stories[j] = stories[j], stories[i]
@@ -188,26 +193,17 @@ func (s *BulletinService) generateBulletinAudio(
 	return bulletinPath, nil
 }
 
-// calculateBulletinDuration mirrors FFmpeg timing.
-func (s *BulletinService) calculateBulletinDuration(
-	station *models.Station, stories []repository.BulletinStoryData, mixPoint float64,
-) float64 {
-	var storiesDuration float64
-	for _, story := range stories {
-		if story.DurationSeconds != nil {
-			storiesDuration += *story.DurationSeconds
-		}
+// segmentSeconds returns the duration of a recorded intro or outro, or nil
+// when file is empty because the station-voice has none.
+func segmentSeconds(file string, duration *float64) *float64 {
+	if file == "" {
+		return nil
 	}
-
-	if station.PauseSeconds > 0 && len(stories) > 1 {
-		storiesDuration += station.PauseSeconds * float64(len(stories)-1)
+	seconds := 0.0
+	if duration != nil {
+		seconds = *duration
 	}
-
-	if mixPoint > 0 {
-		return storiesDuration + mixPoint
-	}
-
-	return storiesDuration
+	return &seconds
 }
 
 type saveBulletinParams struct {

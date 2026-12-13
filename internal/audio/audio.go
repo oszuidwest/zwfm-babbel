@@ -100,10 +100,45 @@ func (l loudnormStats) tooQuiet() bool {
 	return l.Integrated < minStoryLoudnessLUFS
 }
 
-// JingleContext keeps the jingle and mix point stable across story shuffling.
+// JingleContext keeps the jingle, mix point and the station-voice's spoken
+// segments stable across story shuffling.
 type JingleContext struct {
 	VoiceID  *int64
 	MixPoint float64
+	// Intro and Outro are the durations of the station-voice's spoken intro
+	// and outro in seconds; nil when it has none.
+	Intro, Outro *float64
+	// BedLoop repeats a jingle that is shorter than the bulletin.
+	BedLoop bool
+	// BedFadeOut is how long the jingle plays on after the spoken audio while
+	// it fades out, in seconds.
+	BedFadeOut float64
+}
+
+// BulletinSeconds returns the length of the bulletin that CreateBulletin mixes
+// from stories and jingle, computed from their stored durations.
+func BulletinSeconds(station *models.Station, stories []repository.BulletinStoryData, jingle JingleContext) float64 {
+	var seconds float64
+	parts := len(stories)
+	for _, story := range stories {
+		if story.DurationSeconds != nil {
+			seconds += *story.DurationSeconds
+		}
+	}
+	for _, segment := range []*float64{jingle.Intro, jingle.Outro} {
+		if segment != nil {
+			seconds += *segment
+			parts++
+		}
+	}
+
+	if station.PauseSeconds > 0 && parts > 1 {
+		seconds += station.PauseSeconds * float64(parts-1)
+	}
+	if jingle.MixPoint > 0 {
+		seconds += jingle.MixPoint
+	}
+	return seconds + jingle.BedFadeOut
 }
 
 // Service runs FFmpeg operations using configured storage paths and binaries.
@@ -395,20 +430,33 @@ func (s *Service) CreateBulletin(
 }
 
 // buildBulletinMix constructs the FFmpeg inputs and filter graph that produce
-// the unnormalized [mixed] stream: stories in playback order with the
-// configured pauses, concatenated and delayed to a positive mix point.
+// the unnormalized [mixed] stream: the intro, the stories in playback order
+// and the outro with the configured pauses, concatenated and delayed to a
+// positive mix point. A fade-out adds its length as silence after the spoken
+// audio, so the bed can play on while it fades.
 func (s *Service) buildBulletinMix(
 	ctx context.Context,
 	station *models.Station,
 	stories []repository.BulletinStoryData,
 	jingle JingleContext,
 ) ([]string, []string) {
+	paths := make([]string, 0, len(stories)+2)
+	if jingle.Intro != nil && jingle.VoiceID != nil {
+		paths = append(paths, utils.SegmentPath(s.config, station.ID, *jingle.VoiceID, models.SegmentIntro))
+	}
+	for _, story := range stories {
+		paths = append(paths, utils.StoryPath(s.config, story.ID))
+	}
+	if jingle.Outro != nil && jingle.VoiceID != nil {
+		paths = append(paths, utils.SegmentPath(s.config, station.ID, *jingle.VoiceID, models.SegmentOutro))
+	}
+
 	var inputs, filters []string
 	var concatInputs strings.Builder
-	for i, story := range stories {
-		inputs = append(inputs, "-i", utils.StoryPath(s.config, story.ID))
+	for i, path := range paths {
+		inputs = append(inputs, "-i", path)
 
-		if station.PauseSeconds > 0 && i < len(stories)-1 {
+		if station.PauseSeconds > 0 && i < len(paths)-1 {
 			padMs := int(station.PauseSeconds * 1000)
 			filters = append(filters, fmt.Sprintf("[%d:a]apad=pad_dur=%dms[padded%d]", i, padMs, i))
 		} else {
@@ -416,15 +464,22 @@ func (s *Service) buildBulletinMix(
 		}
 		fmt.Fprintf(&concatInputs, "[padded%d]", i)
 	}
-	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=0:a=1[concat_messages]", concatInputs.String(), len(stories)))
+	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=0:a=1[concat_messages]", concatInputs.String(), len(paths)))
 
+	var timing []string
 	if jingle.MixPoint > 0 {
-		filters = append(filters, fmt.Sprintf("[concat_messages]adelay=%d[messages]", int(jingle.MixPoint*1000)))
-	} else {
-		filters = append(filters, "[concat_messages]anull[messages]")
+		timing = append(timing, fmt.Sprintf("adelay=%d", int(jingle.MixPoint*1000)))
 	}
+	if jingle.BedFadeOut > 0 {
+		timing = append(timing, fmt.Sprintf("apad=pad_dur=%dms", int(jingle.BedFadeOut*1000)))
+	}
+	if len(timing) == 0 {
+		timing = append(timing, "anull")
+	}
+	filters = append(filters, "[concat_messages]"+strings.Join(timing, ",")+"[messages]")
 
-	return s.addJingleMix(ctx, inputs, filters, station, jingle, len(stories))
+	fadeStart := BulletinSeconds(station, stories, jingle) - jingle.BedFadeOut
+	return s.addJingleMix(ctx, inputs, filters, station, jingle, len(paths), fadeStart)
 }
 
 // bulletinArgs completes the mix graph with outFilter on [mixed] so both
@@ -435,13 +490,15 @@ func bulletinArgs(inputs, filters []string, outFilter string) []string {
 }
 
 // addJingleMix adds the optional bed, reports availability, and labels the
-// result for final loudness normalization.
+// result for final loudness normalization. The bed is input inputCount; with
+// a fade-out it fades from fadeStart seconds to the end of the bulletin.
 func (s *Service) addJingleMix(
 	ctx context.Context,
 	args, filters []string,
 	station *models.Station,
 	jingle JingleContext,
-	storyCount int,
+	inputCount int,
+	fadeStart float64,
 ) ([]string, []string) {
 	alertKey := fmt.Sprintf("bulletin:missing-jingle:station:%d", station.ID)
 	if jingle.VoiceID == nil {
@@ -472,14 +529,74 @@ func (s *Service) addJingleMix(
 	} else {
 		s.alerts.Resolve(ctx, alertKey, fmt.Sprintf("Jingle available again for station %d", station.ID),
 			fmt.Sprintf("The jingle for voice %d is readable again.", *jingle.VoiceID))
+		if jingle.BedLoop {
+			// The mix ends with the spoken audio, so the endless loop stops there.
+			args = append(args, "-stream_loop", "-1")
+		}
 		args = append(args, "-i", jinglePath)
+		bed := fmt.Sprintf("[%d:a]", inputCount)
 		// Upmix only the stories to preserve the jingle's stereo image.
+		filters = append(filters, "[messages]aformat=channel_layouts=stereo[messages_stereo]")
+		if jingle.BedFadeOut > 0 {
+			filters = append(filters, fmt.Sprintf("%safade=t=out:st=%.3f:d=%.3f[bed]", bed, fadeStart, jingle.BedFadeOut))
+			bed = "[bed]"
+		}
 		filters = append(filters,
-			"[messages]aformat=channel_layouts=stereo[messages_stereo]",
-			fmt.Sprintf("[messages_stereo][%d:a]amix=inputs=2:duration=first:dropout_transition=0[mixed]", storyCount))
+			fmt.Sprintf("[messages_stereo]%samix=inputs=2:duration=first:dropout_transition=0[mixed]", bed))
 	}
 
 	return args, filters
+}
+
+// AvailableSegments returns jingle without an intro or outro whose file is
+// not a readable regular file, alerting for each, and without a fade-out when
+// there is no readable jingle to fade. The bulletin then plays without that
+// part, and its recorded duration matches the mix.
+func (s *Service) AvailableSegments(ctx context.Context, station *models.Station, jingle JingleContext) JingleContext {
+	if jingle.VoiceID == nil {
+		jingle.Intro, jingle.Outro, jingle.BedFadeOut = nil, nil, 0
+		return jingle
+	}
+	voiceID := *jingle.VoiceID
+	for _, part := range []struct {
+		segment models.Segment
+		seconds **float64
+	}{
+		{models.SegmentIntro, &jingle.Intro},
+		{models.SegmentOutro, &jingle.Outro},
+	} {
+		segment, seconds := part.segment, part.seconds
+		if *seconds == nil {
+			continue
+		}
+		alertKey := fmt.Sprintf("bulletin:missing-%s:station:%d", segment, station.ID)
+		path := utils.SegmentPath(s.config, station.ID, voiceID, segment)
+		if err := validateJingleFile(path); err != nil {
+			logger.Warn("Station-voice segment is not usable, generating bulletin without it",
+				"segment", segment, "path", path, "error", err)
+			s.alerts.Alert(ctx, notify.Event{
+				Key:     alertKey,
+				Summary: fmt.Sprintf("%s missing for station %d", segmentTitle(segment), station.ID),
+				Details: fmt.Sprintf("Voice %d has no readable %s at %s: %v. The bulletin was generated without it.", voiceID, segment, path, err),
+			})
+			*seconds = nil
+			continue
+		}
+		s.alerts.Resolve(ctx, alertKey, fmt.Sprintf("%s available again for station %d", segmentTitle(segment), station.ID),
+			fmt.Sprintf("The %s for voice %d is readable again.", segment, voiceID))
+	}
+	if jingle.BedFadeOut > 0 && validateJingleFile(utils.JinglePath(s.config, station.ID, voiceID)) != nil {
+		jingle.BedFadeOut = 0
+	}
+	return jingle
+}
+
+// segmentTitle returns segment's name for the start of a sentence.
+func segmentTitle(segment models.Segment) string {
+	if segment == models.SegmentIntro {
+		return "Intro"
+	}
+	return "Outro"
 }
 
 // validateJingleFile checks that path is a readable regular file.
