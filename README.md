@@ -219,6 +219,10 @@ The server read timeout is 15s; authenticated audio uploads get 2 minutes to sen
 
 If a bulletin cannot be written completely to the automation client, Babbel logs it and sends a per-station alert. The stories still count as broadcast.
 
+### Caching
+
+Babbel sends `Cache-Control: no-store` on its API responses, so a proxy or CDN does not serve one user's session to another. Still exclude the API host from caching rules in a CDN in front of Babbel, in case it ignores that header.
+
 ### Logging
 
 Use this environment variable to set the log level:
