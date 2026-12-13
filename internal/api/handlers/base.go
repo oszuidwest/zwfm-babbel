@@ -2,6 +2,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -334,21 +335,13 @@ func handleAvailabilityError(c *gin.Context, err error) bool {
 	}
 
 	if upstream, ok := errors.AsType[*apperrors.UpstreamError](err); ok {
-		status := upstream.Status
-		if status == 0 {
-			status = http.StatusBadGateway
-		}
-		hint := upstream.Hint
-		if hint == "" {
-			hint = "Please try again later"
-		}
 		logErrorWithCause(upstream.Resource, "upstream_failed", err, upstream.Unwrap())
 		utils.ProblemExtended(
 			c,
-			status,
+			cmp.Or(upstream.Status, http.StatusBadGateway),
 			upstream.Error(),
 			strings.ToLower(upstream.Resource)+".upstream_failed",
-			hint,
+			cmp.Or(upstream.Hint, "Please try again later"),
 		)
 		return true
 	}
@@ -363,15 +356,11 @@ func handleAvailabilityError(c *gin.Context, err error) bool {
 
 	if ni, ok := errors.AsType[*apperrors.NotInitializedError](err); ok {
 		logErrorWithCause(ni.Resource, "not_initialized", err, ni.Unwrap())
-		code := strings.ToLower(ni.Resource) + ".not_initialized"
-		if ni.Code != "" {
-			code = ni.Code
-		}
 		utils.ProblemExtended(
 			c,
 			http.StatusServiceUnavailable,
 			ni.Error(),
-			code,
+			cmp.Or(ni.Code, strings.ToLower(ni.Resource)+".not_initialized"),
 			ni.Hint,
 		)
 		return true

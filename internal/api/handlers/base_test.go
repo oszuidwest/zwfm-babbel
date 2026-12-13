@@ -268,14 +268,6 @@ func TestHandleServiceError_QueryShapeErrors(t *testing.T) {
 	}
 }
 
-// Each error class logs one record at its own level: client errors at Debug
-// (invalid list queries from every check, also when wrapped), operational
-// signals at Warn and server failures at Error. Mapped records carry their
-// error_type, resource and any cause; query records carry the route and field
-// errors. A client that went away logs at Debug; the same canceled query on a
-// live or expired request context, and any other database error after a
-// disconnect, are database failures. Only database and unhandled errors alert
-// from here.
 func TestErrorLogLevelsByClass(t *testing.T) {
 	serviceError := func(err error) func(*gin.Context) {
 		return func(c *gin.Context) { handleServiceError(c, err, "Story") }
