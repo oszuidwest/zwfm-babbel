@@ -187,6 +187,16 @@ Use this environment variable to override the database connection pool default:
 
 Babbel reuses a database connection for at most 1 hour. The connect timeout is 10 seconds. The read and write timeouts are 2 minutes. These deadlines also bound queries and COMMIT when the database stops answering.
 
+### Database migrations
+
+Babbel creates the tables on an empty database and applies the migrations of a new version when it starts, before it accepts requests. The `schema_migrations` table records which migrations the database has. A lock makes a second instance wait until the first has finished.
+
+| Env var | Default | Description |
+|---|---:|---|
+| `BABBEL_DB_AUTO_MIGRATE` | `true` | With `false`, Babbel changes no tables. It checks that the database has every migration of its version and does not start otherwise. |
+
+Babbel does not start when the database records a migration that its version does not have, for example after a downgrade. [migrations/README.md](migrations/README.md) describes the first start on a database that was migrated by hand.
+
 ### Audio tools
 
 Babbel uses FFmpeg for the audio mixing, the loudness normalization, and the audio analysis.

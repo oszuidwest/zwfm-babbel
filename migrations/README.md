@@ -1,19 +1,60 @@
 # Migrations
 
+Babbel applies these files itself when it starts, before it accepts requests.
+The `schema_migrations` table records which ones a database has, and a MySQL
+lock keeps two instances from migrating at the same time. Babbel embeds the
+files, so a deploy needs only the image.
+
+- On an empty database, Babbel loads `001_complete_schema.sql`.
+- On a database that has the tables but no `schema_migrations`, Babbel first
+  checks that the schema matches `021`, then loads
+  `schema_migrations_baseline.sql`, which records `001` to `021` as applied.
+  Such a database was loaded from an older snapshot or migrated by hand. If
+  the check fails, Babbel does not start and names the migrations the
+  database lacks; apply them by hand as described below. The check cannot see
+  `015` and `016`, which only change data.
+- Babbel then applies every newer migration in order and records each one. It
+  stops at the first that fails and names the file. MySQL commits each DDL
+  statement on its own, so fix a half-applied migration by hand before you
+  start Babbel again.
+
+Babbel never applies `002` to `021` itself. With `BABBEL_DB_AUTO_MIGRATE=false`
+it applies nothing and only checks that the database has every migration of
+its version. Load `schema_migrations_baseline.sql` once by hand in that case.
+
 `001_complete_schema.sql` is the consolidated snapshot: it drops and recreates
-every table and is the only migration fresh databases load (Docker Compose init
-and `make db-reset`). When a new migration ships, fold its schema into `001` as
-well, so the snapshot stays complete and re-applying it can never leave stale
-tables behind.
+every table, `schema_migrations` included, and records every migration it
+contains. When a new migration ships, fold its schema into `001` as well and
+add its version to the `schema_migrations` insert at the end, so the snapshot
+stays complete and re-applying it can never leave stale tables behind.
+`docker-compose.yml` and `make db-reset` load it directly, which gives the same
+result as Babbel loading it.
 
 `001` creates no users. A production install creates its first admin by hand,
 as `QUICKSTART.md` describes. `docker-compose.yml` and `make db-reset` also load
 `tests/fixtures/dev-admin.sql`, which adds the `admin` / `admin` login that
 development and the tests use.
 
+## Writing a migration
+
 Migrations `002` and up are deltas for existing databases. After a numbered
 delta migration has shipped on `main`, do not edit it; add a new numbered
 migration with the required `ALTER TABLE` or data changes instead.
+
+From `022` on, Babbel applies a migration on its own, so it must be safe to
+apply that way:
+
+- No session variables or other input from the person who runs it.
+- No "stop Babbel first" and no manual cleanup before or after it. Babbel runs
+  it at startup, before it serves requests.
+- It ends with `INSERT INTO schema_migrations (version) VALUES (<number>);`, so
+  loading it by hand records it as well. A test checks this.
+
+## Migrations up to 021
+
+These notes are for databases migrated by hand before Babbel applied its own
+migrations. Bring such a database to `021` with them, then let Babbel record
+the rest.
 
 Apply `009_bulletin_jobs.sql` once to existing databases before deploying a
 Babbel version that serves asynchronous bulletin jobs. It uses `CREATE TABLE

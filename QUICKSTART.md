@@ -24,11 +24,6 @@ wget -O docker-compose.yml \
 
 # Download .env.example
 wget https://raw.githubusercontent.com/oszuidwest/zwfm-babbel/main/.env.example
-
-# Download database schema
-mkdir migrations
-wget -O migrations/001_complete_schema.sql \
-  https://raw.githubusercontent.com/oszuidwest/zwfm-babbel/main/migrations/001_complete_schema.sql
 cp .env.example .env
 
 # Generate passwords
@@ -74,7 +69,7 @@ docker compose logs -f
 
 ## Step 4: Create the First Admin
 
-A new database has no users, so nobody can log in yet. Neither container has a bcrypt tool, so the first command uses the official Apache image to make the hash. With `BABBEL_AUTH_METHOD=oidc`, skip this step and the curl examples in Steps 5 to 8, which use a local login, and follow [OAuth/OIDC Authentication](#oauthoidc-authentication).
+A new database has no users, so nobody can log in yet. Babbel creates the tables on its first start, so do this step after `curl http://localhost:8080/health` answers. Neither container has a bcrypt tool, so the first command uses the official Apache image to make the hash. With `BABBEL_AUTH_METHOD=oidc`, skip this step and the curl examples in Steps 5 to 8, which use a local login, and follow [OAuth/OIDC Authentication](#oauthoidc-authentication).
 
 ```bash
 # This insert skips the password check of the API, so choose a strong, unique password
@@ -235,6 +230,8 @@ docker pull ghcr.io/oszuidwest/zwfm-babbel:latest
 docker compose up -d
 ```
 
+Babbel applies the migrations of a new version when it starts, and logs each one. Make the backup above first: a migration cannot be undone. A database that was migrated by hand gets its migrations recorded on the first start, as [migrations/README.md](migrations/README.md) describes.
+
 A newer MySQL version in the compose file upgrades the database files on its first start. An older version cannot start on them again, so make the backup above first.
 
 ### Troubleshooting
@@ -264,10 +261,7 @@ A newer MySQL version in the compose file upgrades the database files on its fir
 **Database connection issues?**
 - Check MySQL is running: `docker compose ps`
 - Verify passwords match in .env file
-- Run migrations manually if needed. This deletes all data, including users, so create the first admin again as in Step 4:
-  ```bash
-  docker compose exec mysql mysql -u babbel -p babbel < migrations/001_complete_schema.sql
-  ```
+- Babbel stops at startup when it cannot migrate the database. The log names the migration and the reason
 
 **Permission errors?**
 - Check user role (admin, editor, viewer)
