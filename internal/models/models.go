@@ -89,10 +89,21 @@ type StationVoice struct {
 	StationID int64  `gorm:"not null;uniqueIndex:idx_station_voice" json:"station_id"`
 	VoiceID   int64  `gorm:"not null;uniqueIndex:idx_station_voice" json:"voice_id"`
 	AudioFile string `gorm:"size:500" json:"audio_file"`
+	// IntroFile and OutroFile hold the voice's spoken opener and closer, which
+	// play before and after the stories. Empty means none.
+	IntroFile            string   `gorm:"size:255;not null;default:''" json:"intro_file"`
+	IntroDurationSeconds *float64 `json:"intro_duration_seconds"`
+	OutroFile            string   `gorm:"size:255;not null;default:''" json:"outro_file"`
+	OutroDurationSeconds *float64 `json:"outro_duration_seconds"`
 	// MixPoint is where story audio enters the jingle, in seconds.
-	MixPoint  float64   `gorm:"not null;default:0" json:"mix_point"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	MixPoint float64 `gorm:"not null;default:0" json:"mix_point"`
+	// BedLoop repeats a jingle that is shorter than the bulletin.
+	BedLoop bool `gorm:"not null;default:false" json:"bed_loop"`
+	// BedFadeOut is how long the jingle plays on after the last spoken audio
+	// while it fades out, in seconds. Zero ends it with the spoken audio.
+	BedFadeOut float64   `gorm:"not null;default:0" json:"bed_fade_out"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 
 	Station *Station `gorm:"foreignKey:StationID" json:"-"`
 	Voice   *Voice   `gorm:"foreignKey:VoiceID" json:"-"`
@@ -100,7 +111,20 @@ type StationVoice struct {
 	StationName string `gorm:"-" json:"station_name,omitempty"`
 	VoiceName   string `gorm:"-" json:"voice_name,omitempty"`
 	AudioURL    string `gorm:"-" json:"audio_url"`
+	IntroURL    string `gorm:"-" json:"intro_url"`
+	OutroURL    string `gorm:"-" json:"outro_url"`
 }
+
+// Segment names a spoken part of a station-voice that plays around the
+// stories of a bulletin.
+type Segment string
+
+const (
+	// SegmentIntro plays before the first story.
+	SegmentIntro Segment = "intro"
+	// SegmentOutro plays after the last story.
+	SegmentOutro Segment = "outro"
+)
 
 // AfterFind populates computed fields from preloaded relations.
 func (sv *StationVoice) AfterFind(_ *gorm.DB) error {
@@ -114,6 +138,8 @@ func (sv *StationVoice) AfterFind(_ *gorm.DB) error {
 
 	// Always generate an audio URL; the endpoint may return 404 if no file exists.
 	sv.AudioURL = fmt.Sprintf("/station-voices/%d/audio", sv.ID)
+	sv.IntroURL = fmt.Sprintf("/station-voices/%d/intro", sv.ID)
+	sv.OutroURL = fmt.Sprintf("/station-voices/%d/outro", sv.ID)
 
 	return nil
 }

@@ -34,7 +34,7 @@ type StationVoiceServiceDeps struct {
 }
 
 type stationVoiceRepository interface {
-	Create(context.Context, int64, int64, float64) (*models.StationVoice, error)
+	Create(context.Context, models.StationVoice) (*models.StationVoice, error)
 	GetByID(context.Context, int64) (*models.StationVoice, error)
 	GetForUpdate(context.Context, int64) (*models.StationVoice, error)
 	Update(context.Context, int64, *repository.StationVoiceUpdate) error
@@ -106,7 +106,11 @@ func (s *StationVoiceService) Create(ctx context.Context, req *CreateStationVoic
 			return apperrors.Duplicate("StationVoice", "station_id/voice_id", fmt.Sprintf("%d/%d", req.StationID, req.VoiceID))
 		}
 
-		stationVoice, err := s.stationVoiceRepo.Create(txCtx, req.StationID, req.VoiceID, req.MixPoint)
+		stationVoice, err := s.stationVoiceRepo.Create(txCtx, models.StationVoice{
+			StationID: req.StationID,
+			VoiceID:   req.VoiceID,
+			MixPoint:  req.MixPoint,
+		})
 		if err != nil {
 			if errors.Is(err, repository.ErrDuplicateKey) {
 				return apperrors.Duplicate("StationVoice", "combination", "")

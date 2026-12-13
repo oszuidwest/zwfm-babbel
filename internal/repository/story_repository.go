@@ -307,13 +307,21 @@ func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResu
 	return ApplyListQuery[models.Story](db, query, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}})
 }
 
-// BulletinStoryData contains story data with station-specific mix point for audio processing.
+// BulletinStoryData contains story data with the station-voice settings of
+// its voice for audio processing.
 type BulletinStoryData struct {
 	models.Story
-	MixPoint float64 `gorm:"column:mix_point"`
+	MixPoint             float64  `gorm:"column:mix_point"`
+	IntroFile            string   `gorm:"column:intro_file"`
+	IntroDurationSeconds *float64 `gorm:"column:intro_duration_seconds"`
+	OutroFile            string   `gorm:"column:outro_file"`
+	OutroDurationSeconds *float64 `gorm:"column:outro_duration_seconds"`
+	BedLoop              bool     `gorm:"column:bed_loop"`
+	BedFadeOut           float64  `gorm:"column:bed_fade_out"`
 }
 
-// GetStoriesForBulletin selects up to limit stories with station-specific mix points.
+// GetStoriesForBulletin selects up to limit stories with the station-voice
+// settings of their voices.
 // Eligible stories are active, have audio and a voice linked to the station,
 // and are scheduled for date and its weekday.
 //
@@ -345,7 +353,8 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 
 	err := r.db.WithContext(ctx).
 		Model(&models.Story{}).
-		Select("stories.*, sv.mix_point, "+lastUsedSubquery+" as last_used_today", stationID, todayLocal).
+		Select("stories.*, sv.mix_point, sv.intro_file, sv.intro_duration_seconds, sv.outro_file, sv.outro_duration_seconds, "+
+			"sv.bed_loop, sv.bed_fade_out, "+lastUsedSubquery+" as last_used_today", stationID, todayLocal).
 		Joins("JOIN voices v ON stories.voice_id = v.id").
 		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = stories.voice_id", stationID).
 		Where("stories.status = ?", models.StoryStatusActive).

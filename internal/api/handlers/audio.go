@@ -16,10 +16,12 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
 
-// AudioConfig maps an audio endpoint to the database table and storage
-// directory that contain its WAV file. All audio-bearing tables store the
-// filename in the audio_file column keyed by id.
+// AudioConfig maps an audio endpoint to the stored filename and storage
+// directory of its WAV file.
 type AudioConfig struct {
+	// TableName names the audio source the repository allows: a table, or
+	// station_voice_intros and station_voice_outros for those columns of
+	// station_voices.
 	TableName  string
 	FilePrefix string
 	// FromOutput selects the bulletin output directory; the default is the

@@ -227,3 +227,9 @@ table. Babbel can keep running, and it does not matter whether you apply it
 before or after a deploy. Babbel never stored a session
 in `user_sessions`: sessions live in memory. v0.17.0 still clears the table when a
 user is deleted and ignores the error once it is gone. A second run changes nothing.
+
+Apply `022_station_voice_intro_outro.sql` once, before deploying the Babbel
+version that plays station-voice intros and outros; Babbel can keep running.
+It fails on databases created from the current `001` snapshot, and on a second
+run. The new columns default to no intro, no outro, no bed loop and no fade-out,
+so existing bulletins sound the same.
