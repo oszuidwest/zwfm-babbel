@@ -186,12 +186,15 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 
 // silenceTrimFilter removes leading silence, then trailing silence by running
 // the same filter on the reversed audio. The RMS level over a 10 ms window is
-// compared with thresholdDB.
+// compared with thresholdDB. areverse holds all audio until the input ends,
+// so the trim runs at 48 kHz: otherwise loudnorm can make FFmpeg run it at
+// 192 kHz, which needs four times the sample memory. Doubles keep rounding
+// error in the RMS sum small.
 func silenceTrimFilter(thresholdDB float64) string {
 	trim := fmt.Sprintf(
 		"silenceremove=start_periods=1:start_duration=0:start_threshold=%.1fdB:detection=rms:window=0.01",
 		thresholdDB)
-	return trim + ",areverse," + trim + ",areverse"
+	return "aformat=sample_fmts=dbl:sample_rates=48000," + trim + ",areverse," + trim + ",areverse"
 }
 
 // probeAudio reads until ffprobe decodes an audio frame, including codecs
