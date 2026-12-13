@@ -13,8 +13,6 @@ services:
       - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./migrations/001_complete_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
-      - ./tests/fixtures/dev-admin.sql:/docker-entrypoint-initdb.d/02-dev-admin.sql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       timeout: 20s
@@ -55,6 +53,17 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Adds the admin/admin login once Babbel has migrated the database and
+  # serves requests. Never in production.
+  dev-admin:
+    image: mysql:9.7
+    volumes:
+      - ./tests/fixtures/dev-admin.sql:/dev-admin.sql:ro
+    entrypoint: ["sh", "-c", "mysql -h mysql -u babbel -pbabbel babbel < /dev-admin.sql"]
+    depends_on:
+      babbel:
+        condition: service_healthy
 
 volumes:
   mysql_data:

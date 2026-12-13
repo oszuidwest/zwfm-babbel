@@ -18,8 +18,8 @@ npm run test:auth       # One integration suite; see package.json for the others
 ```
 
 `npm test` and the single suites such as `npm run test:auth` run
-`docker compose down -v`, and `make test-integration` reloads
-`migrations/001_complete_schema.sql`. All of them wipe the database of the
+`docker compose down -v`, and `make test-integration` recreates the database.
+All of them wipe the database of the
 `docker-compose.yml` stack, so do not run them on a stack with data you want
 to keep.
 

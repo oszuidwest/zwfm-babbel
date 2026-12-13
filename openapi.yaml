@@ -5463,7 +5463,7 @@ components:
                 detail: "tts_settings not initialized"
                 instance: "/api/v1/settings/tts"
                 code: "tts_settings.not_initialized"
-                hint: "apply migrations/001_complete_schema.sql"
+                hint: "restore the table from the database backup"
             tts_settings_row_missing:
               summary: TTS settings singleton row is missing
               value:
@@ -5473,7 +5473,7 @@ components:
                 detail: "tts_settings singleton row missing"
                 instance: "/api/v1/settings/tts"
                 code: "tts_settings.row_missing"
-                hint: "restore the id=1 row from migrations/001_complete_schema.sql seed data"
+                hint: "restore the id=1 row from the database backup"
             tts_upstream_credentials:
               summary: ElevenLabs credentials are invalid or unauthorized
               value:

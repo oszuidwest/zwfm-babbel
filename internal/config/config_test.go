@@ -53,13 +53,6 @@ func TestValidateAcceptsAudioTools(t *testing.T) {
 	}
 }
 
-func TestValidateMaxOpenConns(t *testing.T) {
-	t.Parallel()
-	cfg := validTestConfig(t)
-	cfg.Database.MaxOpenConns = 0
-	assertErrorContains(t, cfg.Validate(), "BABBEL_DB_MAX_OPEN_CONNS must be >= 1")
-}
-
 func TestLoadFixedAudioSettings(t *testing.T) {
 	t.Setenv("BABBEL_BULLETIN_RETENTION", "24h")
 	t.Setenv("BABBEL_AUDIO_TRIM_SILENCE_DB", "")
@@ -179,6 +172,8 @@ func TestValidateRejectsUnsafeSettings(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty database password", mutate: func(cfg *Config) { cfg.Database.Password = "" }, wantErr: "BABBEL_DB_PASSWORD is required"},
+		{name: "no database connections", mutate: func(cfg *Config) { cfg.Database.MaxOpenConns = 0 }, wantErr: "BABBEL_DB_MAX_OPEN_CONNS must be >= 1"},
+		{name: "no migration timeout", mutate: func(cfg *Config) { cfg.Database.MigrationTimeout = 0 }, wantErr: "BABBEL_DB_MIGRATION_TIMEOUT must be > 0"},
 		{name: "zero retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = 0 }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "negative retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = -time.Hour }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "unknown samesite", mutate: func(cfg *Config) { cfg.Auth.CookieSameSite = "Strict" }, wantErr: "invalid BABBEL_COOKIE_SAMESITE"},
@@ -330,8 +325,9 @@ func testRunnablePath(t *testing.T) string {
 func validConfigWithAudioTools(ffmpegPath, ffprobePath string) *Config {
 	return &Config{
 		Database: DatabaseConfig{
-			Password:     "secret",
-			MaxOpenConns: 25,
+			Password:         "secret",
+			MaxOpenConns:     25,
+			MigrationTimeout: 30 * time.Minute,
 		},
 		Auth: AuthConfig{
 			Method:         AuthMethodLocal,
@@ -475,10 +471,9 @@ func TestLoadFixedTimeouts(t *testing.T) {
 }
 
 func TestLoadDatabaseSettings(t *testing.T) {
-	const maxOpen = "BABBEL_DB_MAX_OPEN_CONNS"
-	t.Setenv(maxOpen, "") // Restores the variable after the test.
-	if err := os.Unsetenv(maxOpen); err != nil {
-		t.Fatal(err)
+	// An empty variable gets the default.
+	for _, name := range []string{"BABBEL_DB_MAX_OPEN_CONNS", "BABBEL_DB_MIGRATION_TIMEOUT"} {
+		t.Setenv(name, "")
 	}
 	cfg, err := Load()
 	if err != nil {
@@ -490,5 +485,8 @@ func TestLoadDatabaseSettings(t *testing.T) {
 	}
 	if d.ConnectTimeout != 10*time.Second || d.ReadTimeout != 2*time.Minute || d.WriteTimeout != 2*time.Minute {
 		t.Fatalf("timeouts = %v/%v/%v, want 10s/2m/2m", d.ConnectTimeout, d.ReadTimeout, d.WriteTimeout)
+	}
+	if d.MigrationTimeout != 30*time.Minute {
+		t.Fatalf("migration timeout = %v, want 30m", d.MigrationTimeout)
 	}
 }

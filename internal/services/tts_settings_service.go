@@ -119,14 +119,14 @@ func (r *UpdateTTSSettingsRequest) IsEmpty() bool {
 
 func translateTTSSettingsRepoError(op apperrors.Operation, err error) error {
 	if errors.Is(err, repository.ErrSchemaUnavailable) {
-		return apperrors.NotInitialized("tts_settings", "apply migrations/001_complete_schema.sql", err)
+		return apperrors.NotInitialized("tts_settings", apperrors.MissingTableHint, err)
 	}
 	if errors.Is(err, repository.ErrNotFound) {
 		return apperrors.NotInitializedWithCode(
 			"tts_settings",
 			"tts_settings.row_missing",
 			"tts_settings singleton row missing",
-			"restore the id=1 row from migrations/001_complete_schema.sql seed data",
+			"restore the id=1 row from the database backup",
 			err,
 		)
 	}

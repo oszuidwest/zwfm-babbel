@@ -436,14 +436,14 @@ func TestTranslatePronunciationRulesRepoError(t *testing.T) {
 			err:       repository.ErrNotFound,
 			op:        apperrors.OpUpdate,
 			wantError: &apperrors.NotInitializedError{},
-			wantHint:  "restore the id=1 row from migrations/001_complete_schema.sql seed data",
+			wantHint:  "restore the id=1 row from the database backup",
 		},
 		{
 			name:      "audit table missing",
 			err:       fmt.Errorf("transaction failed: %w", repository.ErrAuditSchemaUnavailable),
 			op:        apperrors.OpUpdate,
 			wantError: &apperrors.NotInitializedError{},
-			wantHint:  "apply migrations/013_audit_events.sql",
+			wantHint:  apperrors.MissingTableHint,
 		},
 		{
 			name:      "data too long",

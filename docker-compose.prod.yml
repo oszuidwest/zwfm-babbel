@@ -9,9 +9,10 @@ services:
       MYSQL_USER: ${BABBEL_DB_USER:-babbel}
       MYSQL_PASSWORD: ${BABBEL_DB_PASSWORD:?Set BABBEL_DB_PASSWORD in .env}
       TZ: ${TZ}
+    # Babbel creates the tables on its first start and applies new migrations
+    # when it starts after an update.
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./migrations/001_complete_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 30s

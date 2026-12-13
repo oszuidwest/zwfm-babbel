@@ -143,20 +143,20 @@ func TestTranslateTTSSettingsRepoError(t *testing.T) {
 			name:       "schema unavailable",
 			err:        repository.ErrSchemaUnavailable,
 			wantDetail: "tts_settings not initialized",
-			wantHint:   "apply migrations/001_complete_schema.sql",
+			wantHint:   apperrors.MissingTableHint,
 		},
 		{
 			name:       "audit table missing",
 			err:        fmt.Errorf("transaction failed: %w", repository.ErrAuditSchemaUnavailable),
 			wantDetail: "audit_events not initialized",
-			wantHint:   "apply migrations/013_audit_events.sql",
+			wantHint:   apperrors.MissingTableHint,
 		},
 		{
 			name:       "singleton row missing",
 			err:        repository.ErrNotFound,
 			wantCode:   "tts_settings.row_missing",
 			wantDetail: "tts_settings singleton row missing",
-			wantHint:   "restore the id=1 row from migrations/001_complete_schema.sql seed data",
+			wantHint:   "restore the id=1 row from the database backup",
 		},
 	}
 

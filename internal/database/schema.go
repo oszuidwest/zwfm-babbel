@@ -1,41 +1,48 @@
--- Complete MySQL schema; fresh databases load only this file.
+package database
 
--- A table without a charset takes this default, also where the server defaults to latin1.
-ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+// The schema lives in code. A new database gets baseSchema, the schema of
+// Babbel 1.1, and then every step in migrations, so a new install and an
+// upgraded one take the same path and end up the same.
+//
+// To change the schema, append a step to migrations with the next version.
+// Never edit baseSchema or a step that has shipped: databases already have
+// them.
 
-SET FOREIGN_KEY_CHECKS = 0;
-DROP TABLE IF EXISTS audit_events;
-DROP TABLE IF EXISTS bulletin_jobs;
-DROP TABLE IF EXISTS user_sessions;
-DROP TABLE IF EXISTS bulletin_stories;
-DROP TABLE IF EXISTS bulletins;
-DROP TABLE IF EXISTS stories;
-DROP TABLE IF EXISTS station_voices;
-DROP TABLE IF EXISTS pronunciation_rules;
-DROP TABLE IF EXISTS tts_settings;
-DROP TABLE IF EXISTS voices;
-DROP TABLE IF EXISTS stations;
-DROP TABLE IF EXISTS users;
-SET FOREIGN_KEY_CHECKS = 1;
+// baseVersion is the version of baseSchema. Babbel upgrades no database older
+// than Babbel 1.1.
+const baseVersion = 1
 
-CREATE TABLE stations (
+// migration is one change to the schema after baseSchema.
+type migration struct {
+	version    int
+	statements []string
+}
+
+// migrations are the changes after baseSchema, from version 2 on, in order.
+// Each statement runs on its own, and MySQL commits a schema change at once.
+// A step that fails halfway stays half applied and recorded as -version,
+// which stops the next start until someone completes it by hand.
+var migrations = []migration{}
+
+// baseSchema creates the schema of Babbel 1.1 in an empty database.
+var baseSchema = []string{
+	`ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
+	`CREATE TABLE stations (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) NOT NULL UNIQUE,
     max_stories_per_block INT DEFAULT 5,
     pause_seconds DECIMAL(4,2) DEFAULT 2.0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-);
-
-CREATE TABLE voices (
+)`,
+	`CREATE TABLE voices (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     elevenlabs_voice_id VARCHAR(255) NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-);
-
-CREATE TABLE stories (
+)`,
+	`CREATE TABLE stories (
     id INT AUTO_INCREMENT PRIMARY KEY,
     title VARCHAR(500) NOT NULL,
     text MEDIUMTEXT NOT NULL,
@@ -55,9 +62,8 @@ CREATE TABLE stories (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY idx_stories_external_id (external_id),
     FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE RESTRICT
-);
-
-CREATE TABLE bulletins (
+)`,
+	`CREATE TABLE bulletins (
     id INT AUTO_INCREMENT PRIMARY KEY,
     station_id INT NOT NULL,
     filename VARCHAR(500) NOT NULL,
@@ -72,9 +78,8 @@ CREATE TABLE bulletins (
     FOREIGN KEY (station_id) REFERENCES stations(id),
     INDEX idx_station_created (station_id, created_at DESC),
     INDEX idx_bulletins_file_purged_at (file_purged_at)
-);
-
-CREATE TABLE bulletin_stories (
+)`,
+	`CREATE TABLE bulletin_stories (
     id INT AUTO_INCREMENT PRIMARY KEY,
     bulletin_id INT NOT NULL,
     story_id INT NOT NULL,
@@ -85,9 +90,8 @@ CREATE TABLE bulletin_stories (
     UNIQUE KEY unique_bulletin_story (bulletin_id, story_id),
     INDEX idx_bulletin_stories_bulletin_id (bulletin_id),
     INDEX idx_bulletin_stories_story_id (story_id)
-);
-
-CREATE TABLE bulletin_jobs (
+)`,
+	`CREATE TABLE bulletin_jobs (
     id           BIGINT AUTO_INCREMENT PRIMARY KEY,
     station_id   INT NOT NULL,
     status       VARCHAR(20) NOT NULL DEFAULT 'queued',
@@ -106,9 +110,8 @@ CREATE TABLE bulletin_jobs (
     INDEX idx_bulletin_jobs_status (status),
     INDEX idx_bulletin_jobs_station (station_id),
     INDEX idx_bulletin_jobs_bulletin (bulletin_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE users (
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+	`CREATE TABLE users (
     id INT AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(100) UNIQUE NOT NULL,
     full_name VARCHAR(255),
@@ -128,18 +131,16 @@ CREATE TABLE users (
     metadata JSON,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_users_role ON users(role);
-CREATE INDEX idx_users_email ON users(email);
-CREATE INDEX idx_users_suspended_at ON users(suspended_at);
-CREATE INDEX idx_stories_voice_id ON stories(voice_id);
-CREATE INDEX idx_stories_status ON stories(status);
-CREATE INDEX idx_stories_dates ON stories(start_date, end_date);
-CREATE INDEX idx_stories_weekdays ON stories(weekdays);
-CREATE INDEX idx_stories_is_breaking ON stories(is_breaking);
-
-CREATE TABLE station_voices (
+)`,
+	`CREATE INDEX idx_users_role ON users(role)`,
+	`CREATE INDEX idx_users_email ON users(email)`,
+	`CREATE INDEX idx_users_suspended_at ON users(suspended_at)`,
+	`CREATE INDEX idx_stories_voice_id ON stories(voice_id)`,
+	`CREATE INDEX idx_stories_status ON stories(status)`,
+	`CREATE INDEX idx_stories_dates ON stories(start_date, end_date)`,
+	`CREATE INDEX idx_stories_weekdays ON stories(weekdays)`,
+	`CREATE INDEX idx_stories_is_breaking ON stories(is_breaking)`,
+	`CREATE TABLE station_voices (
     id INT AUTO_INCREMENT PRIMARY KEY,
     station_id INT NOT NULL,
     voice_id INT NOT NULL,
@@ -150,12 +151,10 @@ CREATE TABLE station_voices (
     FOREIGN KEY (station_id) REFERENCES stations(id) ON DELETE RESTRICT,
     FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE RESTRICT,
     UNIQUE KEY unique_station_voice (station_id, voice_id)
-);
-
-CREATE INDEX idx_station_voices_station_id ON station_voices(station_id);
-CREATE INDEX idx_station_voices_voice_id ON station_voices(voice_id);
-
-CREATE TABLE tts_settings (
+)`,
+	`CREATE INDEX idx_station_voices_station_id ON station_voices(station_id)`,
+	`CREATE INDEX idx_station_voices_voice_id ON station_voices(voice_id)`,
+	`CREATE TABLE tts_settings (
     id                       INT             NOT NULL,
     stability                DECIMAL(3,2)    NOT NULL,
     apply_text_normalization VARCHAR(8)      NOT NULL,
@@ -167,16 +166,14 @@ CREATE TABLE tts_settings (
     CONSTRAINT chk_tts_settings_singleton          CHECK (id = 1),
     CONSTRAINT chk_tts_settings_stability          CHECK (stability        >= 0    AND stability        <= 1),
     CONSTRAINT chk_tts_settings_text_normalization CHECK (apply_text_normalization IN ('auto', 'on', 'off'))
-);
-
-INSERT INTO tts_settings (
+)`,
+	`INSERT INTO tts_settings (
     id, stability, apply_text_normalization, seed, tts_style_prefix
 ) VALUES (
     1, 0.80, 'auto', NULL, '[professional][news anchor][engaging]'
 )
-ON DUPLICATE KEY UPDATE id = id;
-
-CREATE TABLE pronunciation_rules (
+ON DUPLICATE KEY UPDATE id = id`,
+	`CREATE TABLE pronunciation_rules (
     string_to_replace VARCHAR(255) NOT NULL PRIMARY KEY,
     ipa               VARCHAR(255) NOT NULL,
     case_sensitive    TINYINT(1)   NOT NULL DEFAULT 1,
@@ -185,9 +182,8 @@ CREATE TABLE pronunciation_rules (
     updated_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB
   DEFAULT CHARSET=utf8mb4
-  COLLATE=utf8mb4_bin;
-
--- Persistent history has no foreign keys or retention cleanup.
+  COLLATE=utf8mb4_bin`,
+	`-- Persistent history has no foreign keys or retention cleanup.
 CREATE TABLE audit_events (
     id          BIGINT AUTO_INCREMENT PRIMARY KEY,
     occurred_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -199,4 +195,5 @@ CREATE TABLE audit_events (
     INDEX idx_audit_occurred (occurred_at, id),
     INDEX idx_audit_entity (entity_type, entity_id, occurred_at),
     INDEX idx_audit_user (user_id, occurred_at)
-);
+)`,
+}

@@ -473,12 +473,11 @@ func TestTTSSettingsUpdateAuditFailure(t *testing.T) {
 		t.Fatal("settings update survived failed audit")
 	}
 
-	// A missing audit table must not be reported as missing tts_settings,
-	// whose recovery hint (001_complete_schema.sql) drops every table.
+	// A missing audit table must not be reported as missing tts_settings.
 	auditErr = &mysql.MySQLError{Number: 1146, Message: "Table 'babbel.audit_events' doesn't exist"}
 	var notInitialized *apperrors.NotInitializedError
 	if err := update(); !errors.As(err, &notInitialized) ||
-		notInitialized.Resource != "audit_events" || notInitialized.Hint != "apply migrations/013_audit_events.sql" {
+		notInitialized.Resource != "audit_events" || notInitialized.Hint != apperrors.MissingTableHint {
 		t.Fatalf("missing audit table = %#v", err)
 	}
 }

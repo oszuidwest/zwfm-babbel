@@ -73,7 +73,7 @@ func TranslateRepoError(resource string, op Operation, err error) error {
 		return InvalidWithCause(FieldRequest, CodeTooLong, "a value exceeds the maximum stored length", err)
 
 	case errors.Is(err, repository.ErrAuditSchemaUnavailable):
-		return NotInitialized("audit_events", "apply migrations/013_audit_events.sql", err)
+		return NotInitialized("audit_events", MissingTableHint, err)
 
 	default:
 		return Database(resource, op.String(), err)
