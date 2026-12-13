@@ -455,10 +455,11 @@ func TestLoadFixedTimeouts(t *testing.T) {
 }
 
 func TestLoadDatabaseSettings(t *testing.T) {
-	const maxOpen = "BABBEL_DB_MAX_OPEN_CONNS"
-	t.Setenv(maxOpen, "") // Restores the variable after the test.
-	if err := os.Unsetenv(maxOpen); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"BABBEL_DB_MAX_OPEN_CONNS", "BABBEL_DB_AUTO_MIGRATE", "BABBEL_DB_MIGRATION_TIMEOUT"} {
+		t.Setenv(name, "") // Restores the variable after the test.
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cfg, err := Load()
 	if err != nil {
@@ -470,5 +471,8 @@ func TestLoadDatabaseSettings(t *testing.T) {
 	}
 	if d.ConnectTimeout != 10*time.Second || d.ReadTimeout != 2*time.Minute || d.WriteTimeout != 2*time.Minute {
 		t.Fatalf("timeouts = %v/%v/%v, want 10s/2m/2m", d.ConnectTimeout, d.ReadTimeout, d.WriteTimeout)
+	}
+	if !d.AutoMigrate || d.MigrationTimeout != 30*time.Minute {
+		t.Fatalf("auto migrate/timeout = %v/%v, want true/30m", d.AutoMigrate, d.MigrationTimeout)
 	}
 }

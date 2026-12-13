@@ -14,9 +14,12 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/migrations"
 )
 
-var recordedInsert = regexp.MustCompile(`(?s)INTO schema_migrations \(version\) VALUES\s*(.*?);`)
+// recordedInsert is the record at the end of a file: a file that recorded
+// itself earlier would stay recorded when a later statement fails.
+var recordedInsert = regexp.MustCompile(`INTO schema_migrations \(version\) VALUES\s*([^;]*);\s*$`)
 
-// recordedIn returns the versions a file inserts into schema_migrations.
+// recordedIn returns the versions a file inserts into schema_migrations as its
+// last statement.
 func recordedIn(t *testing.T, name string) []int {
 	t.Helper()
 	content, err := fs.ReadFile(migrations.Files, name)
@@ -25,7 +28,7 @@ func recordedIn(t *testing.T, name string) []int {
 	}
 	match := recordedInsert.FindSubmatch(content)
 	if match == nil {
-		t.Fatalf("%s records no migrations", name)
+		t.Fatalf("%s does not end by recording its migrations", name)
 	}
 	var versions []int
 	for value := range strings.SplitSeq(string(match[1]), ",") {
@@ -90,10 +93,10 @@ func TestListMigrations(t *testing.T) {
 	tests := []struct {
 		name    string
 		files   fstest.MapFS
-		want    []int
+		want    []migration
 		wantErr string
 	}{
-		{name: "numbered files in order", files: fstest.MapFS{snapshotFile: {}, "010_drop.sql": {}, "002_add.sql": {}, baselineFile: {}, "README.md": {}}, want: []int{1, 2, 10}},
+		{name: "numbered files in order", files: fstest.MapFS{snapshotFile: {}, "010_drop.sql": {}, "002_add.sql": {}, baselineFile: {}, "README.md": {}}, want: []migration{{1, snapshotFile}, {2, "002_add.sql"}, {10, "010_drop.sql"}}},
 		{name: "shared version", files: fstest.MapFS{snapshotFile: {}, "022_a.sql": {}, "022_b.sql": {}}, wantErr: "022_a.sql and 022_b.sql"},
 		// A misnamed migration would otherwise never run.
 		{name: "unpadded", files: fstest.MapFS{snapshotFile: {}, "9_unpadded.sql": {}}, wantErr: "9_unpadded.sql"},
@@ -113,8 +116,8 @@ func TestListMigrations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(versionsOf(got), tt.want) {
-				t.Errorf("listMigrations() = %v, want versions %v", got, tt.want)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("listMigrations() = %v, want %v", got, tt.want)
 			}
 		})
 	}

@@ -162,6 +162,10 @@ func TestMigrateRefusesADatabaseItCannotBaseline(t *testing.T) {
 			}
 			mustExec(t, conn, "ALTER TABLE stories DROP FOREIGN KEY `"+name+"`")
 		}},
+		// 001 drops every table, so a database in use is never taken for empty.
+		{name: "in use with a table missing", want: "audit_events is missing (migrations/013_audit_events.sql)", setup: func(t *testing.T, conn *sql.Conn) {
+			mustExec(t, conn, "DROP TABLE audit_events; INSERT INTO stations (name) VALUES ('Test')")
+		}},
 		{name: "leftover that blocks inserts", want: "bulletin_jobs.target_date is still there and needs a value", setup: func(t *testing.T, conn *sql.Conn) {
 			mustExec(t, conn, "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL")
 		}},
@@ -220,6 +224,15 @@ func TestMigrateWithoutApplyNamesTheMissingMigrations(t *testing.T) {
 	}
 	if slices.Contains(recorded(t, conn), 900) {
 		t.Error("a check-only run recorded 900")
+	}
+}
+
+func TestMigrateRefusesAMigrationItDoesNotShip(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "INSERT INTO schema_migrations (version) VALUES (999)")
+
+	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err == nil || !strings.Contains(err.Error(), "records migration 999") {
+		t.Fatalf("migrate() error = %v, want one naming 999", err)
 	}
 }
 

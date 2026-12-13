@@ -86,13 +86,14 @@ func runMigrations(ctx context.Context, cfg *config.Config, mode migrateMode) ([
 	}
 	defer func() { _ = db.Close() }()
 
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("connect to database for migrations: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	report, err := migrate(ctx, conn, migrations.Files, migrateOptions{mode: mode, lockWait: migrationLockWait})
+	report, err := func() ([]string, error) {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("connect to database for migrations: %w", err)
+		}
+		defer func() { _ = conn.Close() }()
+		return migrate(ctx, conn, migrations.Files, migrateOptions{mode: mode, lockWait: migrationLockWait})
+	}()
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, fmt.Errorf("the migrations did not finish within %s (BABBEL_DB_MIGRATION_TIMEOUT): %w", cfg.Database.MigrationTimeout, err)
 	}
@@ -163,31 +164,14 @@ func executePlan(ctx context.Context, conn *sql.Conn, files fs.FS, plan migratio
 		}
 		logger.Info("Recorded the migrations of a database migrated by hand", "first", 1, "last", lastManualVersion, "file", baselineFile)
 	}
+	// Each migration records itself with its last statement. MySQL commits
+	// each DDL statement on its own, so a file that fails halfway stays half
+	// applied and is not recorded.
 	for _, m := range plan.run {
-		if err := applyMigration(ctx, conn, files, m); err != nil {
-			return err
+		if err := execFile(ctx, conn, files, m.name); err != nil {
+			return fmt.Errorf("%w; later migrations were not applied", err)
 		}
-	}
-	return nil
-}
-
-// applyMigration runs one file and records it. MySQL commits each DDL
-// statement on its own, so a file that fails halfway stays half applied and
-// is not recorded.
-func applyMigration(ctx context.Context, conn *sql.Conn, files fs.FS, m migration) error {
-	if err := execFile(ctx, conn, files, m.name); err != nil {
-		return fmt.Errorf("%w; later migrations were not applied", err)
-	}
-	if err := recordVersion(ctx, conn, m); err != nil {
-		return err
-	}
-	logger.Info("Applied database migration", "file", m.name)
-	return nil
-}
-
-func recordVersion(ctx context.Context, conn *sql.Conn, m migration) error {
-	if _, err := conn.ExecContext(ctx, "INSERT IGNORE INTO schema_migrations (version) VALUES (?)", m.version); err != nil {
-		return fmt.Errorf("record migrations/%s: %w", m.name, err)
+		logger.Info("Applied database migration", "file", m.name)
 	}
 	return nil
 }
@@ -230,13 +214,14 @@ func listMigrations(files fs.FS) ([]migration, error) {
 // drops every table.
 func planMigrations(shipped []migration, applied map[int]bool) ([]migration, error) {
 	known := map[int]bool{}
-	var pending, manual []migration
+	var pending []migration
+	var manual []string
 	for _, m := range shipped {
 		known[m.version] = true
 		switch {
 		case applied[m.version]:
 		case m.version <= lastManualVersion:
-			manual = append(manual, m)
+			manual = append(manual, "migrations/"+m.name)
 		default:
 			pending = append(pending, m)
 		}
@@ -255,17 +240,9 @@ func planMigrations(shipped []migration, applied map[int]bool) ([]migration, err
 	}
 	if len(manual) > 0 {
 		return nil, fmt.Errorf("schema_migrations does not record %s; Babbel does not apply migrations up to %03d itself and cannot tell whether the database has them. Check the database against migrations/README.md, apply what it lacks by hand, and record each version in schema_migrations",
-			migrationNames(manual), lastManualVersion)
+			strings.Join(manual, ", "), lastManualVersion)
 	}
 	return pending, nil
-}
-
-func migrationNames(list []migration) string {
-	names := make([]string, len(list))
-	for i, m := range list {
-		names[i] = "migrations/" + m.name
-	}
-	return strings.Join(names, ", ")
 }
 
 func versionsUpTo(last int) map[int]bool {
