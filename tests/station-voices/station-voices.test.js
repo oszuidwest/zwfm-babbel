@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { execFileSync } = require('child_process');
 const stationVoicesSchema = require('../lib/schemas/station-voices.schema');
 const { generateCrudTests, generateQueryTests, generateValidationTests } = require('../lib/generators');
 const { createMySQLExecutor } = require('../lib/MySQLHelper');
@@ -236,6 +237,114 @@ describe('Station-Voices', () => {
 
       expect(moved.status).toBe(200);
       expect(moved.data).toMatchObject({ station_id: otherStation.id, voice_id: otherVoice.id });
+    });
+  });
+
+  describe('Station-Voice Intro and Outro', () => {
+    const speech = '/tmp/test_station_voice_segment.wav';
+    const silence = '/tmp/test_station_voice_segment_silent.wav';
+
+    beforeAll(() => {
+      global.helpers.createTestAudioFile(speech, 2, 660);
+      execFileSync('ffmpeg', ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono:d=2', '-y', silence], { stdio: 'ignore' });
+    });
+
+    afterAll(() => {
+      global.helpers.cleanupTempFile(speech);
+      global.helpers.cleanupTempFile(silence);
+    });
+
+    const newStationVoice = async (name) => {
+      const station = await global.helpers.createStation(global.resources, `${name}Station`);
+      const voice = await global.helpers.createVoice(global.resources, `${name}Voice`);
+      return global.helpers.createStationVoice(global.resources, station.id, voice.id, 1.0);
+    };
+
+    test.each(['intro', 'outro'])('when uploading the %s, then it is recorded, served and removable', async (segment) => {
+      const stationVoice = await newStationVoice(`Segment_${segment}`);
+
+      const missing = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}/${segment}`);
+      expect(missing.status).toBe(404);
+
+      const upload = await global.api.uploadFile(`/station-voices/${stationVoice.id}/${segment}`, {}, speech, segment);
+      expect(upload.status).toBe(201);
+
+      const recorded = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
+      expect(recorded.status).toBe(200);
+      expect(recorded.data[`${segment}_file`]).toMatch(new RegExp(`_${segment}\\.wav$`));
+      expect(recorded.data[`${segment}_duration_seconds`]).toBeCloseTo(2, 1);
+      expect(recorded.data[`${segment}_url`]).toBe(`/station-voices/${stationVoice.id}/${segment}`);
+
+      const served = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}/${segment}`, null, {
+        responseType: 'arraybuffer'
+      });
+      expect(served.status).toBe(200);
+
+      const removed = await global.api.apiCall('DELETE', `/station-voices/${stationVoice.id}/${segment}`);
+      expect(removed.status).toBe(204);
+      const cleared = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
+      expect(cleared.data[`${segment}_file`]).toBe('');
+      expect(cleared.data[`${segment}_duration_seconds`]).toBeNull();
+      const gone = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}/${segment}`);
+      expect(gone.status).toBe(404);
+    });
+
+    test('when uploading a silent intro, then returns 422 silent_audio', async () => {
+      const stationVoice = await newStationVoice('SilentIntro');
+
+      const upload = await global.api.uploadFile(`/station-voices/${stationVoice.id}/intro`, {}, silence, 'intro');
+
+      expect(upload.status).toBe(422);
+      expect(upload.data.errors).toEqual([expect.objectContaining({ field: 'intro', code: 'silent_audio' })]);
+    });
+
+    test('when changing station with an outro, then returns 409 jingle_locked', async () => {
+      const stationVoice = await newStationVoice('OutroLock');
+      const otherStation = await global.helpers.createStation(global.resources, 'OutroLockStation2');
+      const upload = await global.api.uploadFile(`/station-voices/${stationVoice.id}/outro`, {}, speech, 'outro');
+      expect(upload.status).toBe(201);
+
+      const conflict = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { station_id: otherStation.id });
+
+      expect(conflict.status).toBe(409);
+      expect(conflict.data.code).toBe('stationvoice.jingle_locked');
+    });
+
+    test('when setting bed options, then they are stored and default to off', async () => {
+      const stationVoice = await newStationVoice('BedOptions');
+      const created = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
+      expect(created.data).toMatchObject({ bed_loop: false, bed_fade_out: 0 });
+
+      const updated = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { bed_loop: true, bed_fade_out: 2.5 });
+
+      expect(updated.status).toBe(200);
+      expect(updated.data).toMatchObject({ bed_loop: true, bed_fade_out: 2.5 });
+    });
+
+    test('when a station-voice has an intro, outro and fade-out, then its bulletin includes them', async () => {
+      const { station, stationVoice, story } = await global.helpers.createBroadcastFixture(global.resources, {
+        stationName: 'SegmentBulletinStation',
+        voiceName: 'SegmentBulletinVoice',
+        storyTitle: 'SegmentBulletinStory',
+        pauseSeconds: 1.0,
+        mixPoint: 1.0
+      });
+      for (const segment of ['intro', 'outro']) {
+        const upload = await global.api.uploadFile(`/station-voices/${stationVoice.id}/${segment}`, {}, speech, segment);
+        expect(upload.status).toBe(201);
+      }
+      const options = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { bed_loop: true, bed_fade_out: 2.0 });
+      expect(options.status).toBe(200);
+      const storyResponse = await global.api.apiCall('GET', `/stories/${story.id}`);
+      const settings = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
+
+      const bulletin = await global.helpers.generateBulletin(station.id);
+
+      expect(bulletin.status).toBe(200);
+      // Mix point, intro, pause, story, pause, outro, fade-out.
+      const expected = 1.0 + settings.data.intro_duration_seconds + 1.0 + storyResponse.data.duration_seconds +
+        1.0 + settings.data.outro_duration_seconds + 2.0;
+      expect(bulletin.data.duration_seconds).toBeCloseTo(expected, 1);
     });
   });
 
