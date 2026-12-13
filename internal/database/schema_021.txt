@@ -1,0 +1,123 @@
+audit_events unique (id)
+audit_events.action required
+audit_events.changes
+audit_events.entity_id required
+audit_events.entity_type required
+audit_events.id
+audit_events.occurred_at
+audit_events.user_id
+bulletin_jobs foreign key (bulletin_id) references bulletins (id) on delete SET NULL
+bulletin_jobs foreign key (station_id) references stations (id) on delete CASCADE
+bulletin_jobs unique (id)
+bulletin_jobs.attempt
+bulletin_jobs.bulletin_id
+bulletin_jobs.completed_at
+bulletin_jobs.created_at
+bulletin_jobs.error_code
+bulletin_jobs.error_detail
+bulletin_jobs.id
+bulletin_jobs.started_at
+bulletin_jobs.station_id required
+bulletin_jobs.status
+bulletin_jobs.updated_at
+bulletin_stories foreign key (bulletin_id) references bulletins (id) on delete CASCADE
+bulletin_stories foreign key (story_id) references stories (id) on delete CASCADE
+bulletin_stories unique (bulletin_id,story_id)
+bulletin_stories unique (id)
+bulletin_stories.bulletin_id required
+bulletin_stories.created_at
+bulletin_stories.id
+bulletin_stories.story_id required
+bulletin_stories.story_order required
+bulletins foreign key (station_id) references stations (id) on delete RESTRICT
+bulletins unique (id)
+bulletins.audio_file
+bulletins.created_at
+bulletins.duration_seconds
+bulletins.file_purged_at
+bulletins.file_size
+bulletins.filename required
+bulletins.id
+bulletins.metadata
+bulletins.station_id required
+bulletins.story_count
+pronunciation_rules unique (string_to_replace)
+pronunciation_rules.case_sensitive
+pronunciation_rules.created_at
+pronunciation_rules.ipa required
+pronunciation_rules.string_to_replace required
+pronunciation_rules.updated_at
+pronunciation_rules.word_boundaries
+station_voices foreign key (station_id) references stations (id) on delete RESTRICT
+station_voices foreign key (voice_id) references voices (id) on delete RESTRICT
+station_voices unique (id)
+station_voices unique (station_id,voice_id)
+station_voices.audio_file
+station_voices.created_at
+station_voices.id
+station_voices.mix_point
+station_voices.station_id required
+station_voices.updated_at
+station_voices.voice_id required
+stations unique (id)
+stations unique (name)
+stations.created_at
+stations.id
+stations.max_stories_per_block
+stations.name required
+stations.pause_seconds
+stations.updated_at
+stories foreign key (voice_id) references voices (id) on delete RESTRICT
+stories unique (external_id)
+stories unique (id)
+stories.audio_file
+stories.created_at
+stories.deleted_at
+stories.duration_seconds
+stories.end_date required
+stories.external_id
+stories.external_url
+stories.id
+stories.is_breaking
+stories.metadata
+stories.start_date required
+stories.status
+stories.text required
+stories.title required
+stories.updated_at
+stories.voice_id
+stories.weekdays
+tts_settings unique (id)
+tts_settings.apply_text_normalization required
+tts_settings.id required
+tts_settings.seed
+tts_settings.stability required
+tts_settings.tts_style_prefix required
+tts_settings.updated_at
+users unique (id)
+users unique (oidc_issuer,oidc_subject)
+users unique (username)
+users.created_at
+users.deleted_at
+users.email
+users.failed_login_attempts
+users.full_name
+users.id
+users.last_login_at
+users.locked_until
+users.login_count
+users.metadata
+users.oidc_issuer
+users.oidc_subject
+users.password_changed_at
+users.password_hash required
+users.role
+users.suspended_at
+users.updated_at
+users.username required
+voices unique (id)
+voices.created_at
+voices.elevenlabs_voice_id
+voices.id
+voices.name required
+voices.updated_at

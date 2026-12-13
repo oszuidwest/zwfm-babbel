@@ -174,52 +174,35 @@ func refusalOnADatabaseInUse(t *testing.T, err error, want string) {
 	}
 }
 
-// schemaAt021 is a database migrated by hand up to 021.
-func schemaAt021() schemaFacts {
-	schema := schemaFacts{tables: map[string]bool{}, columns: map[string]bool{}, foreignKeys: map[string]string{}}
-	for _, key := range refusingForeignKeys {
-		schema.foreignKeys[key] = "RESTRICT"
-	}
-	for _, check := range manualSchemaChecks {
-		if check.absent {
-			continue
-		}
-		schema.tables[check.table] = false
-		if check.column != "" {
-			schema.columns[check.table+"."+check.column] = false
-		}
-	}
-	return schema
-}
-
 func TestCheckManualSchema(t *testing.T) {
+	const restrict = "stories foreign key (voice_id) references voices (id) on delete RESTRICT"
 	tests := []struct {
 		name        string
-		change      func(*schemaFacts)
+		change      func(fingerprint, notUTF8MB4 map[string]bool)
 		wantProblem string
 		wantWarning string
 	}{
-		{name: "at 021", change: func(*schemaFacts) {}},
-		{name: "missing column", change: func(s *schemaFacts) { delete(s.columns, "stories.external_id") }, wantProblem: "stories.external_id is missing (migrations/018_story_external_id.sql)"},
-		{name: "missing table", change: func(s *schemaFacts) { delete(s.tables, "audit_events") }, wantProblem: "audit_events is missing (migrations/013_audit_events.sql)"},
-		{name: "missing base table", change: func(s *schemaFacts) { delete(s.tables, "stations") }, wantProblem: "table stations is missing"},
-		{name: "leftover nullable column", change: func(s *schemaFacts) { s.columns["stories.idempotency_key"] = false }, wantWarning: "stories.idempotency_key is still there; migrations/017_drop_story_idempotency_key.sql removes it"},
-		{name: "leftover column of a table Babbel only updates", change: func(s *schemaFacts) { s.columns["tts_settings.model"] = true }, wantWarning: "tts_settings.model is still there"},
-		{name: "leftover column that blocks inserts", change: func(s *schemaFacts) { s.columns["bulletin_jobs.target_date"] = true }, wantProblem: "bulletin_jobs.target_date is still there and needs a value Babbel does not give on insert (migrations/012_drop_bulletin_job_target_date.sql removes it)"},
-		{name: "leftover table", change: func(s *schemaFacts) { s.tables["user_sessions"] = true }, wantWarning: "user_sessions is still there; migrations/021_drop_user_sessions.sql removes it"},
-		{name: "latin1", change: func(s *schemaFacts) { s.tables["users"] = true }, wantWarning: "tables users are not utf8mb4"},
-		{name: "cascade", change: func(s *schemaFacts) { s.foreignKeys["stories.voice_id->voices"] = "CASCADE" }, wantProblem: "foreign key stories.voice_id->voices does CASCADE on delete instead of refusing it (migrations/020_refuse_delete_with_dependents.sql)"},
-		{name: "missing foreign key", change: func(s *schemaFacts) { delete(s.foreignKeys, "station_voices.voice_id->voices") }, wantProblem: "foreign key station_voices.voice_id->voices is missing (migrations/020_refuse_delete_with_dependents.sql)"},
-		{name: "no action refuses too", change: func(s *schemaFacts) { s.foreignKeys["stories.voice_id->voices"] = "NO ACTION" }},
+		{name: "at 021", change: func(map[string]bool, map[string]bool) {}},
+		{name: "missing column", change: func(fp, _ map[string]bool) { delete(fp, "stories.external_id") }, wantProblem: "it lacks stories.external_id"},
+		// A key only counts whole: its columns, target and delete rule.
+		{name: "other foreign key", change: func(fp, _ map[string]bool) {
+			delete(fp, restrict)
+			fp["stories foreign key (voice_id) references voices (id) on delete CASCADE"] = true
+		}, wantProblem: "it lacks " + restrict},
+		{name: "leftover nullable column", change: func(fp, _ map[string]bool) { fp["stories.idempotency_key"] = true }, wantWarning: "stories.idempotency_key are not in 021"},
+		{name: "leftover column of a table Babbel only updates", change: func(fp, _ map[string]bool) { fp["tts_settings.model required"] = true }, wantWarning: "tts_settings.model required are not in 021"},
+		{name: "leftover column that blocks inserts", change: func(fp, _ map[string]bool) { fp["bulletin_jobs.target_date required"] = true }, wantProblem: "bulletin_jobs.target_date required are not in 021 and need a value"},
+		{name: "latin1", change: func(_, latin map[string]bool) { latin["users"] = true }, wantWarning: "tables users are not utf8mb4"},
+		{name: "a table Babbel does not have", change: func(fp, latin map[string]bool) { fp["wp_posts.id required"], latin["wp_posts"] = true, true }},
 	}
 	contains := func(list []string, want string) bool {
 		return slices.ContainsFunc(list, func(p string) bool { return strings.Contains(p, want) })
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			schema := schemaAt021()
-			tt.change(&schema)
-			problems, warnings := checkManualSchema(schema)
+			fingerprint, notUTF8MB4 := fingerprintAt021(), map[string]bool{}
+			tt.change(fingerprint, notUTF8MB4)
+			problems, warnings := checkManualSchema(fingerprint, notUTF8MB4)
 			switch {
 			case tt.wantProblem != "" && !contains(problems, tt.wantProblem):
 				t.Errorf("problems = %v, want %q", problems, tt.wantProblem)

@@ -3,134 +3,105 @@ package database
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"fmt"
+	"strings"
 )
 
-// schemaFacts is what checkManualSchema needs to know about a database.
-type schemaFacts struct {
-	// tables maps each table to whether its character set is not utf8mb4.
-	tables map[string]bool
-	// columns maps "table.column" to whether an insert must give it a value:
-	// it is NOT NULL, has no default and is not filled by the database.
-	columns map[string]bool
-	// foreignKeys maps "table.column->referenced_table" to the delete rule.
-	foreignKeys map[string]string
-}
+// schemaAt021 is the fingerprint of the schema at migration 021, as
+// schemaFingerprint reads it from testdata/schema_at_021.sql. 021 never
+// changes, so neither does this file.
+//
+//go:embed schema_021.txt
+var schemaAt021 string
 
 // updatedOnlyTables are tables Babbel never inserts into: tts_settings holds
 // the one row the schema seeds.
 var updatedOnlyTables = map[string]bool{"tts_settings": true}
 
-// schemaCheck is one trace a migration up to 021 leaves in the schema. Babbel
-// cannot see data changes, such as 015, 016 and the UPDATE of 018; it assumes
-// they were applied where the README asked for them.
-type schemaCheck struct {
-	// file is the migration that leaves the trace. Empty marks a table every
-	// Babbel database has, which no migration up to 021 adds.
-	file   string
-	table  string
-	column string // empty checks the table itself
-	// absent marks what a cleanup migration removes. Babbel works with it
-	// still there, unless it blocks an insert.
-	absent bool
+// fingerprintAt021 returns the lines of schemaAt021 as a set.
+func fingerprintAt021() map[string]bool {
+	set := map[string]bool{}
+	for line := range strings.Lines(schemaAt021) {
+		set[strings.TrimSpace(line)] = true
+	}
+	return set
 }
 
-var manualSchemaChecks = []schemaCheck{
-	{table: "stations"},
-	{table: "voices"},
-	{table: "stories"},
-	{table: "bulletins"},
-	{table: "bulletin_stories"},
-	{table: "users"},
-	{table: "station_voices"},
-	{file: "002_bulletin_file_purged_at.sql", table: "bulletins", column: "file_purged_at"},
-	{file: "003_add_elevenlabs_voice_id.sql", table: "voices", column: "elevenlabs_voice_id"},
-	{file: "004_add_is_breaking.sql", table: "stories", column: "is_breaking"},
-	{file: "005_tts_settings.sql", table: "tts_settings"},
-	{file: "007_pronunciation_rules.sql", table: "pronunciation_rules"},
-	{file: "008_drop_legacy_tts_settings_columns.sql", table: "tts_settings", column: "model", absent: true},
-	{file: "009_bulletin_jobs.sql", table: "bulletin_jobs"},
-	{file: "010_drop_unsupported_eleven_v3_settings.sql", table: "tts_settings", column: "similarity_boost", absent: true},
-	{file: "011_oidc_identity.sql", table: "users", column: "oidc_issuer"},
-	{file: "012_drop_bulletin_job_target_date.sql", table: "bulletin_jobs", column: "target_date", absent: true},
-	{file: "013_audit_events.sql", table: "audit_events"},
-	{file: "017_drop_story_idempotency_key.sql", table: "stories", column: "idempotency_key", absent: true},
-	{file: "018_story_external_id.sql", table: "stories", column: "external_id"},
-	{file: "021_drop_user_sessions.sql", table: "user_sessions", absent: true},
+// fingerprintTable returns the table a fingerprint line is about.
+func fingerprintTable(line string) string {
+	return line[:strings.IndexAny(line, ". ")]
 }
 
-// refusingForeignKeys are the keys 020 makes refuse a delete. They are matched
-// by column rather than by name, because a database may have named them
-// differently.
-var refusingForeignKeys = []string{
-	"stories.voice_id->voices",
-	"station_voices.station_id->stations",
-	"station_voices.voice_id->voices",
-}
-
-// checkManualSchema compares a database that does not record its migrations
-// with migration 021. Problems are what the current code needs and does not
-// find, each with the migration that brings it; warnings are leftovers that a
-// cleanup migration removes and that Babbel works with.
-func checkManualSchema(schema schemaFacts) (problems, warnings []string) {
-	notUTF8MB4 := map[string]bool{}
-	for _, check := range manualSchemaChecks {
-		name := check.table
-		badCharset, present := schema.tables[name]
-		if check.column != "" {
-			name += "." + check.column
-			_, present = schema.columns[name]
-		} else if !check.absent && badCharset {
-			notUTF8MB4[name] = true
+// checkManualSchema compares the fingerprint of a database that does not
+// record its migrations with that of migration 021. Problems are what 021 has
+// and the database lacks, and extra columns that need a value Babbel does not
+// give on insert; warnings are other leftovers in Babbel's tables, which
+// Babbel works with. Tables Babbel does not have are left alone. Babbel cannot
+// see data changes, such as 015, 016 and the UPDATE of 018; it assumes they
+// were applied where the README asked for them.
+func checkManualSchema(fingerprint, notUTF8MB4 map[string]bool) (problems, warnings []string) {
+	want := fingerprintAt021()
+	babbelTables := map[string]bool{}
+	for line := range want {
+		babbelTables[fingerprintTable(line)] = true
+	}
+	missing, blocking, leftover, latin := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for line := range want {
+		if !fingerprint[line] {
+			missing[line] = true
 		}
+	}
+	for line := range fingerprint {
+		table := fingerprintTable(line)
 		switch {
-		case !present && !check.absent:
-			if check.file == "" {
-				problems = append(problems, fmt.Sprintf("table %s is missing", name))
-			} else {
-				problems = append(problems, fmt.Sprintf("%s is missing (migrations/%s)", name, check.file))
-			}
-		case present && check.absent:
-			if schema.columns[name] && !updatedOnlyTables[check.table] {
-				problems = append(problems, fmt.Sprintf("%s is still there and needs a value Babbel does not give on insert (migrations/%s removes it)", name, check.file))
-			} else {
-				warnings = append(warnings, fmt.Sprintf("%s is still there; migrations/%s removes it", name, check.file))
-			}
+		case want[line] || !babbelTables[table]:
+		case strings.HasSuffix(line, " required") && !updatedOnlyTables[table]:
+			blocking[line] = true
+		default:
+			leftover[line] = true
 		}
 	}
-	if len(notUTF8MB4) > 0 {
-		warnings = append(warnings, fmt.Sprintf("tables %s are not utf8mb4, so text such as emoji fails in them; migrations/019_utf8mb4_tables.sql converts them", sortedNames(notUTF8MB4)))
-	}
-	return append(problems, checkForeignKeys(schema)...), warnings
-}
-
-func checkForeignKeys(schema schemaFacts) []string {
-	var problems []string
-	for _, key := range refusingForeignKeys {
-		switch rule, ok := schema.foreignKeys[key]; {
-		case !ok:
-			problems = append(problems, fmt.Sprintf("foreign key %s is missing (migrations/020_refuse_delete_with_dependents.sql)", key))
-		case rule != "RESTRICT" && rule != "NO ACTION":
-			problems = append(problems, fmt.Sprintf("foreign key %s does %s on delete instead of refusing it (migrations/020_refuse_delete_with_dependents.sql)", key, rule))
+	for table, bad := range notUTF8MB4 {
+		if bad && babbelTables[table] {
+			latin[table] = true
 		}
 	}
-	return problems
+	if len(missing) > 0 {
+		problems = append(problems, "it lacks "+sortedNames(missing))
+	}
+	if len(blocking) > 0 {
+		problems = append(problems, sortedNames(blocking)+" are not in 021 and need a value Babbel does not give on insert")
+	}
+	if len(leftover) > 0 {
+		warnings = append(warnings, sortedNames(leftover)+" are not in 021; Babbel works with them")
+	}
+	if len(latin) > 0 {
+		warnings = append(warnings, fmt.Sprintf("tables %s are not utf8mb4, so text such as emoji fails in them; migrations/019_utf8mb4_tables.sql converts them", sortedNames(latin)))
+	}
+	return problems, warnings
 }
 
-func readSchemaFacts(ctx context.Context, conn *sql.Conn, tables map[string]bool) (schemaFacts, error) {
-	columns, err := queryMap[string, bool](ctx, conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME),
-			IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL AND EXTRA NOT LIKE '%auto_increment%' AND EXTRA NOT LIKE '%GENERATED%'
-		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`)
-	if err != nil {
-		return schemaFacts{}, err
-	}
-	foreignKeys, err := queryMap[string, string](ctx, conn, `SELECT CONCAT(k.TABLE_NAME, '.', k.COLUMN_NAME, '->', k.REFERENCED_TABLE_NAME), r.DELETE_RULE
+// schemaFingerprint reads one line per column, with whether an insert must
+// give it a value, per unique key and per whole foreign key with its delete
+// rule. Go compares the lines, so names match byte for byte, whatever the
+// collation.
+func schemaFingerprint(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
+	return queryMap[string, bool](ctx, conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME,
+			IF(IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL AND EXTRA NOT LIKE '%auto_increment%' AND EXTRA NOT LIKE '%GENERATED%', ' required', '')), TRUE
+		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+		UNION ALL
+		SELECT CONCAT(TABLE_NAME, ' unique (', GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX), ')'), TRUE
+		FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND NON_UNIQUE = 0
+		GROUP BY TABLE_NAME, INDEX_NAME
+		UNION ALL
+		SELECT CONCAT(k.TABLE_NAME, ' foreign key (', GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION), ') references ',
+			IF(CAST(MAX(k.REFERENCED_TABLE_SCHEMA) AS BINARY) = CAST(DATABASE() AS BINARY), '', CONCAT(MAX(k.REFERENCED_TABLE_SCHEMA), '.')),
+			MAX(k.REFERENCED_TABLE_NAME), ' (', GROUP_CONCAT(k.REFERENCED_COLUMN_NAME ORDER BY k.ORDINAL_POSITION), ') on delete ',
+			REPLACE(MAX(r.DELETE_RULE), 'NO ACTION', 'RESTRICT')), TRUE
 		FROM information_schema.KEY_COLUMN_USAGE k
 		JOIN information_schema.REFERENTIAL_CONSTRAINTS r
 			ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
-		WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_SCHEMA = DATABASE() AND k.REFERENCED_COLUMN_NAME = 'id'`)
-	if err != nil {
-		return schemaFacts{}, err
-	}
-	return schemaFacts{tables: tables, columns: columns, foreignKeys: foreignKeys}, nil
+		WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL
+		GROUP BY k.TABLE_NAME, k.CONSTRAINT_NAME`)
 }

@@ -171,12 +171,12 @@ func TestMigrateRefusesADatabaseItCannotBaseline(t *testing.T) {
 		setup func(*testing.T, *sql.Conn)
 		want  string
 	}{
-		{name: "behind 021", want: "stories.external_id is missing (migrations/018_story_external_id.sql)", setup: func(t *testing.T, conn *sql.Conn) {
+		{name: "behind 021", want: "stories.external_id", setup: func(t *testing.T, conn *sql.Conn) {
 			mustExec(t, conn, "ALTER TABLE stories DROP INDEX idx_stories_external_id, DROP COLUMN external_id")
 		}},
-		// 020 is only in place when all three keys exist, whatever their names,
-		// and point at id: a key on another column protects nothing.
-		{name: "without a 020 foreign key", want: "foreign key stories.voice_id->voices is missing", setup: func(t *testing.T, conn *sql.Conn) {
+		// A key counts whole, whatever its name: one on another column protects
+		// nothing.
+		{name: "without a 020 foreign key", want: "stories foreign key (voice_id) references voices (id) on delete RESTRICT", setup: func(t *testing.T, conn *sql.Conn) {
 			var name string
 			err := conn.QueryRowContext(t.Context(), `SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
 				WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stories' AND COLUMN_NAME = 'voice_id' AND REFERENCED_TABLE_NAME = 'voices'`).Scan(&name)
@@ -187,15 +187,15 @@ func TestMigrateRefusesADatabaseItCannotBaseline(t *testing.T) {
 			mustExec(t, conn, "ALTER TABLE voices ADD other_id INT UNIQUE; ALTER TABLE stories ADD FOREIGN KEY (voice_id) REFERENCES voices(other_id) ON DELETE RESTRICT")
 		}},
 		// 001 drops every table, so a database in use is never taken for empty.
-		{name: "in use with a table missing", want: "audit_events is missing (migrations/013_audit_events.sql)", setup: func(t *testing.T, conn *sql.Conn) {
+		{name: "in use with a table missing", want: "audit_events.action required", setup: func(t *testing.T, conn *sql.Conn) {
 			mustExec(t, conn, "DROP TABLE audit_events; INSERT INTO stations (name) VALUES ('Test')")
 		}},
-		{name: "one populated table", want: "table voices is missing", setup: func(t *testing.T, conn *sql.Conn) {
+		{name: "one populated table", want: "voices.id", setup: func(t *testing.T, conn *sql.Conn) {
 			dropAllTables(t, conn)
 			// MariaDB exposes a system-versioned table under its own TABLE_TYPE.
 			mustExec(t, conn, "CREATE TABLE stations (id INT PRIMARY KEY) /*M! WITH SYSTEM VERSIONING */; INSERT INTO stations VALUES (1)")
 		}},
-		{name: "leftover that blocks inserts", want: "bulletin_jobs.target_date is still there and needs a value", setup: func(t *testing.T, conn *sql.Conn) {
+		{name: "leftover that blocks inserts", want: "bulletin_jobs.target_date required are not in 021 and need a value", setup: func(t *testing.T, conn *sql.Conn) {
 			mustExec(t, conn, "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL")
 		}},
 	}
@@ -337,6 +337,9 @@ func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
 
 	dropAllTables(t, conn)
 	mustExec(t, conn, schemaAt021SQL)
+	if got, err := schemaFingerprint(t.Context(), conn); err != nil || !maps.Equal(got, fingerprintAt021()) {
+		t.Errorf("schema_021.txt does not match testdata/schema_at_021.sql (%v)", err)
+	}
 	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
 		t.Fatal(err)
 	}

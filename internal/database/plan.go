@@ -43,13 +43,13 @@ func planRun(ctx context.Context, conn *sql.Conn, shipped []migration) (migratio
 			plan.loadSnapshot = true
 			return plan, nil
 		}
-		facts, err := readSchemaFacts(ctx, conn, tables)
+		fingerprint, err := schemaFingerprint(ctx, conn)
 		if err != nil {
 			return plan, err
 		}
-		problems, warnings := checkManualSchema(facts)
+		problems, warnings := checkManualSchema(fingerprint, tables)
 		if len(problems) > 0 {
-			return plan, fmt.Errorf("the database does not record its migrations and its schema does not match migration %03d, so Babbel cannot tell which migrations it has: %s. Apply the migrations named here by hand as migrations/README.md describes, then start Babbel again. If this is a new install whose first start failed, empty the database instead",
+			return plan, fmt.Errorf("the database does not record its migrations and its schema does not match migration %03d, so Babbel cannot tell which migrations it has: %s. Apply the migrations that bring these by hand as migrations/README.md describes, then start Babbel again. If this is a new install whose first start failed, empty the database instead",
 				lastManualVersion, strings.Join(problems, "; "))
 		}
 		plan.baseline, plan.warnings = true, warnings
