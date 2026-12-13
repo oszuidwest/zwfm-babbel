@@ -219,7 +219,6 @@ func (h *AutomationHandler) serveBulletinAudio(c *gin.Context, audioFile string,
 	}
 	h.alerts.Resolve(c.Request.Context(), alertKey,
 		"Radio automation bulletin file recovered", "Bulletin audio is readable again.")
-	c.Header("Cache-Control", "no-store")
 	deliveryKey := "bulletin:delivery:station:" + station
 	if err := serveAudioFile(c, file, info, audioFile, bulletinID, cached); err != nil {
 		if errors.Is(err, errUnverifiedDelivery) {

@@ -36,6 +36,9 @@ func TestCORSMiddlewareAllowOriginHeader(t *testing.T) {
 			if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != tt.wantACAO {
 				t.Fatalf("Access-Control-Allow-Origin = %q, want %q", got, tt.wantACAO)
 			}
+			if got := recorder.Result().Header.Get("Vary"); got != "Origin" {
+				t.Fatalf("Vary = %q, want Origin", got)
+			}
 		})
 	}
 }
@@ -167,6 +170,9 @@ func TestEngineRejectsMalformedQuery(t *testing.T) {
 			// A cross-origin frontend can read the response only with this header.
 			if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != origin {
 				t.Fatalf("Access-Control-Allow-Origin = %q, want %q", got, origin)
+			}
+			if got := recorder.Result().Header.Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", got)
 			}
 			if tt.wantStatus == http.StatusOK && recorder.Body.String() != "reached" {
 				t.Fatalf("body = %q, want the handler's response", recorder.Body.String())

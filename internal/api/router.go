@@ -402,6 +402,8 @@ func securityHeaders(cfg *config.Config) gin.HandlerFunc {
 		c.Writer.Header().Set("X-XSS-Protection", "1; mode=block")
 		c.Writer.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		c.Writer.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		// Keep shared caches from serving one user's response to another.
+		c.Writer.Header().Set("Cache-Control", "no-store")
 
 		if cfg.Environment.IsProduction() || c.Request.TLS != nil {
 			c.Writer.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -416,6 +418,8 @@ func corsMiddleware(cfg *config.Config) gin.HandlerFunc {
 	crossOrigin := http.NewCrossOriginProtection()
 
 	return func(c *gin.Context) {
+		// The CORS headers below depend on the request's Origin.
+		c.Writer.Header().Add("Vary", "Origin")
 		// An empty allowlist matches no origin, disabling cross-origin access.
 		if origin := c.Request.Header.Get("Origin"); originChecker.Allowed(origin) {
 			header := c.Writer.Header()
