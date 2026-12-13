@@ -285,6 +285,7 @@ describe('Station-Voices', () => {
       const cleared = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
       expect(cleared.data[`${segment}_file`]).toBe('');
       expect(cleared.data[`${segment}_duration_seconds`]).toBeNull();
+      expect(cleared.data[`${segment}_url`]).toBeNull();
       const gone = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}/${segment}`);
       expect(gone.status).toBe(404);
     });
@@ -321,30 +322,88 @@ describe('Station-Voices', () => {
       expect(updated.data).toMatchObject({ bed_loop: true, bed_fade_out: 2.5 });
     });
 
-    test('when a station-voice has an intro, outro and fade-out, then its bulletin includes them', async () => {
-      const { station, stationVoice, story } = await global.helpers.createBroadcastFixture(global.resources, {
+    // The fixture files are 2 s of speech for the intro and outro, 3 s for a
+    // story and 5 s for a jingle, so each length below is known in advance.
+    const renderedSeconds = async (bulletinId) => {
+      const audio = await global.api.apiCall('GET', `/bulletins/${bulletinId}/audio`, null, {
+        responseType: 'arraybuffer'
+      });
+      expect(audio.status).toBe(200);
+      const file = `${global.helpers.uniqueName('/tmp/test_segment_bulletin')}.wav`;
+      try {
+        fs.writeFileSync(file, Buffer.from(audio.data));
+        const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], {
+          encoding: 'utf-8'
+        });
+        return parseFloat(out);
+      } finally {
+        global.helpers.cleanupTempFile(file);
+      }
+    };
+
+    const uploadSegments = async (stationVoiceId) => {
+      for (const segment of ['intro', 'outro']) {
+        const upload = await global.api.uploadFile(`/station-voices/${stationVoiceId}/${segment}`, {}, speech, segment);
+        expect(upload.status).toBe(201);
+      }
+    };
+
+    const expectBulletinSeconds = async (stationId, want) => {
+      const bulletin = await global.helpers.generateBulletin(stationId);
+      expect(bulletin.status).toBe(200);
+      const seconds = await renderedSeconds(bulletin.data.id);
+      expect(seconds).toBeCloseTo(want, 1);
+      expect(bulletin.data.duration_seconds).toBeCloseTo(seconds, 1);
+    };
+
+    test('when a station-voice has an intro, outro, loop and fade-out, then its bulletin includes them', async () => {
+      const { station, stationVoice } = await global.helpers.createBroadcastFixture(global.resources, {
         stationName: 'SegmentBulletinStation',
         voiceName: 'SegmentBulletinVoice',
         storyTitle: 'SegmentBulletinStory',
         pauseSeconds: 1.0,
         mixPoint: 1.0
       });
-      for (const segment of ['intro', 'outro']) {
-        const upload = await global.api.uploadFile(`/station-voices/${stationVoice.id}/${segment}`, {}, speech, segment);
-        expect(upload.status).toBe(201);
-      }
+      await uploadSegments(stationVoice.id);
       const options = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { bed_loop: true, bed_fade_out: 2.0 });
       expect(options.status).toBe(200);
-      const storyResponse = await global.api.apiCall('GET', `/stories/${story.id}`);
-      const settings = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
 
-      const bulletin = await global.helpers.generateBulletin(station.id);
+      // Mix point 1, intro 2, pause 1, story 3, pause 1, outro 2, fade-out 2.
+      await expectBulletinSeconds(station.id, 12);
+    });
 
-      expect(bulletin.status).toBe(200);
-      // Mix point, intro, pause, story, pause, outro, fade-out.
-      const expected = 1.0 + settings.data.intro_duration_seconds + 1.0 + storyResponse.data.duration_seconds +
-        1.0 + settings.data.outro_duration_seconds + 2.0;
-      expect(bulletin.data.duration_seconds).toBeCloseTo(expected, 1);
+    test('when a station-voice has an intro and outro but no jingle, then the bulletin has them without a bed', async () => {
+      const station = await global.helpers.createStation(global.resources, 'SegmentNoJingleStation', 4, 1.0);
+      const voice = await global.helpers.createVoice(global.resources, 'SegmentNoJingleVoice');
+      const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id, 1.0);
+      await global.helpers.createStoryWithAudio(global.resources, {
+        title: global.helpers.uniqueName('SegmentNoJingleStory'),
+        text: 'Story without a jingle',
+        voice_id: voice.id,
+        weekdays: 127,
+        status: 'active'
+      });
+      await uploadSegments(stationVoice.id);
+      const options = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { bed_fade_out: 2.0 });
+      expect(options.status).toBe(200);
+
+      // Mix point 1, intro 2, pause 1, story 3, pause 1, outro 2; no bed to fade.
+      await expectBulletinSeconds(station.id, 10);
+    });
+
+    test('when the stored story duration is 0, then the bulletin length and fade come from the audio', async () => {
+      const { station, stationVoice, story } = await global.helpers.createBroadcastFixture(global.resources, {
+        stationName: 'ZeroDurationStation',
+        voiceName: 'ZeroDurationVoice',
+        storyTitle: 'ZeroDurationStory',
+        mixPoint: 1.0
+      });
+      const options = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { bed_loop: true, bed_fade_out: 2.0 });
+      expect(options.status).toBe(200);
+      createMySQLExecutor().execSQL(`UPDATE stories SET duration_seconds = 0 WHERE id = ${Number(story.id)}`);
+
+      // Mix point 1, story 3, fade-out 2.
+      await expectBulletinSeconds(station.id, 6);
     });
   });
 
