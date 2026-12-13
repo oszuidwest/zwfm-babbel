@@ -4,39 +4,53 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 )
 
 // schemaFacts is what checkManualSchema needs to know about a database.
 type schemaFacts struct {
-	tables  map[string]bool
-	columns map[string]bool // "table.column"
-	// notUTF8MB4 lists the tables with another character set.
+	tables map[string]bool
+	// columns maps "table.column" to whether an insert must give it a value:
+	// it is NOT NULL, has no default and is not filled by the database.
+	columns map[string]bool
+	// notUTF8MB4 lists Babbel's tables with another character set.
 	notUTF8MB4 map[string]bool
 	// foreignKeys maps "table.column->referenced_table" to the delete rule.
 	foreignKeys map[string]string
 }
 
+// babbelTables are the tables of the snapshot, apart from schema_migrations.
+var babbelTables = []string{
+	"stations", "voices", "stories", "bulletins", "bulletin_stories", "bulletin_jobs",
+	"users", "station_voices", "tts_settings", "pronunciation_rules", "audit_events",
+}
+
+// updatedOnlyTables are tables Babbel never inserts into: tts_settings holds
+// the one row the schema seeds.
+var updatedOnlyTables = map[string]bool{"tts_settings": true}
+
 // schemaCheck is one trace a migration up to 021 leaves in the schema. Babbel
 // cannot see 015 and 016, which only change data; it assumes they were
 // applied where the README asked for them.
 type schemaCheck struct {
+	// file is the migration that leaves the trace. Empty marks a table every
+	// Babbel database has, which no migration up to 021 adds.
 	file   string
 	table  string
 	column string // empty checks the table itself
+	// absent marks what a cleanup migration removes. Babbel works with it
+	// still there, unless it blocks an insert.
 	absent bool
 }
 
 var manualSchemaChecks = []schemaCheck{
-	{file: "001_complete_schema.sql", table: "stations"},
-	{file: "001_complete_schema.sql", table: "voices"},
-	{file: "001_complete_schema.sql", table: "stories"},
-	{file: "001_complete_schema.sql", table: "bulletins"},
-	{file: "001_complete_schema.sql", table: "bulletin_stories"},
-	{file: "001_complete_schema.sql", table: "users"},
-	{file: "001_complete_schema.sql", table: "station_voices"},
+	{table: "stations"},
+	{table: "voices"},
+	{table: "stories"},
+	{table: "bulletins"},
+	{table: "bulletin_stories"},
+	{table: "users"},
+	{table: "station_voices"},
 	{file: "002_bulletin_file_purged_at.sql", table: "bulletins", column: "file_purged_at"},
 	{file: "003_add_elevenlabs_voice_id.sql", table: "voices", column: "elevenlabs_voice_id"},
 	{file: "004_add_is_breaking.sql", table: "stories", column: "is_breaking"},
@@ -70,11 +84,10 @@ type presenceProbe struct {
 }
 
 // presentBeforeTracking names, for a migration after 021, a probe that shows
-// it is already in a database that does not record its migrations yet. Such a
-// database was migrated by hand, or created from a snapshot that contained the
-// migration, by a Babbel version that did not apply its own migrations. Only
-// migrations that shipped in such a version need an entry; the baseline
-// records them as well when their probe is present, so they do not run twice.
+// it is already in a database that does not record it: one migrated by hand,
+// or created from a snapshot that contained the migration, by a Babbel version
+// that did not apply its own migrations. Only migrations that shipped in such
+// a version need an entry. Babbel records them instead of running them again.
 var presentBeforeTracking = map[int]presenceProbe{
 	// 022 (station-voice intro and outro) may ship before this runner does.
 	22: {table: "station_voices", column: "intro_file"},
@@ -84,29 +97,54 @@ func (p presenceProbe) presentIn(schema schemaFacts) bool {
 	if p.column == "" {
 		return schema.tables[p.table]
 	}
-	return schema.columns[p.table+"."+p.column]
+	_, ok := schema.columns[p.table+"."+p.column]
+	return ok
 }
 
-// checkManualSchema lists what keeps a database that does not record its
-// migrations from matching migration 021, each with the file that fixes it.
-func checkManualSchema(schema schemaFacts) []string {
-	var problems []string
+// checkManualSchema compares a database that does not record its migrations
+// with migration 021. Problems are what the current code needs and does not
+// find, each with the migration that brings it; warnings are leftovers that a
+// cleanup migration removes and that Babbel works with.
+func checkManualSchema(schema schemaFacts) (problems, warnings []string) {
 	for _, check := range manualSchemaChecks {
-		name, present := check.table, schema.tables[check.table]
-		if check.column != "" {
-			name = check.table + "." + check.column
-			present = schema.columns[name]
+		problem, warning := check.compare(schema)
+		if problem != "" {
+			problems = append(problems, problem)
 		}
-		switch {
-		case check.absent && present:
-			problems = append(problems, fmt.Sprintf("%s still exists (migrations/%s)", name, check.file))
-		case !check.absent && !present:
-			problems = append(problems, fmt.Sprintf("%s is missing (migrations/%s)", name, check.file))
+		if warning != "" {
+			warnings = append(warnings, warning)
 		}
 	}
 	if len(schema.notUTF8MB4) > 0 {
-		problems = append(problems, fmt.Sprintf("tables %s are not utf8mb4 (migrations/019_utf8mb4_tables.sql)", sortedNames(schema.notUTF8MB4)))
+		warnings = append(warnings, fmt.Sprintf("tables %s are not utf8mb4, so text such as emoji fails in them; migrations/019_utf8mb4_tables.sql converts them", sortedNames(schema.notUTF8MB4)))
 	}
+	return append(problems, checkForeignKeys(schema)...), warnings
+}
+
+// compare returns a problem or a warning when the database differs from 021
+// in what this check covers.
+func (c schemaCheck) compare(schema schemaFacts) (problem, warning string) {
+	name := c.table
+	_, present := schema.tables[c.table]
+	if c.column != "" {
+		name = c.table + "." + c.column
+		_, present = schema.columns[name]
+	}
+	switch {
+	case !c.absent && !present && c.file == "":
+		return fmt.Sprintf("table %s is missing", name), ""
+	case !c.absent && !present:
+		return fmt.Sprintf("%s is missing (migrations/%s)", name, c.file), ""
+	case c.absent && present && schema.columns[name] && !updatedOnlyTables[c.table]:
+		return fmt.Sprintf("%s is still there and needs a value Babbel does not give on insert (migrations/%s removes it)", name, c.file), ""
+	case c.absent && present:
+		return "", fmt.Sprintf("%s is still there; migrations/%s removes it", name, c.file)
+	}
+	return "", ""
+}
+
+func checkForeignKeys(schema schemaFacts) []string {
+	var problems []string
 	for _, key := range refusingForeignKeys {
 		switch rule, ok := schema.foreignKeys[key]; {
 		case !ok:
@@ -118,8 +156,8 @@ func checkManualSchema(schema schemaFacts) []string {
 	return problems
 }
 
-// missingTables reports whether checkManualSchema found a table of the
-// snapshot missing, which a first start that stopped while loading it leaves.
+// missingTables reports whether a table every Babbel database has is missing,
+// which a first start that stopped while loading the snapshot leaves.
 func missingTables(schema schemaFacts) bool {
 	for _, check := range manualSchemaChecks {
 		if check.column == "" && !check.absent && !schema.tables[check.table] {
@@ -130,13 +168,19 @@ func missingTables(schema schemaFacts) bool {
 }
 
 func readSchemaFacts(ctx context.Context, conn *sql.Conn, tables map[string]bool) (schemaFacts, error) {
-	columns, err := queryStrings(ctx, conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) FROM information_schema.COLUMNS
-		WHERE TABLE_SCHEMA = DATABASE()`)
+	columns, err := readColumns(ctx, conn)
 	if err != nil {
 		return schemaFacts{}, err
 	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(babbelTables)), ", ")
+	args := make([]any, len(babbelTables))
+	for i, table := range babbelTables {
+		args[i] = table
+	}
+	// #nosec G202 -- only placeholders are concatenated.
 	notUTF8MB4, err := queryStrings(ctx, conn, `SELECT TABLE_NAME FROM information_schema.TABLES
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION NOT LIKE 'utf8mb4%'`)
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION NOT LIKE 'utf8mb4%'
+		AND TABLE_NAME IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return schemaFacts{}, err
 	}
@@ -145,6 +189,29 @@ func readSchemaFacts(ctx context.Context, conn *sql.Conn, tables map[string]bool
 		return schemaFacts{}, err
 	}
 	return schemaFacts{tables: tables, columns: columns, notUTF8MB4: notUTF8MB4, foreignKeys: foreignKeys}, nil
+}
+
+func readColumns(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME),
+			IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL AND EXTRA NOT LIKE '%auto_increment%' AND EXTRA NOT LIKE '%GENERATED%'
+		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`)
+	if err != nil {
+		return nil, fmt.Errorf("read the columns: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	columns := map[string]bool{}
+	for rows.Next() {
+		var name string
+		var required bool
+		if err := rows.Scan(&name, &required); err != nil {
+			return nil, fmt.Errorf("read the columns: %w", err)
+		}
+		columns[name] = required
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the columns: %w", err)
+	}
+	return columns, nil
 }
 
 func readForeignKeys(ctx context.Context, conn *sql.Conn) (map[string]string, error) {
@@ -189,8 +256,4 @@ func holdsData(ctx context.Context, conn *sql.Conn, tables map[string]bool) (boo
 		}
 	}
 	return false, nil
-}
-
-func sortedNames(set map[string]bool) string {
-	return strings.Join(slices.Sorted(maps.Keys(set)), ", ")
 }

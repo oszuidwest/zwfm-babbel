@@ -34,7 +34,18 @@ const (
 )
 
 func main() {
-	if handleVersionFlag() {
+	showVersion := flag.Bool("version", false, "Show version information")
+	checkMigrations := flag.Bool("check-migrations", false, "Report what the database migrations at startup would do, change nothing, and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Printf("babbel %s (commit: %s, built: %s)\n", version.Version, version.Commit, version.BuildTime)
+		return
+	}
+	if *checkMigrations {
+		if err := checkDatabaseMigrations(); err != nil {
+			log.Printf("Babbel would not start: %v", err)
+			os.Exit(1)
+		}
 		return
 	}
 	if err := run(); err != nil {
@@ -117,14 +128,21 @@ func run() error {
 	return errors.Join(serveErr, shutdownErr, workerShutdownErr)
 }
 
-func handleVersionFlag() bool {
-	showVersion := flag.Bool("version", false, "Show version information")
-	flag.Parse()
-	if *showVersion {
-		fmt.Printf("babbel %s (commit: %s, built: %s)\n", version.Version, version.Commit, version.BuildTime)
-		return true
+// checkDatabaseMigrations is a preflight for an update: it prints what this
+// version would do to the database at startup, from the same environment.
+func checkDatabaseMigrations() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
 	}
-	return false
+	report, err := database.CheckMigrations(context.Background(), cfg)
+	if err != nil {
+		return err
+	}
+	for _, line := range report {
+		fmt.Println(line)
+	}
+	return nil
 }
 
 // validateConfig validates settings and creates the required audio directories.

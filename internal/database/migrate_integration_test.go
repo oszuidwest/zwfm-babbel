@@ -21,7 +21,11 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/migrations"
 )
 
-var applyAll = migrateOptions{apply: true, lockWait: time.Second}
+var (
+	applyAll   = migrateOptions{mode: modeApply, lockWait: time.Second}
+	verifyOnly = migrateOptions{mode: modeVerify, lockWait: time.Second}
+	planOnly   = migrateOptions{mode: modePlan}
+)
 
 // openMigrationConn opens one connection like Migrate does, and puts the
 // database back to the snapshot afterwards for the tests that follow.
@@ -104,14 +108,14 @@ func TestMigrateLoadsTheSnapshotIntoAnEmptyDatabase(t *testing.T) {
 	conn := openMigrationConn(t)
 	dropAllTables(t, conn)
 
-	if err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := recorded(t, conn), shippedVersions(t); !slices.Equal(got, want) {
 		t.Errorf("recorded %v, want %v", got, want)
 	}
 	// A second start has nothing to do.
-	if err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
 		t.Errorf("second run: %v", err)
 	}
 }
@@ -125,7 +129,7 @@ func TestMigrateRecordsEveryShippedMigrationOnAnEmptyDatabase(t *testing.T) {
 		"900_folded.sql": {Data: []byte("ALTER TABLE no_such_table ADD COLUMN x INT NULL;")},
 	})
 
-	if err := migrate(t.Context(), conn, files, applyAll); err != nil {
+	if _, err := migrate(t.Context(), conn, files, applyAll); err != nil {
 		t.Fatalf("migrate() ran a migration the snapshot contains: %v", err)
 	}
 	if !slices.Contains(recorded(t, conn), 900) {
@@ -137,7 +141,7 @@ func TestMigrateRefusesAnEmptyDatabaseWithoutApply(t *testing.T) {
 	conn := openMigrationConn(t)
 	dropAllTables(t, conn)
 
-	err := migrate(t.Context(), conn, migrations.Files, migrateOptions{lockWait: time.Second})
+	_, err := migrate(t.Context(), conn, migrations.Files, verifyOnly)
 	if err == nil || !strings.Contains(err.Error(), "the database is empty") {
 		t.Fatalf("migrate() error = %v, want the empty database refused", err)
 	}
@@ -168,10 +172,10 @@ func TestMigrateBaselinesADatabaseMigratedByHand(t *testing.T) {
 	mustExec(t, conn, "DROP TABLE schema_migrations")
 	files := manualFiles(t, nil)
 
-	if err := migrate(t.Context(), conn, files, applyAll); err != nil {
+	if _, err := migrate(t.Context(), conn, files, applyAll); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := recorded(t, conn), slices.Sorted(maps.Keys(upTo(lastManualVersion))); !slices.Equal(got, want) {
+	if got, want := recorded(t, conn), slices.Sorted(maps.Keys(versionsUpTo(lastManualVersion))); !slices.Equal(got, want) {
 		t.Errorf("recorded %v, want %v", got, want)
 	}
 }
@@ -181,7 +185,7 @@ func TestMigrateRefusesADatabaseBehind021(t *testing.T) {
 	mustExec(t, conn, "DROP TABLE schema_migrations")
 	mustExec(t, conn, "ALTER TABLE stories DROP INDEX idx_stories_external_id, DROP COLUMN external_id")
 
-	err := migrate(t.Context(), conn, migrations.Files, applyAll)
+	_, err := migrate(t.Context(), conn, migrations.Files, applyAll)
 	if err == nil || !strings.Contains(err.Error(), "migrations/018_story_external_id.sql") {
 		t.Fatalf("migrate() error = %v, want one naming 018", err)
 	}
@@ -202,7 +206,7 @@ func TestMigrateAppliesPendingMigrationsAndStopsAtAFailure(t *testing.T) {
 		"902_never.sql":      {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_never INT NULL;")},
 	})
 
-	err := migrate(t.Context(), conn, files, applyAll)
+	_, err := migrate(t.Context(), conn, files, applyAll)
 	if err == nil || !strings.Contains(err.Error(), "migrations/901_broken.sql") {
 		t.Fatalf("migrate() error = %v, want one naming 901", err)
 	}
@@ -226,7 +230,7 @@ func TestMigrateWithoutApplyNamesTheMissingMigrations(t *testing.T) {
 		"900_add_column.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_test INT NULL;")},
 	})
 
-	err := migrate(t.Context(), conn, files, migrateOptions{lockWait: time.Second})
+	_, err := migrate(t.Context(), conn, files, verifyOnly)
 	if err == nil || !strings.Contains(err.Error(), "migrations/900_add_column.sql") {
 		t.Fatalf("migrate() error = %v, want one naming 900", err)
 	}
@@ -239,7 +243,7 @@ func TestMigrateRefusesAMigrationItDoesNotShip(t *testing.T) {
 	conn := openMigrationConn(t)
 	mustExec(t, conn, "INSERT INTO schema_migrations (version) VALUES (999)")
 
-	if err := migrate(t.Context(), conn, migrations.Files, applyAll); err == nil || !strings.Contains(err.Error(), "records migration 999") {
+	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err == nil || !strings.Contains(err.Error(), "records migration 999") {
 		t.Fatalf("migrate() error = %v, want one naming 999", err)
 	}
 }
@@ -251,7 +255,7 @@ func TestMigrateWaitsForAnotherInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := migrate(t.Context(), conn, migrations.Files, applyAll)
+	_, err := migrate(t.Context(), conn, migrations.Files, applyAll)
 	if err == nil || !strings.Contains(err.Error(), "another Babbel instance") {
 		t.Fatalf("migrate() error = %v, want the lock refused", err)
 	}
@@ -259,7 +263,7 @@ func TestMigrateWaitsForAnotherInstance(t *testing.T) {
 	if err := unlockMigrations(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
 		t.Errorf("migrate() after the other released the lock: %v", err)
 	}
 }
@@ -276,7 +280,7 @@ func TestMigrateRefusesADatabaseWithoutA020ForeignKey(t *testing.T) {
 	}
 	mustExec(t, conn, "ALTER TABLE stories DROP FOREIGN KEY `"+name+"`")
 
-	err = migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
+	_, err = migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
 	if err == nil || !strings.Contains(err.Error(), "foreign key stories.voice_id->voices is missing") {
 		t.Fatalf("migrate() error = %v, want the missing key named", err)
 	}
@@ -286,14 +290,14 @@ func TestMigrateRecognisesAnInterruptedFirstStart(t *testing.T) {
 	conn := openMigrationConn(t)
 	mustExec(t, conn, "DROP TABLE schema_migrations, audit_events, bulletin_jobs")
 
-	err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
+	_, err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
 	if err == nil || !strings.Contains(err.Error(), "a first start that stopped") {
 		t.Fatalf("migrate() error = %v, want an interrupted first start recognised", err)
 	}
 
 	// With a station, the database is in use, so the tables are not dropped.
 	mustExec(t, conn, "INSERT INTO stations (name) VALUES ('Test')")
-	err = migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
+	_, err = migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
 	if err == nil || strings.Contains(err.Error(), "a first start that stopped") || !strings.Contains(err.Error(), "migrations/013_audit_events.sql") {
 		t.Fatalf("migrate() error = %v, want the missing migrations named", err)
 	}
@@ -312,7 +316,7 @@ func TestMigrateBaselineRecordsAMigrationTheDatabaseAlreadyHas(t *testing.T) {
 		"901_add_other.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_other INT NULL;")},
 	})
 
-	if err := migrate(t.Context(), conn, files, applyAll); err != nil {
+	if _, err := migrate(t.Context(), conn, files, applyAll); err != nil {
 		t.Fatalf("migrate() ran a migration the database already has: %v", err)
 	}
 	if got := recorded(t, conn); !slices.Contains(got, 900) || !slices.Contains(got, 901) {
@@ -356,7 +360,7 @@ func schemaSignature(t *testing.T, conn *sql.Conn) []string {
 func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
 	conn := openMigrationConn(t)
 	dropAllTables(t, conn)
-	if err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
 		t.Fatal(err)
 	}
 	fresh := schemaSignature(t, conn)
@@ -367,7 +371,7 @@ func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExec(t, conn, string(old))
-	if err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
 		t.Fatal(err)
 	}
 	upgraded := schemaSignature(t, conn)
@@ -381,5 +385,188 @@ func TestMigratingFrom021GivesTheSnapshotSchema(t *testing.T) {
 		if !slices.Contains(fresh, line) {
 			t.Errorf("only the upgraded database has: %s", line)
 		}
+	}
+}
+
+// refusalOnADatabaseInUse fails the test unless err refuses the database
+// without advising to load the snapshot, which drops every table.
+func refusalOnADatabaseInUse(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("migrate() error = %v, want one containing %q", err, want)
+	}
+	if strings.Contains(err.Error(), snapshotFile) {
+		t.Errorf("the refusal names the snapshot: %v", err)
+	}
+}
+
+// A baseline that stopped between creating schema_migrations and filling it.
+func TestMigrateBaselinesADatabaseWithAnEmptyTrackingTable(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "DELETE FROM schema_migrations")
+
+	if _, err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := recorded(t, conn), slices.Sorted(maps.Keys(versionsUpTo(lastManualVersion))); !slices.Equal(got, want) {
+		t.Errorf("recorded %v, want %v", got, want)
+	}
+}
+
+func TestMigrateLoadsTheSnapshotBesideAnEmptyTrackingTable(t *testing.T) {
+	conn := openMigrationConn(t)
+	dropAllTables(t, conn)
+	mustExec(t, conn, "CREATE TABLE schema_migrations (version INT NOT NULL PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+
+	if _, err := migrate(t.Context(), conn, migrations.Files, applyAll); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := recorded(t, conn), shippedVersions(t); !slices.Equal(got, want) {
+		t.Errorf("recorded %v, want %v", got, want)
+	}
+}
+
+func TestMigrateRefusesAForeignTrackingTable(t *testing.T) {
+	shapes := map[string]string{
+		"golang-migrate": "CREATE TABLE schema_migrations (version BIGINT NOT NULL PRIMARY KEY, dirty BOOLEAN NOT NULL); INSERT INTO schema_migrations VALUES (21, TRUE)",
+		"dbmate":         "CREATE TABLE schema_migrations (version VARCHAR(128) NOT NULL PRIMARY KEY); INSERT INTO schema_migrations VALUES ('20260101000000')",
+	}
+	for tool, create := range shapes {
+		t.Run(tool, func(t *testing.T) {
+			conn := openMigrationConn(t)
+			mustExec(t, conn, "DROP TABLE schema_migrations; "+create)
+			before := schemaSignature(t, conn)
+
+			_, err := migrate(t.Context(), conn, migrations.Files, applyAll)
+			refusalOnADatabaseInUse(t, err, "which Babbel did not create")
+			if after := schemaSignature(t, conn); !slices.Equal(before, after) {
+				t.Error("the refused database changed")
+			}
+		})
+	}
+}
+
+func TestMigrateRefusesATrackingTableWithoutTheSnapshot(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "DELETE FROM schema_migrations WHERE version = 1")
+
+	_, err := migrate(t.Context(), conn, migrations.Files, applyAll)
+	refusalOnADatabaseInUse(t, err, "does not record version 001")
+}
+
+func TestMigrateAcceptsLeftoversThatDoNotBlockInserts(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "DROP TABLE schema_migrations")
+	mustExec(t, conn, "ALTER TABLE stories ADD COLUMN idempotency_key VARCHAR(100) NULL")
+	mustExec(t, conn, "ALTER TABLE tts_settings ADD COLUMN model VARCHAR(64) NOT NULL DEFAULT 'x'")
+	mustExec(t, conn, "ALTER TABLE tts_settings ALTER COLUMN model DROP DEFAULT")
+	mustExec(t, conn, "CREATE TABLE other_tool (id INT PRIMARY KEY) CHARACTER SET latin1")
+	t.Cleanup(func() { _, _ = conn.ExecContext(context.Background(), "DROP TABLE IF EXISTS other_tool") })
+
+	if _, err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll); err != nil {
+		t.Fatalf("migrate() refused leftovers Babbel works with: %v", err)
+	}
+	if got := recorded(t, conn); len(got) != lastManualVersion {
+		t.Errorf("recorded %v, want 001 to 021", got)
+	}
+}
+
+func TestMigrateRefusesALeftoverThatBlocksInserts(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "DROP TABLE schema_migrations")
+	mustExec(t, conn, "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL")
+
+	_, err := migrate(t.Context(), conn, manualFiles(t, nil), applyAll)
+	refusalOnADatabaseInUse(t, err, "bulletin_jobs.target_date is still there and needs a value")
+}
+
+// The driver must report a statement after the first that fails.
+func TestMigrateStopsAtALaterStatementOfAFile(t *testing.T) {
+	conn := openMigrationConn(t)
+	files := withExtra(t, fstest.MapFS{
+		"900_two_statements.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_first INT NULL;\nALTER TABLE no_such_table ADD COLUMN x INT NULL;\nINSERT INTO schema_migrations (version) VALUES (900);")},
+	})
+
+	_, err := migrate(t.Context(), conn, files, applyAll)
+	if err == nil || !strings.Contains(err.Error(), "migrations/900_two_statements.sql") {
+		t.Fatalf("migrate() error = %v, want one naming 900", err)
+	}
+	if slices.Contains(recorded(t, conn), 900) {
+		t.Error("a half-applied migration was recorded")
+	}
+}
+
+// A pending migration whose probe is present was applied by hand: apply
+// records it, verify asks to record it rather than to apply it again.
+func TestMigrateRecordsAPendingMigrationTheDatabaseHas(t *testing.T) {
+	conn := openMigrationConn(t)
+	mustExec(t, conn, "ALTER TABLE stations ADD COLUMN migrate_probe INT NULL")
+	presentBeforeTracking[900] = presenceProbe{table: "stations", column: "migrate_probe"}
+	t.Cleanup(func() { delete(presentBeforeTracking, 900) })
+	files := withExtra(t, fstest.MapFS{
+		"900_add_probe.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_probe INT NULL;")},
+	})
+
+	_, err := migrate(t.Context(), conn, files, verifyOnly)
+	if err == nil || !strings.Contains(err.Error(), "has migrations/900_add_probe.sql but does not record it") {
+		t.Fatalf("verify error = %v, want 900 to be recorded by hand", err)
+	}
+	if _, err := migrate(t.Context(), conn, files, applyAll); err != nil {
+		t.Fatalf("apply ran a migration the database has: %v", err)
+	}
+	if !slices.Contains(recorded(t, conn), 900) {
+		t.Error("900 was not recorded")
+	}
+}
+
+func TestMigratePlanChangesNothing(t *testing.T) {
+	conn := openMigrationConn(t)
+	dropAllTables(t, conn)
+
+	report, err := migrate(t.Context(), conn, migrations.Files, planOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report) != 1 || !strings.HasPrefix(report[0], "Would load migrations/001_complete_schema.sql") {
+		t.Errorf("report = %q, want the snapshot load", report)
+	}
+	if tables, err := baseTables(t.Context(), conn); err != nil || len(tables) > 0 {
+		t.Errorf("tables after a plan = %v (%v), want none", tables, err)
+	}
+
+	old, err := os.ReadFile("testdata/schema_at_021.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, conn, string(old))
+	files := withExtra(t, fstest.MapFS{"900_add.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_plan INT NULL;")}})
+	report, err = migrate(t.Context(), conn, files, planOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(report, "Would apply migrations/900_add.sql") || !strings.HasPrefix(report[0], "Would record migrations 001 to 021") {
+		t.Errorf("report = %q, want the baseline and 900", report)
+	}
+	if tables, err := baseTables(t.Context(), conn); err != nil || tables["schema_migrations"] {
+		t.Errorf("a plan created schema_migrations (%v)", err)
+	}
+}
+
+func TestMigrateStopsAtTheMigrationTimeout(t *testing.T) {
+	other := openMigrationConn(t)
+	if err := lockMigrations(t.Context(), other, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unlockMigrations(context.Background(), other) })
+	cfg := appConfig(t)
+	cfg.Database.MigrationTimeout = 2 * time.Second
+
+	start := time.Now()
+	err := Migrate(t.Context(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "did not finish within 2s (BABBEL_DB_MIGRATION_TIMEOUT)") {
+		t.Fatalf("Migrate() error = %v, want the timeout named", err)
+	}
+	if elapsed := time.Since(start); elapsed > 30*time.Second {
+		t.Errorf("Migrate() took %s, want it stopped by the timeout", elapsed)
 	}
 }

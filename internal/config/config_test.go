@@ -59,6 +59,29 @@ func TestValidateMaxOpenConns(t *testing.T) {
 	assertErrorContains(t, cfg.Validate(), "BABBEL_DB_MAX_OPEN_CONNS must be >= 1")
 }
 
+func TestValidateMigrationTimeout(t *testing.T) {
+	t.Parallel()
+	cfg := validTestConfig(t)
+	cfg.Database.MigrationTimeout = 0
+	assertErrorContains(t, cfg.Validate(), "BABBEL_DB_MIGRATION_TIMEOUT must be > 0")
+}
+
+func TestLoadDatabaseMigrationDefaults(t *testing.T) {
+	for _, name := range []string{"BABBEL_DB_AUTO_MIGRATE", "BABBEL_DB_MIGRATION_TIMEOUT"} {
+		t.Setenv(name, "") // Restores the variable after the test.
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Database.AutoMigrate || cfg.Database.MigrationTimeout != 30*time.Minute {
+		t.Fatalf("auto migrate/timeout = %v/%v, want true/30m", cfg.Database.AutoMigrate, cfg.Database.MigrationTimeout)
+	}
+}
+
 func TestLoadFixedAudioSettings(t *testing.T) {
 	t.Setenv("BABBEL_BULLETIN_RETENTION", "24h")
 
@@ -302,8 +325,9 @@ func testRunnablePath(t *testing.T) string {
 func validConfigWithAudioTools(ffmpegPath, ffprobePath string) *Config {
 	return &Config{
 		Database: DatabaseConfig{
-			Password:     "secret",
-			MaxOpenConns: 25,
+			Password:         "secret",
+			MaxOpenConns:     25,
+			MigrationTimeout: 30 * time.Minute,
 		},
 		Auth: AuthConfig{
 			Method:         AuthMethodLocal,

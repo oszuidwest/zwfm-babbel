@@ -108,15 +108,7 @@ func TestSnapshotIsUTF8MB4OnALatin1Database(t *testing.T) {
 // uses the application's DSN rather than BABBEL_TEST_DB_DSN's options.
 func openAppDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	parsed, err := mysql.ParseDSN(testutil.IntegrationDSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := NewGormDB(&config.Config{Database: config.DatabaseConfig{
-		Host: parsed.Addr, User: parsed.User, Password: parsed.Passwd, Database: parsed.DBName,
-		MaxOpenConns: 1, ConnMaxLifetime: time.Minute,
-		ConnectTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute,
-	}})
+	db, err := NewGormDB(appConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,4 +118,19 @@ func openAppDB(t *testing.T) *gorm.DB {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	return db
+}
+
+// appConfig points the application settings at the integration database.
+func appConfig(t *testing.T) *config.Config {
+	t.Helper()
+	parsed, err := mysql.ParseDSN(testutil.IntegrationDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &config.Config{Database: config.DatabaseConfig{
+		Host: parsed.Addr, User: parsed.User, Password: parsed.Passwd, Database: parsed.DBName,
+		MaxOpenConns: 1, ConnMaxLifetime: time.Minute,
+		ConnectTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute,
+		AutoMigrate: true, MigrationTimeout: 30 * time.Minute,
+	}}
 }

@@ -129,6 +129,9 @@ type DatabaseConfig struct {
 	// AutoMigrate applies missing migrations at startup. Without it, Babbel
 	// only checks that the database has them and refuses to start otherwise.
 	AutoMigrate bool `env:"AUTO_MIGRATE" envDefault:"true"`
+	// MigrationTimeout bounds the whole migration run at startup, lock wait
+	// included.
+	MigrationTimeout time.Duration `env:"MIGRATION_TIMEOUT" envDefault:"30m"`
 }
 
 // MaxPasswordBytes is the longest password bcrypt accepts.
@@ -336,6 +339,10 @@ func (c *Config) validateCore() error {
 
 	if c.Database.MaxOpenConns < 1 {
 		return fmt.Errorf("BABBEL_DB_MAX_OPEN_CONNS must be >= 1 (got %d)", c.Database.MaxOpenConns)
+	}
+
+	if c.Database.MigrationTimeout <= 0 {
+		return fmt.Errorf("BABBEL_DB_MIGRATION_TIMEOUT must be > 0 (got %s)", c.Database.MigrationTimeout)
 	}
 
 	if c.Database.Password == "" {
