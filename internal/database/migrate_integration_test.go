@@ -413,16 +413,16 @@ func TestMigratePlanChangesNothing(t *testing.T) {
 	}
 
 	mustExec(t, conn, schemaAt021SQL)
-	files := withExtra(t, fstest.MapFS{"900_add.sql": {Data: []byte("ALTER TABLE stations ADD COLUMN migrate_plan INT NULL;")}})
+	files := withExtra(t, fstest.MapFS{"900_drop_audit.sql": {Data: []byte("DROP TABLE audit_events;")}})
 	report, err = migrate(t.Context(), conn, files, planOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(report, "A start would apply migrations/900_add.sql") || !slices.Contains(report, "A start would load migrations/schema_migrations_baseline.sql to record migrations 001 to 021") {
+	if !slices.Contains(report, "A start would apply migrations/900_drop_audit.sql") || !slices.Contains(report, "A start would load migrations/schema_migrations_baseline.sql to record migrations 001 to 021") {
 		t.Errorf("report = %q, want the baseline and 900", report)
 	}
-	if tables, err := baseTables(t.Context(), conn); err != nil || hasTable(tables, "schema_migrations") {
-		t.Errorf("a plan created schema_migrations (%v)", err)
+	if tables, err := baseTables(t.Context(), conn); err != nil || hasTable(tables, "schema_migrations") || !hasTable(tables, "audit_events") {
+		t.Errorf("tables after preflight = %v (%v), want audit_events preserved and no schema_migrations", tables, err)
 	}
 }
 

@@ -205,7 +205,7 @@ docker compose pull babbel
 docker compose run --rm --no-deps babbel ./babbel -check-migrations
 ```
 
-A migration cannot be undone. Once a newer version has applied one, an older version that applies its own migrations does not start on that database, because it records a migration the older version does not have. To go back, restore the backup from before the update.
+A migration cannot be undone. Once a newer version has applied one, an older version that applies its own migrations does not start on that database, because it records a migration the older version does not have. To go back, restore the pre-update backup into an empty database before starting the older Babbel version.
 
 A second instance waits up to 1 minute for the lock. If the first is still migrating then, the second stops with an error; with a restart policy such as `restart: always` it starts again and waits once more, until the migration has finished.
 
