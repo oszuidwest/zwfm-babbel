@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -239,4 +240,37 @@ func (h *Handlers) UploadStationVoiceAudio(c *gin.Context) {
 	}
 
 	utils.CreatedWithMessage(c, "Jingle uploaded successfully")
+}
+
+// UploadStationVoiceSegment validates and converts a station-voice intro or
+// outro, sent in the form field named after segment.
+func (h *Handlers) UploadStationVoiceSegment(c *gin.Context, segment models.Segment) {
+	id, ok := utils.IDParam(c)
+	if !ok {
+		return
+	}
+
+	stationVoice, err := h.stationVoiceSvc.GetByID(c.Request.Context(), id)
+	if err != nil {
+		handleServiceError(c, err, "Station-voice relationship")
+		return
+	}
+
+	tempPath, cleanup, ok := utils.SaveAudioUpload(c, h.config.Audio.TempPath, string(segment),
+		fmt.Sprintf("station_%d_voice_%d_%s", stationVoice.StationID, stationVoice.VoiceID, segment))
+	if !ok {
+		return
+	}
+	defer deferCleanup(cleanup, string(segment)+" file")()
+
+	if err := h.stationVoiceSvc.ProcessSegment(c.Request.Context(), stationVoice, segment, tempPath); err != nil {
+		handleServiceError(c, err, "Station-voice "+string(segment))
+		return
+	}
+
+	if segment == models.SegmentIntro {
+		utils.CreatedWithMessage(c, "Intro uploaded successfully")
+	} else {
+		utils.CreatedWithMessage(c, "Outro uploaded successfully")
+	}
 }

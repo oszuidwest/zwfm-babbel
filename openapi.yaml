@@ -2869,6 +2869,14 @@ paths:
                         mix_point: 2.5
                         audio_file: "station_1_voice_1_jingle.wav"
                         audio_url: "/station-voices/1/audio"
+                        intro_file: "station_1_voice_1_intro.wav"
+                        intro_duration_seconds: 3.2
+                        intro_url: "/station-voices/1/intro"
+                        outro_file: "station_1_voice_1_outro.wav"
+                        outro_duration_seconds: 2.4
+                        outro_url: "/station-voices/1/outro"
+                        bed_loop: true
+                        bed_fade_out: 3.0
                         created_at: "2024-01-15T10:30:00Z"
                         updated_at: "2024-01-15T10:30:00Z"
                       - id: 2
@@ -2879,6 +2887,14 @@ paths:
                         mix_point: 3.0
                         audio_file: "station_1_voice_2_jingle.wav"
                         audio_url: "/station-voices/2/audio"
+                        intro_file: ""
+                        intro_duration_seconds: null
+                        intro_url: "/station-voices/2/intro"
+                        outro_file: ""
+                        outro_duration_seconds: null
+                        outro_url: "/station-voices/2/outro"
+                        bed_loop: false
+                        bed_fade_out: 0.0
                         created_at: "2024-01-16T14:20:00Z"
                         updated_at: "2024-01-16T14:20:00Z"
                     total: 2
@@ -3055,6 +3071,292 @@ paths:
         '504':
           $ref: '#/components/responses/GatewayTimeout'
 
+  /api/v1/station-voices/{id}/intro:
+    get:
+      operationId: getStationVoicesIdIntro
+      summary: Download station-voice intro
+      description: |
+        Streams the processed intro WAV file. The file is served with
+        byte-range support: `Range` requests return 206 Partial Content,
+        unsatisfiable ranges return 416, and conditional requests (e.g.
+        `If-Modified-Since`) can return 304 Not Modified. Returns 404 when the
+        station-voice has no intro.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/rangeHeader'
+        - $ref: '#/components/parameters/ifModifiedSinceHeader'
+      responses:
+        '200':
+          description: Intro audio file
+          headers:
+            Accept-Ranges:
+              $ref: '#/components/headers/AcceptRanges'
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '206':
+          $ref: '#/components/responses/AudioPartialContent'
+        '304':
+          $ref: '#/components/responses/AudioNotModified'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      operationId: postStationVoicesIdIntro
+      summary: Upload station-voice intro
+      description: |
+        Upload the spoken intro of a station-voice. Bulletins of this voice on
+        this station play it before the stories, with the station's
+        `pause_seconds` between it and the stories, over the jingle from its
+        mix point. Like story audio, it is converted to mono and normalized to
+        -16 LUFS. An upload replaces the existing intro. Accepts WAV, MP3, M4A,
+        AAC, OGG, FLAC, and Opus files.
+
+        Errors:
+        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
+        - 408: the upload did not complete within the time limit.
+        - 409 `stationvoice.pair_changed`: the station-voice moved to another
+          station or voice while the upload ran. Nothing is stored; upload the
+          intro again.
+        - 413: the file is larger than 100 MB.
+        - 422: the `intro` file is missing (`required`), has an unsupported
+          extension (`unsupported`), cannot be decoded as audio
+          (`undecodable_audio`), or is silent or below -50 LUFS
+          (`silent_audio`). The existing intro is kept.
+        - 500: the server could not store or process the file.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - intro
+              properties:
+                intro:
+                  type: string
+                  format: binary
+                  description: |
+                    Intro audio file (WAV, MP3, M4A, AAC, OGG, FLAC, or Opus).
+                    Maximum file size is 100 MB; larger uploads are rejected
+                    with 413 Payload Too Large.
+      responses:
+        '201':
+          description: Intro uploaded successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+                    example: "Intro uploaded successfully"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+    delete:
+      operationId: deleteStationVoicesIdIntro
+      summary: Remove station-voice intro
+      description: |
+        Removes the intro of a station-voice, so its bulletins play without
+        it. Succeeds when the station-voice has no intro.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Intro removed
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/station-voices/{id}/outro:
+    get:
+      operationId: getStationVoicesIdOutro
+      summary: Download station-voice outro
+      description: |
+        Streams the processed outro WAV file. The file is served with
+        byte-range support: `Range` requests return 206 Partial Content,
+        unsatisfiable ranges return 416, and conditional requests (e.g.
+        `If-Modified-Since`) can return 304 Not Modified. Returns 404 when the
+        station-voice has no outro.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/rangeHeader'
+        - $ref: '#/components/parameters/ifModifiedSinceHeader'
+      responses:
+        '200':
+          description: Outro audio file
+          headers:
+            Accept-Ranges:
+              $ref: '#/components/headers/AcceptRanges'
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '206':
+          $ref: '#/components/responses/AudioPartialContent'
+        '304':
+          $ref: '#/components/responses/AudioNotModified'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      operationId: postStationVoicesIdOutro
+      summary: Upload station-voice outro
+      description: |
+        Upload the spoken outro of a station-voice. Bulletins of this voice on
+        this station play it after the stories, with the station's
+        `pause_seconds` between it and the stories, over the jingle from its
+        mix point. Like story audio, it is converted to mono and normalized to
+        -16 LUFS. An upload replaces the existing outro. Accepts WAV, MP3, M4A,
+        AAC, OGG, FLAC, and Opus files.
+
+        Errors:
+        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
+        - 408: the upload did not complete within the time limit.
+        - 409 `stationvoice.pair_changed`: the station-voice moved to another
+          station or voice while the upload ran. Nothing is stored; upload the
+          outro again.
+        - 413: the file is larger than 100 MB.
+        - 422: the `outro` file is missing (`required`), has an unsupported
+          extension (`unsupported`), cannot be decoded as audio
+          (`undecodable_audio`), or is silent or below -50 LUFS
+          (`silent_audio`). The existing outro is kept.
+        - 500: the server could not store or process the file.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - outro
+              properties:
+                outro:
+                  type: string
+                  format: binary
+                  description: |
+                    Outro audio file (WAV, MP3, M4A, AAC, OGG, FLAC, or Opus).
+                    Maximum file size is 100 MB; larger uploads are rejected
+                    with 413 Payload Too Large.
+      responses:
+        '201':
+          description: Outro uploaded successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+                    example: "Outro uploaded successfully"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+    delete:
+      operationId: deleteStationVoicesIdOutro
+      summary: Remove station-voice outro
+      description: |
+        Removes the outro of a station-voice, so its bulletins play without
+        it. Succeeds when the station-voice has no outro.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Outro removed
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /api/v1/station-voices/{id}:
     get:
       operationId: getStationVoicesId
@@ -3092,8 +3394,9 @@ paths:
         Jingle audio file must be uploaded separately via POST /station-voices/{id}/audio.
 
         `station_id` and `voice_id` cannot change while the station-voice has a
-        jingle (409 `stationvoice.jingle_locked`); create a station-voice for the
-        new station and voice, upload its jingle, then delete this one. Sending
+        jingle, intro or outro (409 `stationvoice.jingle_locked`); create a
+        station-voice for the new station and voice, upload its audio, then
+        delete this one. Sending
         the current values is accepted. This check comes first, so such a change
         gets the 409 even when the new station or voice does not exist.
       tags:
@@ -4032,7 +4335,15 @@ components:
         - voice_id
         - audio_file
         - audio_url
+        - intro_file
+        - intro_duration_seconds
+        - intro_url
+        - outro_file
+        - outro_duration_seconds
+        - outro_url
         - mix_point
+        - bed_loop
+        - bed_fade_out
         - created_at
         - updated_at
       properties:
@@ -4056,11 +4367,46 @@ components:
         audio_url:
           type: string
           description: API URL to download the jingle audio file (always present, may return 404 if no file exists)
+        intro_file:
+          type: string
+          description: |
+            Filename of the spoken intro that plays before the stories (empty
+            string if none). Upload it with POST /station-voices/{id}/intro.
+        intro_duration_seconds:
+          type: [number, 'null']
+          format: float
+          description: Length of the intro in seconds; null if there is none
+        intro_url:
+          type: string
+          description: API URL to download the intro (always present, may return 404 if there is none)
+        outro_file:
+          type: string
+          description: |
+            Filename of the spoken outro that plays after the stories (empty
+            string if none). Upload it with POST /station-voices/{id}/outro.
+        outro_duration_seconds:
+          type: [number, 'null']
+          format: float
+          description: Length of the outro in seconds; null if there is none
+        outro_url:
+          type: string
+          description: API URL to download the outro (always present, may return 404 if there is none)
         mix_point:
           type: number
           format: float
           minimum: 0
           description: Time in seconds when voice should start over the jingle
+        bed_loop:
+          type: boolean
+          description: Whether the jingle repeats when it is shorter than the bulletin
+        bed_fade_out:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 30
+          description: |
+            Seconds the jingle plays on after the last spoken audio while it
+            fades out; 0 ends the bulletin with the spoken audio
         created_at:
           type: string
           format: date-time
@@ -4099,6 +4445,19 @@ components:
           maximum: 300
           default: 0.0
           description: Mix point in seconds (0-300) - when voice should start over the jingle
+        bed_loop:
+          type: boolean
+          default: false
+          description: Repeat the jingle when it is shorter than the bulletin
+        bed_fade_out:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 30
+          default: 0.0
+          description: |
+            Seconds (0-30) the jingle plays on after the last spoken audio while
+            it fades out; 0 ends the bulletin with the spoken audio
 
     StationVoiceUpdate:
       type: object
@@ -4120,25 +4479,38 @@ components:
             type: 'null'
           mix_point:
             type: 'null'
+          bed_loop:
+            type: 'null'
+          bed_fade_out:
+            type: 'null'
       properties:
         station_id:
           type: [integer, 'null']
           minimum: 1
           description: |
             New station ID (optional). Cannot change while the station-voice has a
-            jingle (409); sending the current value is accepted.
+            jingle, intro or outro (409); sending the current value is accepted.
         voice_id:
           type: [integer, 'null']
           minimum: 1
           description: |
             New voice ID (optional). Cannot change while the station-voice has a
-            jingle (409); sending the current value is accepted.
+            jingle, intro or outro (409); sending the current value is accepted.
         mix_point:
           type: [number, 'null']
           format: float
           minimum: 0
           maximum: 300
           description: Mix point in seconds (0-300)
+        bed_loop:
+          type: [boolean, 'null']
+          description: Repeat the jingle when it is shorter than the bulletin
+        bed_fade_out:
+          type: [number, 'null']
+          format: float
+          minimum: 0
+          maximum: 30
+          description: Seconds (0-30) the jingle plays on and fades out after the last spoken audio
 
     Story:
       type: object
@@ -4869,10 +5241,12 @@ components:
               upload file extension, or in `PATCH /stories/{id}` a story field
               other than `status` without a restore, or a soft delete with
               another field
-            - `silent_audio` - uploaded story audio is silent or below -50 LUFS; `field` is `audio`
+            - `silent_audio` - uploaded story audio or a station-voice intro or
+              outro is silent or below -50 LUFS; `field` is `audio`, `intro`
+              or `outro`
             - `undecodable_audio` - the uploaded file is not audio that FFmpeg
               can decode, such as a corrupt, empty or non-audio file; `field` is
-              `audio` or `jingle`
+              `audio`, `jingle`, `intro` or `outro`
           enum:
             - required
             - blank

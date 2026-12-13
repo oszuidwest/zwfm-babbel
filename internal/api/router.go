@@ -12,6 +12,7 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/audio"
 	"github.com/oszuidwest/zwfm-babbel/internal/auth"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/scheduler"
@@ -330,6 +331,30 @@ func registerStationVoiceRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 		})
 	})
 	protected.POST("/station-voices/:id/audio", perm(auth.ResourceVoices, auth.ActionWrite), extendUploadReadDeadline, h.UploadStationVoiceAudio)
+	protected.GET("/station-voices/:id/intro", perm(auth.ResourceVoices, auth.ActionRead), func(c *gin.Context) {
+		h.ServeAudio(c, handlers.AudioConfig{
+			TableName:  "station_voice_intros",
+			FilePrefix: "intro",
+		})
+	})
+	protected.POST("/station-voices/:id/intro", perm(auth.ResourceVoices, auth.ActionWrite), extendUploadReadDeadline, func(c *gin.Context) {
+		h.UploadStationVoiceSegment(c, models.SegmentIntro)
+	})
+	protected.DELETE("/station-voices/:id/intro", perm(auth.ResourceVoices, auth.ActionWrite), func(c *gin.Context) {
+		h.DeleteStationVoiceSegment(c, models.SegmentIntro)
+	})
+	protected.GET("/station-voices/:id/outro", perm(auth.ResourceVoices, auth.ActionRead), func(c *gin.Context) {
+		h.ServeAudio(c, handlers.AudioConfig{
+			TableName:  "station_voice_outros",
+			FilePrefix: "outro",
+		})
+	})
+	protected.POST("/station-voices/:id/outro", perm(auth.ResourceVoices, auth.ActionWrite), extendUploadReadDeadline, func(c *gin.Context) {
+		h.UploadStationVoiceSegment(c, models.SegmentOutro)
+	})
+	protected.DELETE("/station-voices/:id/outro", perm(auth.ResourceVoices, auth.ActionWrite), func(c *gin.Context) {
+		h.DeleteStationVoiceSegment(c, models.SegmentOutro)
+	})
 	protected.POST("/station-voices", perm(auth.ResourceVoices, auth.ActionWrite), h.CreateStationVoice)
 	protected.PUT("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionWrite), h.UpdateStationVoice)
 	protected.DELETE("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionWrite), h.DeleteStationVoice)

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
@@ -48,9 +49,11 @@ func (h *Handlers) CreateStationVoice(c *gin.Context) {
 	}
 
 	serviceReq := &services.CreateStationVoiceRequest{
-		StationID: *req.StationID,
-		VoiceID:   *req.VoiceID,
-		MixPoint:  req.MixPoint,
+		StationID:  *req.StationID,
+		VoiceID:    *req.VoiceID,
+		MixPoint:   req.MixPoint,
+		BedLoop:    req.BedLoop,
+		BedFadeOut: req.BedFadeOut,
 	}
 
 	stationVoice, err := h.stationVoiceSvc.Create(c.Request.Context(), serviceReq)
@@ -79,9 +82,11 @@ func (h *Handlers) UpdateStationVoice(c *gin.Context) {
 	}
 
 	serviceReq := &services.UpdateStationVoiceRequest{
-		StationID: req.StationID,
-		VoiceID:   req.VoiceID,
-		MixPoint:  req.MixPoint,
+		StationID:  req.StationID,
+		VoiceID:    req.VoiceID,
+		MixPoint:   req.MixPoint,
+		BedLoop:    req.BedLoop,
+		BedFadeOut: req.BedFadeOut,
 	}
 
 	updated, err := h.stationVoiceSvc.Update(c.Request.Context(), id, serviceReq)
@@ -93,8 +98,8 @@ func (h *Handlers) UpdateStationVoice(c *gin.Context) {
 	utils.Success(c, updated)
 }
 
-// DeleteStationVoice deletes a station-voice relationship and associated
-// jingle file.
+// DeleteStationVoice deletes a station-voice relationship and its jingle,
+// intro and outro files.
 func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
@@ -102,6 +107,21 @@ func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 	}
 
 	if err := h.stationVoiceSvc.Delete(c.Request.Context(), id); err != nil {
+		handleServiceError(c, err, "Station-voice relationship")
+		return
+	}
+
+	utils.NoContent(c)
+}
+
+// DeleteStationVoiceSegment removes the intro or outro of a station-voice.
+func (h *Handlers) DeleteStationVoiceSegment(c *gin.Context, segment models.Segment) {
+	id, ok := utils.IDParam(c)
+	if !ok {
+		return
+	}
+
+	if err := h.stationVoiceSvc.DeleteSegment(c.Request.Context(), id, segment); err != nil {
 		handleServiceError(c, err, "Station-voice relationship")
 		return
 	}
