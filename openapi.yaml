@@ -2234,6 +2234,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     delete:
       operationId: deleteUsersId
       summary: Delete user
@@ -2261,6 +2263,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     patch:
       operationId: patchUsersId
       summary: Update user state  
@@ -2316,6 +2320,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/bulletins:
     get:
       operationId: getBulletins
@@ -3019,6 +3025,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '504':
           $ref: '#/components/responses/GatewayTimeout'
 
@@ -3121,6 +3129,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '504':
           $ref: '#/components/responses/GatewayTimeout'
     delete:
@@ -3146,6 +3156,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/station-voices/{id}/outro:
     get:
@@ -3246,6 +3258,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '504':
           $ref: '#/components/responses/GatewayTimeout'
     delete:
@@ -3271,6 +3285,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/station-voices/{id}:
     get:
@@ -3351,6 +3367,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     delete:
       operationId: deleteStationVoicesId
       summary: Delete station-voice relationship
@@ -3371,6 +3389,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
 components:
   securitySchemes:
@@ -5061,6 +5081,7 @@ components:
           (503 when ElevenLabs rejects the API credentials)
         - `audio.processing_failed` - 500 FFmpeg processing error
         - `internal.database_error` - 500 unexpected database error
+        - `internal.database_busy` - 503 deadlock or lock wait timeout; check the current state, then try again
         - `internal.timeout` - 504 operation timed out
       required:
         - type
@@ -5787,6 +5808,16 @@ components:
                 instance: "/api/v1/stories/1/tts"
                 code: "tts.upstream_failed"
                 hint: "Check the ElevenLabs API key and account access"
+            database_busy:
+              summary: A deadlock or lock wait timeout in the database
+              value:
+                type: "https://babbel.api/problems/internal.database_busy"
+                title: "Service Unavailable"
+                status: 503
+                detail: "The database is busy"
+                instance: "/api/v1/station-voices/1"
+                code: "internal.database_busy"
+                hint: "Check the current state, then try again"
     UnprocessableEntity:
       description: |
         The request is well-formed, but the API rejects one or more values.

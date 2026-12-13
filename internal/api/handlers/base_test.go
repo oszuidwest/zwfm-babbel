@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-sql-driver/mysql"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
@@ -267,14 +268,6 @@ func TestHandleServiceError_QueryShapeErrors(t *testing.T) {
 	}
 }
 
-// Each error class logs one record at its own level: client errors at Debug
-// (invalid list queries from every check, also when wrapped), operational
-// signals at Warn and server failures at Error. Mapped records carry their
-// error_type, resource and any cause; query records carry the route and field
-// errors. A client that went away logs at Debug; the same canceled query on a
-// live or expired request context, and any other database error after a
-// disconnect, are database failures. Only database and unhandled errors alert
-// from here; the services alert for operational signals.
 func TestErrorLogLevelsByClass(t *testing.T) {
 	serviceError := func(err error) func(*gin.Context) {
 		return func(c *gin.Context) { handleServiceError(c, err, "Story") }
@@ -283,6 +276,8 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 		repository.ParseDBError(fmt.Errorf("query: %w", context.Canceled)))
 	// Driver text names the key or constraint for the log.
 	duplicateKey := repository.ParseDBError(errors.New("Duplicate entry 'Zuid' for key 'stations.name'"))
+	deadlock := &mysql.MySQLError{Number: 1213, Message: "Deadlock found"}
+	lockWait := &mysql.MySQLError{Number: 1205, Message: "Lock wait timeout exceeded"}
 	blockedDelete := repository.ParseDBError(errors.New("Cannot delete or update a parent row: a foreign key constraint fails (`babbel`.`stories`)"))
 	// endRequest ends the request context with end before it maps err.
 	endRequest := func(end func(context.Context) (context.Context, context.CancelFunc), err error) func(*gin.Context) {
@@ -390,6 +385,16 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 			name:       "no stories for bulletin",
 			respond:    serviceError(apperrors.NoStories(3)),
 			wantStatus: http.StatusConflict, wantLevel: "WARN", wantType: "no_stories",
+		},
+		{
+			name:       "deadlock in a database error",
+			respond:    serviceError(apperrors.Database("Story", "update", fmt.Errorf("commit: %w", deadlock))),
+			wantStatus: http.StatusServiceUnavailable, wantLevel: "WARN", wantType: "database_busy", wantCause: deadlock.Error(),
+		},
+		{
+			name:       "lock wait timeout outside a database error",
+			respond:    serviceError(fmt.Errorf("insert audit event: %w", lockWait)),
+			wantStatus: http.StatusServiceUnavailable, wantLevel: "WARN", wantType: "database_busy", wantCause: lockWait.Error(),
 		},
 		// Server failures.
 		{
@@ -551,6 +556,12 @@ func TestHandleServiceError_ContractStatuses(t *testing.T) {
 			err:        apperrors.NoStories(3),
 			wantStatus: http.StatusConflict,
 			wantCode:   apperrors.CodeBulletinNoStories,
+		},
+		{
+			name:       "lock contention",
+			err:        &mysql.MySQLError{Number: 1213},
+			wantStatus: http.StatusServiceUnavailable,
+			wantCode:   "internal.database_busy",
 		},
 	}
 	for _, tt := range tests {

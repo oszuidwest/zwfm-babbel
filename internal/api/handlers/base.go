@@ -2,6 +2,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-sql-driver/mysql"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/auth"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
@@ -333,36 +335,32 @@ func handleAvailabilityError(c *gin.Context, err error) bool {
 	}
 
 	if upstream, ok := errors.AsType[*apperrors.UpstreamError](err); ok {
-		status := upstream.Status
-		if status == 0 {
-			status = http.StatusBadGateway
-		}
-		hint := upstream.Hint
-		if hint == "" {
-			hint = "Please try again later"
-		}
 		logErrorWithCause(upstream.Resource, "upstream_failed", err, upstream.Unwrap())
 		utils.ProblemExtended(
 			c,
-			status,
+			cmp.Or(upstream.Status, http.StatusBadGateway),
 			upstream.Error(),
 			strings.ToLower(upstream.Resource)+".upstream_failed",
-			hint,
+			cmp.Or(upstream.Hint, "Please try again later"),
 		)
+		return true
+	}
+
+	// ER_LOCK_DEADLOCK (1213) and ER_LOCK_WAIT_TIMEOUT (1205) skip route alerts.
+	if mysqlErr, ok := errors.AsType[*mysql.MySQLError](err); ok && (mysqlErr.Number == 1213 || mysqlErr.Number == 1205) {
+		logErrorWithCause("database", "database_busy", err, mysqlErr)
+		utils.ProblemExtended(c, http.StatusServiceUnavailable,
+			"The database is busy", "internal.database_busy", "Check the current state, then try again")
 		return true
 	}
 
 	if ni, ok := errors.AsType[*apperrors.NotInitializedError](err); ok {
 		logErrorWithCause(ni.Resource, "not_initialized", err, ni.Unwrap())
-		code := strings.ToLower(ni.Resource) + ".not_initialized"
-		if ni.Code != "" {
-			code = ni.Code
-		}
 		utils.ProblemExtended(
 			c,
 			http.StatusServiceUnavailable,
 			ni.Error(),
-			code,
+			cmp.Or(ni.Code, strings.ToLower(ni.Resource)+".not_initialized"),
 			ni.Hint,
 		)
 		return true
@@ -412,10 +410,8 @@ func errorLevel(errorType string) slog.Level {
 		// Client errors and disconnects: the response tells the client what
 		// to fix, or nobody reads it, and the access log records the status.
 		return slog.LevelDebug
-	case "rate_limited", "upstream_failed", "no_stories":
-		// Operational signals: ElevenLabs quota, credentials or failures, and
-		// stations without stories. An operator may need to act, and the
-		// services that return these errors send the alerts.
+	case "rate_limited", "upstream_failed", "no_stories", "database_busy":
+		// Operational signals: repeated occurrences may need operator attention.
 		return slog.LevelWarn
 	default:
 		// Server failures (database_error, audio_failed, and not_initialized
