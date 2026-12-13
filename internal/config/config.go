@@ -126,6 +126,9 @@ type DatabaseConfig struct {
 	ConnectTimeout  time.Duration
 	ReadTimeout     time.Duration
 	WriteTimeout    time.Duration
+	// AutoMigrate applies missing migrations at startup. Without it, Babbel
+	// only checks that the database has them and refuses to start otherwise.
+	AutoMigrate bool `env:"AUTO_MIGRATE" envDefault:"true"`
 }
 
 // MaxPasswordBytes is the longest password bcrypt accepts.

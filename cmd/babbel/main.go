@@ -67,6 +67,11 @@ func run() error {
 		logger.Warn("E-mail notifications are not configured; operational failures will only be logged")
 	}
 
+	if err := database.Migrate(context.Background(), cfg); err != nil {
+		notifyCritical(alerts, "startup:migrations", "Babbel database migration failed", err)
+		return fmt.Errorf("migrate database: %w", err)
+	}
+
 	db, err := database.NewGormDB(cfg)
 	if err != nil {
 		notifyCritical(alerts, "startup:database", "Babbel database startup failed", err)
