@@ -204,8 +204,12 @@ func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
 	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &voices[1].ID}); err != nil {
 		t.Fatalf("Update() voice without audio = %v, want success", err)
 	}
-	if err := db.Model(&story).Update("audio_file", "story.wav").Error; err != nil {
+	// A story with audio but no voice may get its first voice.
+	if err := db.Model(&story).Updates(map[string]any{"audio_file": "story.wav", "voice_id": nil}).Error; err != nil {
 		t.Fatal(err)
+	}
+	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &voices[1].ID}); err != nil {
+		t.Fatalf("Update() first voice of a story with audio = %v, want success", err)
 	}
 
 	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &voices[1].ID}); err != nil {

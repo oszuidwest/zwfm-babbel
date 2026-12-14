@@ -131,15 +131,16 @@ func (r *StoryRepository) classifyWriteError(ctx context.Context, id int64, err 
 	return err
 }
 
-// Update applies non-nil story fields. A voice change on a story with audio
-// returns ErrStoryHasAudio, because that audio was made in the old voice.
+// Update applies non-nil story fields. Changing the voice of a story with audio
+// returns ErrStoryHasAudio, because that audio was made in the old voice. A
+// story with audio but no voice can be given one.
 func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) error {
 	updateMap := BuildUpdateMap(u)
 	if len(updateMap) == 0 {
 		return nil
 	}
 	return r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, func(ctx context.Context, before *storyAuditRow) error {
-		voiceChanges := u.VoiceID != nil && (before.VoiceID == nil || *before.VoiceID != *u.VoiceID)
+		voiceChanges := u.VoiceID != nil && before.VoiceID != nil && *before.VoiceID != *u.VoiceID
 		if voiceChanges && before.DeletedAt == nil && before.AudioFile != nil && *before.AudioFile != "" {
 			return ErrStoryHasAudio
 		}

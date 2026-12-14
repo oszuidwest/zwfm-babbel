@@ -1804,7 +1804,8 @@ paths:
         A story with audio keeps its voice: a different `voice_id` fails with
         409 (`story.voice_locked`) and nothing changes. To change it, upload new
         audio with `voice_id`, or regenerate TTS with `voice_id` and
-        `force=true`. The same `voice_id` is accepted.
+        `force=true`. The same `voice_id` is accepted, and a story with audio
+        but no voice can be given one.
       tags:
         - Stories
       parameters:
