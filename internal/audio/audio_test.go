@@ -171,17 +171,17 @@ func TestService_CreateBulletinNormalizesLoudness(t *testing.T) {
 	station := &models.Station{ID: 1, PauseSeconds: 0.5}
 	voiceID := int64(1)
 	stories := []repository.BulletinStoryData{
-		{Story: models.Story{ID: 1}},
-		{Story: models.Story{ID: 2}},
+		{ID: 1},
+		{ID: 2},
 	}
 
 	tests := []struct {
 		name       string
 		source     string
-		jingle     JingleContext
+		jingle     repository.BulletinMix
 		wantSilent bool
 	}{
-		{name: "voice over jingle", source: "sine=frequency=1000:duration=2", jingle: JingleContext{VoiceID: &voiceID, MixPoint: 1}},
+		{name: "voice over jingle", source: "sine=frequency=1000:duration=2", jingle: repository.BulletinMix{VoiceID: &voiceID, MixPoint: 1}},
 		{name: "silence without jingle", source: "anullsrc=r=48000:cl=mono:d=2", wantSilent: true},
 	}
 	for _, tt := range tests {

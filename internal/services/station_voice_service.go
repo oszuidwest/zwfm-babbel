@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -81,12 +82,8 @@ func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.S
 			return err
 		}
 
-		taken, err := s.stationVoiceRepo.IsCombinationTaken(txCtx, stationVoice.StationID, stationVoice.VoiceID, nil)
-		if err != nil {
-			return apperrors.TranslateRepoError("StationVoice", apperrors.OpQuery, err)
-		}
-		if taken {
-			return apperrors.Duplicate("StationVoice", "station_id/voice_id", fmt.Sprintf("%d/%d", stationVoice.StationID, stationVoice.VoiceID))
+		if err := s.checkUniquePair(txCtx, stationVoice.StationID, stationVoice.VoiceID, nil); err != nil {
+			return err
 		}
 
 		if err := s.stationVoiceRepo.Create(txCtx, stationVoice); err != nil {
@@ -112,14 +109,9 @@ func (s *StationVoiceService) Update(ctx context.Context, id int64, req *reposit
 		if err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
 		}
-		// No pair change can succeed on this row, so report that before
-		// validating the new pair.
-		if hasAudio(current) && changesPair(current, req) {
-			return apperrors.Conflict("stationvoice.jingle_locked",
-				"station_id and voice_id cannot change while the station-voice has a jingle, intro or outro",
-				"Create a station-voice for the new station and voice, upload its audio, then delete this one")
-		}
-		if err := s.validateUpdateRequest(txCtx, id, current, req); err != nil {
+		stationID := *cmp.Or(req.StationID, &current.StationID)
+		voiceID := *cmp.Or(req.VoiceID, &current.VoiceID)
+		if err := s.validatePair(txCtx, current, stationID, voiceID); err != nil {
 			return err
 		}
 		if err := s.stationVoiceRepo.Update(txCtx, id, req); err != nil {
@@ -139,42 +131,36 @@ func hasAudio(stationVoice *models.StationVoice) bool {
 	return stationVoice.AudioFile != "" || stationVoice.IntroFile != "" || stationVoice.OutroFile != ""
 }
 
-// changesPair reports whether req moves stationVoice to another station or voice.
-func changesPair(stationVoice *models.StationVoice, req *repository.StationVoiceUpdate) bool {
-	return (req.StationID != nil && *req.StationID != stationVoice.StationID) ||
-		(req.VoiceID != nil && *req.VoiceID != stationVoice.VoiceID)
+// validatePair checks the final station/voice pair against the locked row.
+func (s *StationVoiceService) validatePair(ctx context.Context, current *models.StationVoice, stationID, voiceID int64) error {
+	if stationID == current.StationID && voiceID == current.VoiceID {
+		return nil
+	}
+	if hasAudio(current) {
+		return apperrors.Conflict("stationvoice.jingle_locked",
+			"station_id and voice_id cannot change while the station-voice has a jingle, intro or outro",
+			"Create a station-voice for the new station and voice, upload its audio, then delete this one")
+	}
+	if stationID != current.StationID {
+		if err := requireReference(ctx, s.stationRepo.Exists, "StationVoice", "station_id", stationID); err != nil {
+			return err
+		}
+	}
+	if voiceID != current.VoiceID {
+		if err := requireReference(ctx, s.voiceRepo.Exists, "StationVoice", "voice_id", voiceID); err != nil {
+			return err
+		}
+	}
+	return s.checkUniquePair(ctx, stationID, voiceID, &current.ID)
 }
 
-// validateUpdateRequest checks that changed parents exist and that the final
-// station/voice pair stays unique. Binding enforces ID and mix_point ranges.
-func (s *StationVoiceService) validateUpdateRequest(ctx context.Context, id int64, current *models.StationVoice, req *repository.StationVoiceUpdate) error {
-	if req.StationID != nil {
-		if err := requireReference(ctx, s.stationRepo.Exists, "StationVoice", "station_id", *req.StationID); err != nil {
-			return err
-		}
+func (s *StationVoiceService) checkUniquePair(ctx context.Context, stationID, voiceID int64, excludeID *int64) error {
+	taken, err := s.stationVoiceRepo.IsCombinationTaken(ctx, stationID, voiceID, excludeID)
+	if err != nil {
+		return apperrors.TranslateRepoError("StationVoice", apperrors.OpQuery, err)
 	}
-	if req.VoiceID != nil {
-		if err := requireReference(ctx, s.voiceRepo.Exists, "StationVoice", "voice_id", *req.VoiceID); err != nil {
-			return err
-		}
-	}
-
-	if req.StationID != nil || req.VoiceID != nil {
-		finalStationID := current.StationID
-		finalVoiceID := current.VoiceID
-		if req.StationID != nil {
-			finalStationID = *req.StationID
-		}
-		if req.VoiceID != nil {
-			finalVoiceID = *req.VoiceID
-		}
-		taken, err := s.stationVoiceRepo.IsCombinationTaken(ctx, finalStationID, finalVoiceID, &id)
-		if err != nil {
-			return apperrors.TranslateRepoError("StationVoice", apperrors.OpQuery, err)
-		}
-		if taken {
-			return apperrors.Duplicate("StationVoice", "station_id/voice_id", fmt.Sprintf("%d/%d", finalStationID, finalVoiceID))
-		}
+	if taken {
+		return apperrors.Duplicate("StationVoice", "station_id/voice_id", fmt.Sprintf("%d/%d", stationID, voiceID))
 	}
 	return nil
 }

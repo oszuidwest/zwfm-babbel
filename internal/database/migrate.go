@@ -111,19 +111,12 @@ func applySteps(ctx context.Context, conn *sql.Conn, pending []migration) error 
 			[]string{createLedger, fmt.Sprintf("INSERT INTO schema_migrations (version) VALUES (%d)", -step.version)},
 			step.statements,
 			[]string{fmt.Sprintf("UPDATE schema_migrations SET version = %d, applied_at = CURRENT_TIMESTAMP WHERE version = %d", step.version, -step.version)})
-		if err := execStatements(ctx, conn, statements, step.version); err != nil {
-			return fmt.Errorf("%w; later migrations were not applied", err)
+		for _, statement := range statements {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("apply migration %d: %w; later migrations were not applied", step.version, err)
+			}
 		}
 		logger.Info("Applied database migration", "version", step.version)
-	}
-	return nil
-}
-
-func execStatements(ctx context.Context, conn *sql.Conn, statements []string, version int) error {
-	for _, statement := range statements {
-		if _, err := conn.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("apply migration %d: %w", version, err)
-		}
 	}
 	return nil
 }

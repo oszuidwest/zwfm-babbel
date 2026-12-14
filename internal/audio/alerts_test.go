@@ -10,6 +10,7 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/notify"
+	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
 
@@ -33,7 +34,7 @@ func TestStationVoiceFilesAlertsAndResolvesPerStation(t *testing.T) {
 	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}}, alerts)
 	missingVoiceID, availableVoiceID := int64(9), int64(10)
 
-	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, JingleContext{VoiceID: &missingVoiceID})
+	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &missingVoiceID})
 	if _, filters := addJingleMix(nil, nil, bed, 1, bedShape{}); len(filters) != 1 || filters[0] != "[messages]anull[mixed]" {
 		t.Fatalf("filters = %v", filters)
 	}
@@ -42,7 +43,7 @@ func TestStationVoiceFilesAlertsAndResolvesPerStation(t *testing.T) {
 	}
 	writeAudioStub(t, utils.StationVoicePath(service.config, 3, availableVoiceID, models.PartJingle), 1)
 	alerts.resolved = nil
-	service.stationVoiceFiles(t.Context(), 3, JingleContext{VoiceID: &availableVoiceID})
+	service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &availableVoiceID})
 
 	if len(alerts.resolved) == 0 || alerts.resolved[0] != alerts.events[0].Key {
 		t.Fatalf("resolved = %v, want the station's jingle alert", alerts.resolved)
@@ -53,7 +54,7 @@ func TestStationVoiceFilesAlertsWithoutVoice(t *testing.T) {
 	alerts := &alertRecorder{}
 	service := NewService(&config.Config{}, alerts)
 
-	bed, intro, outro := service.stationVoiceFiles(t.Context(), 3, JingleContext{Intro: true, Outro: true})
+	bed, intro, outro := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{IntroFile: "intro.wav", OutroFile: "outro.wav"})
 	if bed != "" || intro != "" || outro != "" {
 		t.Fatalf("files = %q, %q, %q, want none without a voice", bed, intro, outro)
 	}
@@ -72,7 +73,7 @@ func TestStationVoiceFilesRejectsNonRegularJingle(t *testing.T) {
 		t.Fatalf("create jingle directory: %v", err)
 	}
 
-	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, JingleContext{VoiceID: &voiceID})
+	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &voiceID})
 
 	if bed != "" {
 		t.Fatalf("bed = %q, want no jingle", bed)

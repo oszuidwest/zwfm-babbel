@@ -16,9 +16,15 @@ func versionsOf(list []migration) []int {
 	return versions
 }
 
-// Versions count up from 1 without a gap or a repeat, so a step that is
-// added in the wrong place fails here rather than in production.
-func TestMigrationsFollowOn(t *testing.T) {
+// A shipped step must stay present and unchanged. Append its digest here when it ships.
+func TestMigrations(t *testing.T) {
+	shipped := []string{
+		"81d15f889d5d14bb9997b554d63d845c96d258f7c4d157219ace0e9ec783599b",
+		"2c5bf5ad2d8f51d5e32ddf051215298fd29f0145605ba324edb59f9e4b1348c9",
+	}
+	if len(migrations) < len(shipped) {
+		t.Fatalf("have %d migrations, want at least %d shipped steps", len(migrations), len(shipped))
+	}
 	for i, step := range migrations {
 		if want := i + 1; step.version != want {
 			t.Errorf("migrations[%d] has version %d, want %d", i, step.version, want)
@@ -26,20 +32,11 @@ func TestMigrationsFollowOn(t *testing.T) {
 		if len(step.statements) == 0 {
 			t.Errorf("migration %d has no statements", step.version)
 		}
-	}
-}
-
-// A step that has shipped never changes, as databases already have it. Add the
-// digest of a step here when it ships.
-func TestShippedMigrationsAreUnchanged(t *testing.T) {
-	shipped := map[int]string{
-		1: "81d15f889d5d14bb9997b554d63d845c96d258f7c4d157219ace0e9ec783599b",
-		2: "2c5bf5ad2d8f51d5e32ddf051215298fd29f0145605ba324edb59f9e4b1348c9",
-	}
-	for _, step := range migrations {
-		got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(step.statements, ";\n"))))
-		if want, ok := shipped[step.version]; ok && got != want {
-			t.Errorf("migration %d has digest %s, want %s: it shipped and must not change", step.version, got, want)
+		if i < len(shipped) {
+			got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(step.statements, ";\n"))))
+			if got != shipped[i] {
+				t.Errorf("migration %d has digest %s, want %s: it shipped and must not change", step.version, got, shipped[i])
+			}
 		}
 	}
 }

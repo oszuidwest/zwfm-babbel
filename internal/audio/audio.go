@@ -103,17 +103,6 @@ func (l loudnormStats) tooQuiet() bool {
 	return l.Integrated < minStoryLoudnessLUFS
 }
 
-// JingleContext keeps the jingle, mix point and the station-voice's spoken
-// segments stable across story shuffling. Intro and Outro report whether the
-// station-voice has them; the bed options are those of models.StationVoice.
-type JingleContext struct {
-	VoiceID      *int64
-	MixPoint     float64
-	Intro, Outro bool
-	BedLoop      bool
-	BedFadeOut   float64
-}
-
 // bulletinSampleRate is the sample rate of converted jingles and of the
 // bulletin, which aloop counts its loop in.
 const bulletinSampleRate = 48000
@@ -408,7 +397,7 @@ func (s *Service) CreateBulletin(
 	ctx context.Context,
 	station *models.Station,
 	stories []repository.BulletinStoryData,
-	jingle JingleContext,
+	jingle repository.BulletinMix,
 	outputPath string,
 ) (float64, error) {
 	if len(stories) == 0 {
@@ -445,7 +434,7 @@ func (s *Service) buildBulletinMix(
 	ctx context.Context,
 	station *models.Station,
 	stories []repository.BulletinStoryData,
-	jingle JingleContext,
+	jingle repository.BulletinMix,
 ) ([]string, []string, error) {
 	bedPath, introPath, outroPath := s.stationVoiceFiles(ctx, station.ID, jingle)
 	paths := make([]string, 0, len(stories)+2)
@@ -501,7 +490,7 @@ func (s *Service) buildBulletinMix(
 // the bulletin plays, empty for each it plays without. A part the
 // station-voice has but whose file is not a readable regular file raises an
 // alert; a readable file or an unset segment resolves it.
-func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle JingleContext) (bed, intro, outro string) {
+func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle repository.BulletinMix) (bed, intro, outro string) {
 	if jingle.VoiceID == nil {
 		logger.Debug("No voice ID in jingle context, generating bulletin without bed")
 		s.alerts.Alert(ctx, notify.Event{
@@ -536,7 +525,7 @@ func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle
 		return path
 	}
 
-	return usable(models.PartJingle, true), usable(models.PartIntro, jingle.Intro), usable(models.PartOutro, jingle.Outro)
+	return usable(models.PartJingle, true), usable(models.PartIntro, jingle.IntroFile != ""), usable(models.PartOutro, jingle.OutroFile != "")
 }
 
 // bedShape is how a looping or fading jingle plays under the spoken audio.
@@ -560,7 +549,7 @@ type bedShape struct {
 // is nothing to shape.
 func (s *Service) shapeBed(
 	ctx context.Context,
-	jingle JingleContext,
+	jingle repository.BulletinMix,
 	bedPath string,
 	paths []string,
 	pauseMs, mixMs int,

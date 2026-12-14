@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -226,10 +225,7 @@ func TestMigrateWaitsForAnotherInstance(t *testing.T) {
 	}
 }
 
-// autoIncrement is the counter SHOW CREATE TABLE shows, which data moves.
-var autoIncrement = regexp.MustCompile(` AUTO_INCREMENT=\d+`)
-
-// schemaSignature is SHOW CREATE TABLE of every table, without the counter.
+// schemaSignature is SHOW CREATE TABLE of every table.
 func schemaSignature(t *testing.T, conn *sql.Conn) map[string]bool {
 	t.Helper()
 	tables, err := databaseTables(t.Context(), conn)
@@ -242,7 +238,7 @@ func schemaSignature(t *testing.T, conn *sql.Conn) map[string]bool {
 		if err := conn.QueryRowContext(t.Context(), "SHOW CREATE TABLE `"+table+"`").Scan(&name, &create); err != nil {
 			t.Fatal(err)
 		}
-		signature[autoIncrement.ReplaceAllString(create, "")] = true
+		signature[create] = true
 	}
 	return signature
 }
