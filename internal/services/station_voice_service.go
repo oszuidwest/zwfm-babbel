@@ -182,9 +182,11 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 // locked pair are removed even when the row recorded none, because an upload
 // whose commit failed can leave one published. The files are removed before
 // commit, while the uncommitted delete still blocks a replacement for the same
-// pair, so the cleanup cannot remove the replacement's audio. A file that
-// cannot be removed rolls the delete back, so a recreated pair never picks up
-// stale audio; files removed before it stay removed. A failed commit can keep
+// pair, so the cleanup cannot remove the replacement's audio. A jingle that
+// cannot be removed rolls the delete back, so a recreated pair never plays a
+// stale jingle; it is removed first, so the row keeps all its files. An intro
+// or outro that cannot be removed is logged and left behind: a recreated pair
+// plays one only after recording its own upload. A failed commit can keep
 // the row without its audio; bulletins then play without it until a new
 // upload. The transaction ignores request cancellation, so a client that
 // disconnects after the files are removed cannot roll the delete back;
@@ -225,7 +227,11 @@ func (s *StationVoiceService) removeAudio(ctx context.Context, id int64, op appe
 				logger.Info("Removed station-voice audio file", "part", part, "station_voice_id", stationVoice.ID,
 					"station_id", stationVoice.StationID, "voice_id", stationVoice.VoiceID)
 			} else if !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("remove %s %s of station-voice %d: %w", part, path, stationVoice.ID, err)
+				err = fmt.Errorf("remove %s %s of station-voice %d: %w", part, path, stationVoice.ID, err)
+				if part == models.PartJingle {
+					return err
+				}
+				logger.Error("Failed to remove station-voice audio file; delete continues", "error", err)
 			}
 		}
 		return nil
