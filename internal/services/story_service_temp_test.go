@@ -38,7 +38,7 @@ func TestGeneratedSpeechUsesOwnedTempDirectory(t *testing.T) {
 		}
 		return stop
 	})
-	if err := service.GenerateTTS(t.Context(), 99, true, nil); !errors.Is(err, stop) || !observed {
+	if err := service.GenerateTTS(t.Context(), 99, true, nil, nil); !errors.Is(err, stop) || !observed {
 		t.Fatalf("GenerateTTS = %v, observed = %v", err, observed)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {

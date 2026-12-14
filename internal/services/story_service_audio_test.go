@@ -48,10 +48,10 @@ func TestStoryService_RejectsSilenceAndKeepsExistingAudio(t *testing.T) {
 		run  func(ctx context.Context, s *StoryService, storyID int64) error
 	}{
 		{"upload", func(ctx context.Context, s *StoryService, storyID int64) error {
-			return s.ProcessAudio(ctx, storyID, inputPath, nil)
+			return s.ProcessAudio(ctx, storyID, inputPath, nil, nil)
 		}},
 		{"forced TTS", func(ctx context.Context, s *StoryService, storyID int64) error {
-			return s.GenerateTTS(ctx, storyID, true, nil)
+			return s.GenerateTTS(ctx, storyID, true, nil, nil)
 		}},
 	}
 	for _, tt := range tests {
@@ -128,7 +128,7 @@ func TestUploadsRejectUndecodableAudioAndKeepExistingFiles(t *testing.T) {
 				service := newGenerateTTSTestService(story, &models.TTSSettings{}, nil, nil)
 				service.config = cfg
 				service.audioSvc = audio.NewService(cfg, nil)
-				return service.ProcessAudio(ctx, story.ID, inputPath, nil)
+				return service.ProcessAudio(ctx, story.ID, inputPath, nil, nil)
 			},
 		},
 		{
@@ -259,29 +259,19 @@ func (acceptingAudioRepository) UpdateAudio(context.Context, int64, repository.S
 	return nil
 }
 
-// storyLookupRepository returns story from GetByIDForWrite.
-type storyLookupRepository struct {
-	storyRepository
-	story *models.Story
-}
-
-func (r storyLookupRepository) GetByIDForWrite(context.Context, int64) (*models.Story, error) {
-	return r.story, nil
-}
-
 func TestStoryService_CheckAudioUpload(t *testing.T) {
 	t.Parallel()
+	story := &models.Story{VoiceID: new(int64(1))}
+	service := &StoryService{storyRepo: &fakeStoryRepository{story: story}}
 
-	voiceID := int64(1)
-	if err := (&StoryService{storyRepo: storyLookupRepository{story: &models.Story{VoiceID: &voiceID}}}).
-		CheckAudioUpload(t.Context(), 1); err != nil {
-		t.Fatalf("story with a voice: %v", err)
+	got, err := service.CheckAudioUpload(t.Context(), 1, nil)
+	if err != nil || got == nil || *got != 1 {
+		t.Fatalf("story with a voice: %v, %v", got, err)
 	}
 
-	err := (&StoryService{storyRepo: storyLookupRepository{story: &models.Story{}}}).CheckAudioUpload(t.Context(), 1)
-	if appErr, ok := errors.AsType[*apperrors.ConflictError](err); !ok || appErr.Code != "story.no_voice" {
-		t.Fatalf("story without a voice: got %v, want conflict story.no_voice", err)
-	}
+	story.VoiceID = nil
+	_, err = service.CheckAudioUpload(t.Context(), 1, nil)
+	assertConflict(t, err, "story.no_voice")
 }
 
 func TestStoryService_PublishAudioReportsTransactionFailuresAsDatabaseErrors(t *testing.T) {
@@ -304,7 +294,7 @@ func TestStoryService_PublishAudioReportsTransactionFailuresAsDatabaseErrors(t *
 			service.alerts = alerts
 			const storyID = 99
 
-			err := service.ProcessAudio(t.Context(), storyID, input, nil)
+			err := service.ProcessAudio(t.Context(), storyID, input, nil, nil)
 			dbErr, ok := errors.AsType[*apperrors.DatabaseError](err)
 			if !ok || dbErr.Resource != "Story" || dbErr.Operation != apperrors.OpUpdate.String() || !errors.Is(err, cause) {
 				t.Fatalf("ProcessAudio = %v, want a Story update database error caused by %v", err, cause)
@@ -354,7 +344,7 @@ func TestStoryService_PublishAudioTimeoutAfterRenameReportsLiveFile(t *testing.T
 	const storyID = 99
 	finalPath := utils.StoryPath(service.config, storyID)
 
-	if err := service.ProcessAudio(t.Context(), storyID, input, nil); !errors.Is(err, context.DeadlineExceeded) {
+	if err := service.ProcessAudio(t.Context(), storyID, input, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("ProcessAudio = %v, want a deadline error", err)
 	}
 	if len(alerts.events) != 1 || alerts.events[0].Key != "story:unrecorded-audio:99" ||
@@ -420,7 +410,7 @@ func TestStoryService_PublishAudioCommitsAfterRequestCancel(t *testing.T) {
 	service.txManager = cancelAfterPublish{TxManager: contextTxManager{}, t: t,
 		finalPath: utils.StoryPath(service.config, storyID), cancel: cancel}
 
-	if err := service.ProcessAudio(ctx, storyID, lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=440:duration=1"), nil); err != nil {
+	if err := service.ProcessAudio(ctx, storyID, lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=440:duration=1"), nil, nil); err != nil {
 		t.Fatalf("ProcessAudio = %v, want success after the request was cancelled", err)
 	}
 	if ctx.Err() == nil {
@@ -442,7 +432,7 @@ func TestStoryService_PublishAudioConversionStopsOnRequestCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, ok := errors.AsType[*apperrors.AudioError](service.ProcessAudio(ctx, storyID, input, nil)); !ok {
+	if _, ok := errors.AsType[*apperrors.AudioError](service.ProcessAudio(ctx, storyID, input, nil, nil)); !ok {
 		t.Fatal("ProcessAudio after cancellation did not fail with an audio error")
 	}
 	if _, err := os.Stat(utils.StoryPath(service.config, storyID)); !os.IsNotExist(err) {
@@ -492,7 +482,7 @@ func TestGenerateTTS_UndecodableOutputIsUpstreamFailure(t *testing.T) {
 	if err := os.WriteFile(path, existing, 0600); err != nil {
 		t.Fatal(err)
 	}
-	err = service.GenerateTTS(t.Context(), story.ID, true, nil)
+	err = service.GenerateTTS(t.Context(), story.ID, true, nil, nil)
 	assertUpstreamError(t, err, http.StatusBadGateway)
 	// The handler logs the cause, so it must carry ffprobe's diagnostic.
 	upstream, _ := errors.AsType[*apperrors.UpstreamError](err)

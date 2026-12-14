@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -202,6 +203,8 @@ type StoryAudioUpdate struct {
 	DurationSeconds float64
 	// KeepExisting returns ErrStoryHasAudio if the story already has audio.
 	KeepExisting bool
+	// VoiceID, if set, is the voice heard in the audio and becomes the story's voice.
+	VoiceID *int64
 }
 
 // UpdateAudio updates the row and records the audit event atomically. Inside
@@ -215,6 +218,7 @@ func (r *StoryRepository) UpdateAudio(ctx context.Context, id int64, u StoryAudi
 		return r.UpdateByID(ctx, id, map[string]any{
 			"audio_file":       u.AudioFile,
 			"duration_seconds": u.DurationSeconds,
+			"voice_id":         cmp.Or(u.VoiceID, before.VoiceID),
 		})
 	})
 }
