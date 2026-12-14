@@ -491,11 +491,13 @@ describe('openapi.yaml contract invariants', () => {
     ['get', '/api/v1/station-voices']
   ];
 
-  const AUDIO_DOWNLOAD_OPERATIONS = [
-    ['get', '/public/stations/{id}/bulletin.wav'],
-    ['get', '/api/v1/stories/{id}/audio'],
-    ['get', '/api/v1/bulletins/{id}/audio'],
-    ['get', '/api/v1/station-voices/{id}/audio']
+  const AUDIO_DOWNLOAD_PATHS = [
+    '/public/stations/{id}/bulletin.wav',
+    '/api/v1/stories/{id}/audio',
+    '/api/v1/bulletins/{id}/audio',
+    '/api/v1/station-voices/{id}/audio',
+    '/api/v1/station-voices/{id}/intro',
+    '/api/v1/station-voices/{id}/outro'
   ];
 
   // All three bulletin listings $ref the same bulletinFilter parameter.
@@ -604,20 +606,16 @@ describe('openapi.yaml contract invariants', () => {
     }
   });
 
-  test.each(AUDIO_DOWNLOAD_OPERATIONS)(
-    'when downloading audio via %s %s, then byte-range responses are declared',
-    (method, operationPath) => {
-      const operation = document.paths[operationPath][method];
+  test.each(AUDIO_DOWNLOAD_PATHS)(
+    'when downloading audio via GET %s, then byte-range responses are declared',
+    (operationPath) => {
+      const operation = document.paths[operationPath].get;
       const statuses = Object.keys(operation.responses);
-      expect(statuses).toEqual(expect.arrayContaining(['206', '304', '416']));
-      const rangeParameter = operation.parameters.find(
-        (parameter) => parameter.name === 'Range' && parameter.in === 'header'
-      );
-      expect(rangeParameter).toBeDefined();
-      const ifModifiedSinceParameter = operation.parameters.find(
-        (parameter) => parameter.name === 'If-Modified-Since' && parameter.in === 'header'
-      );
-      expect(ifModifiedSinceParameter).toBeDefined();
+      expect(statuses).toEqual(expect.arrayContaining(['206', '304', '412', '416']));
+      expect(operation.responses['412'].content).toBeUndefined();
+      for (const name of ['Range', 'If-Modified-Since']) {
+        expect(operation.parameters).toContainEqual(expect.objectContaining({ name, in: 'header' }));
+      }
     }
   );
 
@@ -721,7 +719,8 @@ describe('openapi.yaml contract invariants', () => {
     for (const [operationPath, pathItem] of Object.entries(document.paths)) {
       for (const [method, operation] of Object.entries(pathItem)) {
         for (const [status, response] of Object.entries(operation.responses || {})) {
-          if (Number(status) < 400) continue;
+          // Audio downloads answer a failed precondition without a body, like 304.
+          if (Number(status) < 400 || (status === '412' && method === 'get' && AUDIO_DOWNLOAD_PATHS.includes(operationPath))) continue;
 
           expect({ method, operationPath, status, mediaTypes: Object.keys(response.content || {}) })
             .toEqual({ method, operationPath, status, mediaTypes: ['application/problem+json'] });

@@ -15,6 +15,7 @@ type audioReadTracker struct {
 	size, position int64
 	mu             sync.Mutex
 	err            error
+	read           bool
 }
 
 func (r *audioReadTracker) Read(p []byte) (int, error) {
@@ -22,6 +23,7 @@ func (r *audioReadTracker) Read(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.position += int64(n)
+	r.read = r.read || n > 0
 	if err != nil && r.err == nil {
 		if errors.Is(err, io.EOF) {
 			if r.position < r.size {
@@ -44,6 +46,13 @@ func (r *audioReadTracker) Seek(offset int64, whence int) (int64, error) {
 		r.err = err
 	}
 	return position, err
+}
+
+// readAudio reports whether any audio was read, so framing alone is not a delivery.
+func (r *audioReadTracker) readAudio() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.read
 }
 
 func (r *audioReadTracker) failure() error {

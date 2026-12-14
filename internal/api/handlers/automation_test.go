@@ -241,17 +241,19 @@ func TestAutomationBulletinDelivery(t *testing.T) {
 	for _, tt := range []struct {
 		name, byteRange, change string
 		status                  int
-		noFlush                 bool
+		noFlush, wantResolved   bool
 	}{
 		{name: "no flush support", noFlush: true, status: http.StatusOK},
 		{name: "truncated without flush support", noFlush: true, change: "truncate", status: http.StatusOK},
-		{name: "complete", status: http.StatusOK},
-		{name: "range", byteRange: "bytes=1-3", status: http.StatusPartialContent},
-		{name: "multipart", byteRange: "bytes=0-0,3-4", status: http.StatusPartialContent},
+		{name: "complete", status: http.StatusOK, wantResolved: true},
+		{name: "range", byteRange: "bytes=1-3", status: http.StatusPartialContent, wantResolved: true},
+		{name: "multipart", byteRange: "bytes=0-0,3-4", status: http.StatusPartialContent, wantResolved: true},
+		{name: "empty range", byteRange: "bytes=-0", status: http.StatusPartialContent},
+		{name: "empty multipart", byteRange: "bytes=-0,-0", status: http.StatusPartialContent},
 		{name: "truncated", change: "truncate", status: http.StatusOK},
 		{name: "truncated range", change: "truncate", byteRange: "bytes=1-3", status: http.StatusPartialContent},
 		{name: "truncated multipart", change: "truncate", byteRange: "bytes=0-0,3-4", status: http.StatusPartialContent},
-		{name: "unlinked", change: "remove", status: http.StatusOK},
+		{name: "unlinked", change: "remove", status: http.StatusOK, wantResolved: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			alerts := &automationAlertRecorder{}
@@ -288,9 +290,8 @@ func TestAutomationBulletinDelivery(t *testing.T) {
 			} else if len(alerts.events) != 0 {
 				t.Errorf("unexpected alerts: %+v", alerts.events)
 			}
-			wantResolved := !failed && !tt.noFlush
-			if got := slices.Contains(alerts.resolved, "bulletin:delivery:station:7"); got != wantResolved {
-				t.Errorf("resolved = %v, want delivery resolved = %v", alerts.resolved, wantResolved)
+			if got := slices.Contains(alerts.resolved, "bulletin:delivery:station:7"); got != tt.wantResolved {
+				t.Errorf("resolved = %v, want delivery resolved = %v", alerts.resolved, tt.wantResolved)
 			}
 			if !failed && strconv.Itoa(recorder.Body.Len()) != recorder.Header().Get("Content-Length") {
 				t.Errorf("body length = %d, declared = %s", recorder.Body.Len(), recorder.Header().Get("Content-Length"))
@@ -331,5 +332,20 @@ func TestAutomationBulletinUnavailableFile(t *testing.T) {
 				t.Fatalf("logs = %s; want path, station, bulletin and cause", logs)
 			}
 		})
+	}
+}
+
+// A failing flush makes an accidental delivery check on a 416 observable.
+func TestAutomationBulletinRangeProblem(t *testing.T) {
+	alerts := &automationAlertRecorder{}
+	handler := newBulletinFileHandler(t, alerts)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(failingFlushWriter{recorder})
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	c.Request.Header.Set("Range", "bytes=99-")
+	handler.serveBulletinAudio(c, "bulletin.wav", 42, 7, true)
+	decodeProblem(t, recorder)
+	if recorder.Code != http.StatusRequestedRangeNotSatisfiable || recorder.Header().Get("X-Bulletin-Id") != "" || len(alerts.events) != 0 {
+		t.Fatalf("status = %d, headers = %v, alerts = %+v", recorder.Code, recorder.Header(), alerts.events)
 	}
 }

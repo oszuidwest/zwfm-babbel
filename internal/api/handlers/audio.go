@@ -3,11 +3,10 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
-	"net/textproto"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -72,15 +71,13 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 		audioFileError(c, config.TableName, id, audioPath, err)
 		return
 	}
-	if !validateAudioRange(c, fileInfo.Size()) {
-		return
-	}
+	w := newRangeProblemWriter(c, fileInfo.Size())
 	c.Header("Content-Type", "audio/wav")
 	c.Header("Content-Disposition",
 		fmt.Sprintf("inline; filename=\"%s_%d.wav\"", config.FilePrefix, id))
 
 	reader := &audioReadTracker{source: file, size: fileInfo.Size()}
-	http.ServeContent(c.Writer, c.Request, fileInfo.Name(), fileInfo.ModTime(), reader)
+	http.ServeContent(w, c.Request, fileInfo.Name(), fileInfo.ModTime(), reader)
 	if err := reader.failure(); err != nil {
 		logger.Error("Failed to read audio file", "resource", config.TableName, "id", id, "path", audioPath, "error", err)
 	}
@@ -97,92 +94,36 @@ func audioFileError(c *gin.Context, resource string, id int64, path string, err 
 	}
 }
 
-func validateAudioRange(c *gin.Context, size int64) bool {
-	if validByteRange(c.GetHeader("Range"), size) {
-		return true
-	}
-	c.Header("Content-Range", fmt.Sprintf("bytes */%d", size))
-	utils.ProblemCustom(
-		c,
-		utils.ProblemTypeRangeNotSatisfiable,
-		"Range Not Satisfiable",
-		http.StatusRequestedRangeNotSatisfiable,
-		"The requested byte range is invalid or does not overlap the audio file",
-	)
-	return false
+// rangeProblemWriter lets ServeContent decide the status and turns its
+// plain-text 416 into Problem Details with the headers set before serving.
+type rangeProblemWriter struct {
+	gin.ResponseWriter
+	c       *gin.Context
+	size    int64
+	headers http.Header
 }
 
-// validByteRange mirrors net/http's byte-range validation (parseRange in
-// net/http/fs.go) so invalid ranges can use the API's Problem Details
-// response before file serving begins.
-func validByteRange(header string, size int64) bool {
-	if header == "" {
-		return true
-	}
-	const prefix = "bytes="
-	if !strings.HasPrefix(header, prefix) {
-		return false
-	}
-
-	sawOverlap := false
-	noOverlap := false
-	for value := range strings.SplitSeq(header[len(prefix):], ",") {
-		value = textproto.TrimString(value)
-		if value == "" {
-			continue
-		}
-		overlaps, ok := validRangeSpec(value, size)
-		if !ok {
-			return false
-		}
-		if overlaps {
-			sawOverlap = true
-		} else {
-			noOverlap = true
-		}
-	}
-
-	if noOverlap && !sawOverlap {
-		// net/http forgives non-overlapping ranges on empty files.
-		return size == 0
-	}
-	return true
+func newRangeProblemWriter(c *gin.Context, size int64) *rangeProblemWriter {
+	return &rangeProblemWriter{ResponseWriter: c.Writer, c: c, size: size, headers: c.Writer.Header().Clone()}
 }
 
-// validRangeSpec validates a single byte-range spec ("start-end" or "-suffix")
-// and reports whether it overlaps a file of the given size. A start past the
-// end of the file is not an error on its own, only when no spec overlaps.
-func validRangeSpec(value string, size int64) (overlaps, ok bool) {
-	start, end, found := strings.Cut(value, "-")
-	if !found {
-		return false, false
+func (w *rangeProblemWriter) WriteHeader(code int) {
+	if code != http.StatusRequestedRangeNotSatisfiable {
+		w.ResponseWriter.WriteHeader(code)
+		return
 	}
-	start, end = textproto.TrimString(start), textproto.TrimString(end)
-	if start == "" {
-		if end == "" || strings.HasPrefix(end, "-") {
-			return false, false
-		}
-		suffix, err := strconv.ParseInt(end, 10, 64)
-		if err != nil || suffix <= 0 {
-			return false, false
-		}
-		return true, true
-	}
+	clear(w.Header())
+	maps.Copy(w.Header(), w.headers)
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", w.size))
+	utils.ProblemCustom(w.c, utils.ProblemTypeRangeNotSatisfiable, "Range Not Satisfiable",
+		http.StatusRequestedRangeNotSatisfiable, "The requested byte range is invalid or does not overlap the audio file")
+}
 
-	first, err := strconv.ParseInt(start, 10, 64)
-	if err != nil || first < 0 {
-		return false, false
+func (w *rangeProblemWriter) Write(p []byte) (int, error) {
+	if w.Status() == http.StatusRequestedRangeNotSatisfiable {
+		return len(p), nil // ServeContent's plain-text error body.
 	}
-	if first >= size {
-		return false, true
-	}
-	if end != "" {
-		last, err := strconv.ParseInt(end, 10, 64)
-		if err != nil || first > last {
-			return false, false
-		}
-	}
-	return true, true
+	return w.ResponseWriter.Write(p)
 }
 
 // UploadStoryAudio validates and converts an uploaded story file.

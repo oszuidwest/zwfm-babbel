@@ -387,6 +387,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '401':
           description: Invalid or missing API key
           headers:
@@ -1409,10 +1411,7 @@ paths:
       operationId: getStoriesIdAudio
       summary: Download story audio file
       description: |
-        Streams the processed story WAV file. The file is served with byte-range
-        support: `Range` requests return 206 Partial Content, unsatisfiable
-        ranges return 416, and conditional requests (e.g. `If-Modified-Since`)
-        can return 304 Not Modified.
+        Streams the processed story WAV file.
 
         Audio of a soft-deleted story stays downloadable with `stories:read`,
         so a trash view can play the `audio_url` from
@@ -1431,6 +1430,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -2693,10 +2694,7 @@ paths:
       operationId: getBulletinsIdAudio
       summary: Download bulletin audio file
       description: |
-        Streams the generated bulletin WAV file. The file is served with
-        byte-range support: `Range` requests return 206 Partial Content,
-        unsatisfiable ranges return 416, and conditional requests (e.g.
-        `If-Modified-Since`) can return 304 Not Modified.
+        Streams the generated bulletin WAV file.
       tags:
         - Bulletin
       parameters:
@@ -2710,6 +2708,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -2937,10 +2937,7 @@ paths:
       operationId: getStationVoicesIdAudio
       summary: Download station-voice jingle file
       description: |
-        Streams the processed jingle WAV file. The file is served with
-        byte-range support: `Range` requests return 206 Partial Content,
-        unsatisfiable ranges return 416, and conditional requests (e.g.
-        `If-Modified-Since`) can return 304 Not Modified.
+        Streams the processed jingle WAV file.
       tags:
         - Station-Voices
       parameters:
@@ -2954,6 +2951,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -3035,11 +3034,7 @@ paths:
       operationId: getStationVoicesIdIntro
       summary: Download station-voice intro
       description: |
-        Streams the processed intro WAV file. The file is served with
-        byte-range support: `Range` requests return 206 Partial Content,
-        unsatisfiable ranges return 416, and conditional requests (e.g.
-        `If-Modified-Since`) can return 304 Not Modified. Returns 404 when the
-        station-voice has no intro.
+        Streams the processed intro WAV file. Returns 404 when the station-voice has no intro.
       tags:
         - Station-Voices
       parameters:
@@ -3053,6 +3048,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -3164,11 +3161,7 @@ paths:
       operationId: getStationVoicesIdOutro
       summary: Download station-voice outro
       description: |
-        Streams the processed outro WAV file. The file is served with
-        byte-range support: `Range` requests return 206 Partial Content,
-        unsatisfiable ranges return 416, and conditional requests (e.g.
-        `If-Modified-Since`) can return 304 Not Modified. Returns 404 when the
-        station-voice has no outro.
+        Streams the processed outro WAV file. Returns 404 when the station-voice has no outro.
       tags:
         - Station-Voices
       parameters:
@@ -3182,6 +3175,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -3461,9 +3456,12 @@ components:
       schema:
         type: string
       description: |
-        Byte-range request (e.g. `bytes=0-1023`). Audio file responses support
-        byte ranges; a satisfiable range returns 206 Partial Content and an
-        unsatisfiable range returns 416 Range Not Satisfiable.
+        Byte-range request (e.g. `bytes=0-1023`). Request conditions are
+        checked first and can return 304 or 412. An `If-Range` that does not
+        match, or a range the server ignores (by default a list of more than
+        200 ranges), returns the whole file with 200. A served range returns 206
+        Partial Content (empty for `bytes=-0`), and a rejected range returns
+        416 Range Not Satisfiable.
       example: "bytes=0-1023"
     ifModifiedSinceHeader:
       name: If-Modified-Since
@@ -3474,8 +3472,8 @@ components:
       description: |
         Conditional request based on the file modification time (HTTP-date).
         When the audio file has not changed since the given time, the server
-        responds 304 Not Modified. `If-None-Match` is not supported because
-        audio responses carry no ETag.
+        responds 304 Not Modified. Audio responses carry no ETag, but
+        `If-None-Match: *` matches an existing file and takes precedence.
       example: "Mon, 20 Jul 2026 10:00:00 GMT"
     limit:
       name: limit
@@ -5994,6 +5992,10 @@ components:
       description: |
         Not Modified. Returned for conditional requests (e.g. `If-Modified-Since`)
         when the audio file has not changed. The response has no body.
+    AudioPreconditionFailed:
+      description: |
+        Precondition Failed. Returned when an `If-Match` or
+        `If-Unmodified-Since` condition fails. The response has no body.
     RangeNotSatisfiable:
       description: The requested byte range is invalid or cannot be satisfied.
       headers:
