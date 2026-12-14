@@ -192,33 +192,25 @@ func containsStory(stories []repository.BulletinStoryData, id int64) bool {
 func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
 	db := openAuditIntegrationTx(t)
 	service := &StoryService{storyRepo: repository.NewStoryRepository(db), voiceRepo: repository.NewVoiceRepository(db)}
-	voices := []models.Voice{{Name: t.Name() + " A"}, {Name: t.Name() + " B"}}
-	if err := db.Create(&voices).Error; err != nil {
-		t.Fatal(err)
-	}
-	story := models.Story{Title: t.Name(), Text: "News", VoiceID: &voices[0].ID,
-		StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now())}
-	if err := db.Create(&story).Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &voices[1].ID}); err != nil {
+	a, b := createAudioIntegrationVoice(t, db, "a"), createAudioIntegrationVoice(t, db, "b")
+	story := createAudioIntegrationStory(t, db, &a.ID)
+	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &b.ID}); err != nil {
 		t.Fatalf("Update() voice without audio = %v, want success", err)
 	}
-	// A story with audio but no voice may get its first voice.
 	if err := db.Model(&story).Updates(map[string]any{"audio_file": "story.wav", "voice_id": nil}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &voices[1].ID}); err != nil {
+	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &b.ID}); err != nil {
 		t.Fatalf("Update() first voice of a story with audio = %v, want success", err)
 	}
 
-	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &voices[1].ID}); err != nil {
+	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &b.ID}); err != nil {
 		t.Fatalf("Update() with the same voice = %v, want success", err)
 	}
-	_, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: new("Changed"), VoiceID: &voices[0].ID})
+	_, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: new("Changed"), VoiceID: &a.ID})
 	assertConflict(t, err, "story.voice_locked")
 	saved, err := service.GetByID(t.Context(), story.ID)
-	if err != nil || *saved.VoiceID != voices[1].ID || saved.Title != story.Title {
+	if err != nil || *saved.VoiceID != b.ID || saved.Title != story.Title {
 		t.Fatalf("story after refused update = %+v, %v; want it unchanged", saved, err)
 	}
 }

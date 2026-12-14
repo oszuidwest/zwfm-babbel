@@ -1801,11 +1801,9 @@ paths:
         Audio file must be uploaded separately via POST /stories/{id}/audio.
         A body that sets no field fails with 422 (`request`, `empty_update`);
         a `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
-        A story with audio keeps its voice: a different `voice_id` fails with
-        409 (`story.voice_locked`) and nothing changes. To change it, upload new
-        audio with `voice_id`, or regenerate TTS with `voice_id` and
-        `force=true`. The same `voice_id` is accepted, and a story with audio
-        but no voice can be given one.
+        A story with audio and a voice fails a different `voice_id` with 409
+        (`story.voice_locked`); send `voice_id` with new audio or a forced TTS
+        instead.
       tags:
         - Stories
       parameters:
@@ -1910,8 +1908,7 @@ paths:
         story field other than `status` without a restore, or a soft delete
         with another field, fails with 422 (`request`, `unsupported`). An
         unknown status fails with 422 (`status`, `invalid_choice`); other
-        field errors match `PUT /stories/{id}`, including 409
-        (`story.voice_locked`) for a different `voice_id` on a story with audio.
+        field errors match `PUT /stories/{id}`.
       tags:
         - Stories
       parameters:
@@ -5080,6 +5077,7 @@ components:
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS.
           `story.no_voice` also applies to an audio upload.
+        - `story.voice_locked` - 409 `voice_id` cannot change while the story has audio
         - `stationvoice.jingle_locked` - 409 `station_id` or `voice_id` cannot change while the station-voice has a jingle, intro or outro
         - `stationvoice.pair_changed` - 409 the station-voice moved to another station or voice while its jingle, intro or outro upload ran
         - `tts.upstream_failed` - 502 ElevenLabs could not be reached, failed, rejected the request or returned silent or undecodable audio
