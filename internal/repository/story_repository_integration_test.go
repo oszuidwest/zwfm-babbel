@@ -320,6 +320,37 @@ func TestStoryRepositoryIntegration_RepeatedDeleteIgnoresEarlierSnapshot(t *test
 	lastStoryAuditEvent(t, db, id, 2, models.AuditActionDelete)
 }
 
+// In a transaction whose snapshot still shows the story live, writes see a delete
+// committed since: a repeated delete succeeds without an event, as it does outside
+// a transaction, and an update reports the story deleted.
+func TestStoryRepositoryIntegration_WritesSeeDeleteAfterSnapshot(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	repo := NewStoryRepository(db)
+	id := createIntegrationStory(t, db)
+
+	err := NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
+		if _, err := repo.GetByID(ctx, id); err != nil { // Starts the snapshot.
+			return err
+		}
+		if err := repo.SoftDelete(t.Context(), id, nil); err != nil { // Commits outside the transaction.
+			return err
+		}
+		if err := repo.SoftDelete(ctx, id, nil); err != nil {
+			return err
+		}
+		title := "Changed"
+		err := repo.Update(ctx, id, &StoryUpdate{Title: &title})
+		if _, ok := errors.AsType[*StoryDeletedError](err); !ok {
+			return fmt.Errorf("Update = %w, want StoryDeletedError", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastStoryAuditEvent(t, db, id, 1, models.AuditActionDelete)
+}
+
 func assertStoryDeleted(t *testing.T, db *gorm.DB, id int64, want bool) {
 	t.Helper()
 	var story models.Story
