@@ -181,7 +181,7 @@ func serveAudioFile(c *gin.Context, file *os.File, info os.FileInfo, filename st
 			return io.ErrUnexpectedEOF
 		}
 		if w.Status() == http.StatusPartialContent && !reader.readAudio() {
-			return errUnverifiedDelivery // Empty ranges deliver no audio.
+			return errUnverifiedDelivery
 		}
 	}
 	return flushErr

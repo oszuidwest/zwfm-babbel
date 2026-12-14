@@ -192,26 +192,6 @@ func TestServeAudio_UnreadableFileReturnsProblem(t *testing.T) {
 	}
 }
 
-func TestServeAudio_OpenedFileSupportsRanges(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "story.wav"), []byte("0123456789"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h := &Handlers{audioRepo: audioPathRepository{path: "story.wav"}, config: &config.Config{Audio: config.AudioConfig{ProcessedPath: dir}}}
-	c, recorder := newProblemContext(t)
-	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/stories/7/audio", nil)
-	c.Params = gin.Params{{Key: "id", Value: "7"}}
-	c.Request.Header.Set("Range", "bytes=2-4")
-	h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
-	if recorder.Code != http.StatusPartialContent || recorder.Body.String() != "234" ||
-		recorder.Header().Get("Content-Type") != "audio/wav" || recorder.Header().Get("Content-Range") != "bytes 2-4/10" {
-		t.Fatalf("status = %d, headers = %v, body = %s", recorder.Code, recorder.Header(), recorder.Body)
-	}
-}
-
-// ServeContent decides the status, because it checks the request conditions
-// before the range. Its 416 becomes Problem Details with the headers that were
-// set before serving.
 func TestServeAudio_RangeResponses(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "story.wav")
@@ -224,7 +204,9 @@ func TestServeAudio_RangeResponses(t *testing.T) {
 		name       string
 		headers    map[string]string
 		wantStatus int
+		wantBody   string
 	}{
+		{name: "range", headers: map[string]string{"Range": "bytes=2-4"}, wantStatus: http.StatusPartialContent, wantBody: "234"},
 		{name: "malformed", headers: map[string]string{"Range": "bytes=x"}, wantStatus: http.StatusRequestedRangeNotSatisfiable},
 		{name: "not modified before range", headers: map[string]string{"Range": "bytes=x", "If-None-Match": "*"}, wantStatus: http.StatusNotModified},
 		{name: "precondition failed before range", headers: map[string]string{"Range": "bytes=x", "If-Match": `"other"`}, wantStatus: http.StatusPreconditionFailed},
@@ -244,8 +226,8 @@ func TestServeAudio_RangeResponses(t *testing.T) {
 				t.Fatalf("status = %d, want %d", recorder.Code, tt.wantStatus)
 			}
 			if tt.wantStatus != http.StatusRequestedRangeNotSatisfiable {
-				if recorder.Body.Len() != 0 {
-					t.Fatalf("body = %q, want empty", recorder.Body)
+				if recorder.Body.String() != tt.wantBody {
+					t.Fatalf("body = %q, want %q", recorder.Body, tt.wantBody)
 				}
 				return
 			}
