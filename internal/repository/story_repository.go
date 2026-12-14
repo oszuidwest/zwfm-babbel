@@ -101,22 +101,27 @@ func (r *StoryRepository) GetByID(ctx context.Context, id int64) (*models.Story,
 // GetByIDForWrite loads a story with its voice before a write, distinguishing deleted rows.
 func (r *StoryRepository) GetByIDForWrite(ctx context.Context, id int64) (*models.Story, error) {
 	story, err := r.GetByID(ctx, id)
-	return story, r.classifyWriteError(ctx, id, err)
+	return story, r.classifyWriteError(ctx, id, err, false)
 }
 
 // UpdateByID reports writes to deleted stories as StoryDeletedError.
 func (r *StoryRepository) UpdateByID(ctx context.Context, id int64, updates any) error {
-	return r.classifyWriteError(ctx, id, r.GormRepository.UpdateByID(ctx, id, updates))
+	return r.classifyWriteError(ctx, id, r.GormRepository.UpdateByID(ctx, id, updates), true)
 }
 
-// classifyWriteError checks deletion only after a scoped operation misses.
-func (r *StoryRepository) classifyWriteError(ctx context.Context, id int64, err error) error {
+// classifyWriteError checks deletion only after a scoped operation misses. After
+// a missed write, whose row lock withAudit already holds, the lookup locks so it
+// sees a delete committed after the transaction's snapshot.
+func (r *StoryRepository) classifyWriteError(ctx context.Context, id int64, err error, write bool) error {
 	if !errors.Is(err, ErrNotFound) {
 		return err
 	}
 	var story models.Story
-	db := DBFromContext(ctx, r.db)
-	if lookupErr := db.WithContext(ctx).Unscoped().Select("deleted_at").First(&story, id).Error; lookupErr != nil {
+	db := DBFromContext(ctx, r.db).WithContext(ctx)
+	if write {
+		db = db.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+	}
+	if lookupErr := db.Unscoped().Select("deleted_at").First(&story, id).Error; lookupErr != nil {
 		return ParseDBError(lookupErr)
 	}
 	if story.DeletedAt.Valid {
@@ -139,7 +144,7 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 // SoftDelete marks a story as deleted without removing it from the database.
 func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID *int64) error {
 	return r.withAudit(ctx, id, models.AuditActionDelete, actorUserID, func(ctx context.Context) error {
-		err := r.classifyWriteError(ctx, id, r.Delete(ctx, id))
+		err := r.classifyWriteError(ctx, id, r.Delete(ctx, id), true)
 		if _, ok := errors.AsType[*StoryDeletedError](err); ok {
 			return nil
 		}
