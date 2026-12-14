@@ -200,39 +200,39 @@ func TestServeAudio_RangeResponses(t *testing.T) {
 	h := &Handlers{audioRepo: audioPathRepository{path: "story.wav"}, config: &config.Config{Audio: config.AudioConfig{ProcessedPath: dir}}}
 
 	for _, tt := range []struct {
-		name       string
-		headers    map[string]string
-		wantStatus int
-		wantBody   string
+		name        string
+		headers     http.Header
+		wantStatus  int
+		wantBody    string
+		wantHeaders map[string]string
 	}{
-		{name: "range", headers: map[string]string{"Range": "bytes=2-4"}, wantStatus: http.StatusPartialContent, wantBody: "234"},
-		{name: "malformed", headers: map[string]string{"Range": "bytes=x"}, wantStatus: http.StatusRequestedRangeNotSatisfiable},
-		{name: "not modified before range", headers: map[string]string{"Range": "bytes=x", "If-None-Match": "*"}, wantStatus: http.StatusNotModified},
-		{name: "precondition failed before range", headers: map[string]string{"Range": "bytes=x", "If-Match": `"other"`}, wantStatus: http.StatusPreconditionFailed},
+		{name: "range", headers: http.Header{"Range": {"bytes=2-4"}}, wantStatus: http.StatusPartialContent, wantBody: "234",
+			wantHeaders: map[string]string{"Content-Type": "audio/wav"}},
+		{name: "malformed", headers: http.Header{"Range": {"bytes=x"}}, wantStatus: http.StatusRequestedRangeNotSatisfiable,
+			wantHeaders: map[string]string{"Content-Range": "bytes */10", "Cache-Control": "no-store", "Content-Disposition": ""}},
+		{name: "not modified before range", headers: http.Header{"Range": {"bytes=x"}, "If-None-Match": {"*"}}, wantStatus: http.StatusNotModified},
+		{name: "precondition failed before range", headers: http.Header{"Range": {"bytes=x"}, "If-Match": {`"other"`}}, wantStatus: http.StatusPreconditionFailed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c, recorder := newProblemContext(t)
 			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/stories/7/audio", nil)
 			c.Params = gin.Params{{Key: "id", Value: "7"}}
-			for name, value := range tt.headers {
-				c.Request.Header.Set(name, value)
-			}
+			c.Request.Header = tt.headers
 			c.Header("Cache-Control", "no-store")
 			h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
 			c.Writer.WriteHeaderNow()
 			if recorder.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d", recorder.Code, tt.wantStatus)
 			}
-			if tt.wantStatus != http.StatusRequestedRangeNotSatisfiable {
-				if recorder.Body.String() != tt.wantBody {
-					t.Fatalf("body = %q, want %q", recorder.Body, tt.wantBody)
-				}
-				return
+			if tt.wantStatus == http.StatusRequestedRangeNotSatisfiable {
+				decodeProblem(t, recorder)
+			} else if recorder.Body.String() != tt.wantBody {
+				t.Fatalf("body = %q, want %q", recorder.Body, tt.wantBody)
 			}
-			decodeProblem(t, recorder)
-			header := recorder.Header()
-			if header.Get("Content-Range") != "bytes */10" || header.Get("Cache-Control") != "no-store" || header.Get("Content-Disposition") != "" {
-				t.Fatalf("headers = %v", header)
+			for name, want := range tt.wantHeaders {
+				if got := recorder.Header().Get(name); got != want {
+					t.Errorf("%s = %q, want %q", name, got, want)
+				}
 			}
 		})
 	}

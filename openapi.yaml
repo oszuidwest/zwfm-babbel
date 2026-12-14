@@ -1411,10 +1411,7 @@ paths:
       operationId: getStoriesIdAudio
       summary: Download story audio file
       description: |
-        Streams the processed story WAV file. The file is served with byte-range
-        support: `Range` requests return 206 Partial Content, unsatisfiable
-        ranges return 416, and conditional requests (e.g. `If-Modified-Since`)
-        can return 304 Not Modified.
+        Streams the processed story WAV file.
 
         Audio of a soft-deleted story stays downloadable with `stories:read`,
         so a trash view can play the `audio_url` from
@@ -2697,10 +2694,7 @@ paths:
       operationId: getBulletinsIdAudio
       summary: Download bulletin audio file
       description: |
-        Streams the generated bulletin WAV file. The file is served with
-        byte-range support: `Range` requests return 206 Partial Content,
-        unsatisfiable ranges return 416, and conditional requests (e.g.
-        `If-Modified-Since`) can return 304 Not Modified.
+        Streams the generated bulletin WAV file.
       tags:
         - Bulletin
       parameters:
@@ -2943,10 +2937,7 @@ paths:
       operationId: getStationVoicesIdAudio
       summary: Download station-voice jingle file
       description: |
-        Streams the processed jingle WAV file. The file is served with
-        byte-range support: `Range` requests return 206 Partial Content,
-        unsatisfiable ranges return 416, and conditional requests (e.g.
-        `If-Modified-Since`) can return 304 Not Modified.
+        Streams the processed jingle WAV file.
       tags:
         - Station-Voices
       parameters:
@@ -3043,11 +3034,7 @@ paths:
       operationId: getStationVoicesIdIntro
       summary: Download station-voice intro
       description: |
-        Streams the processed intro WAV file. The file is served with
-        byte-range support: `Range` requests return 206 Partial Content,
-        unsatisfiable ranges return 416, and conditional requests (e.g.
-        `If-Modified-Since`) can return 304 Not Modified. Returns 404 when the
-        station-voice has no intro.
+        Streams the processed intro WAV file. Returns 404 when the station-voice has no intro.
       tags:
         - Station-Voices
       parameters:
@@ -3174,11 +3161,7 @@ paths:
       operationId: getStationVoicesIdOutro
       summary: Download station-voice outro
       description: |
-        Streams the processed outro WAV file. The file is served with
-        byte-range support: `Range` requests return 206 Partial Content,
-        unsatisfiable ranges return 416, and conditional requests (e.g.
-        `If-Modified-Since`) can return 304 Not Modified. Returns 404 when the
-        station-voice has no outro.
+        Streams the processed outro WAV file. Returns 404 when the station-voice has no outro.
       tags:
         - Station-Voices
       parameters:
@@ -3489,8 +3472,8 @@ components:
       description: |
         Conditional request based on the file modification time (HTTP-date).
         When the audio file has not changed since the given time, the server
-        responds 304 Not Modified. `If-None-Match` is not supported because
-        audio responses carry no ETag.
+        responds 304 Not Modified. Audio responses carry no ETag, but
+        `If-None-Match: *` matches an existing file and takes precedence.
       example: "Mon, 20 Jul 2026 10:00:00 GMT"
     limit:
       name: limit
