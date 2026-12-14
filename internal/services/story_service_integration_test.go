@@ -191,7 +191,7 @@ func containsStory(stories []repository.BulletinStoryData, id int64) bool {
 // Audio was made in the story's voice, so once it exists only that voice may be sent.
 func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
 	db := openAuditIntegrationTx(t)
-	service := newAudioIntegrationService(t, db)
+	service := &StoryService{storyRepo: repository.NewStoryRepository(db), voiceRepo: repository.NewVoiceRepository(db)}
 	voices := []models.Voice{{Name: t.Name() + " A"}, {Name: t.Name() + " B"}}
 	if err := db.Create(&voices).Error; err != nil {
 		t.Fatal(err)

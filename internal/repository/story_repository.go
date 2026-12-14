@@ -140,7 +140,7 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 	}
 	return r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, func(ctx context.Context, before *storyAuditRow) error {
 		voiceChanges := u.VoiceID != nil && (before.VoiceID == nil || *before.VoiceID != *u.VoiceID)
-		if voiceChanges && before.AudioFile != nil && *before.AudioFile != "" {
+		if voiceChanges && before.DeletedAt == nil && before.AudioFile != nil && *before.AudioFile != "" {
 			return ErrStoryHasAudio
 		}
 		return r.UpdateByID(ctx, id, updateMap)
