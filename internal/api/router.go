@@ -198,9 +198,7 @@ func setupEngine(cfg *config.Config, authService *auth.Service, alerts *notify.S
 		SkipQueryString: true,
 	}))
 	r.Use(gin.Recovery())
-	if alerts.IsConfigured() {
-		r.Use(handlers.NotificationMiddleware(alerts))
-	}
+	r.Use(handlers.NotificationMiddleware(alerts))
 	r.Use(authService.SessionMiddleware())
 	// CORS may abort preflight requests, so set security headers first.
 	r.Use(securityHeaders(cfg))

@@ -1,0 +1,180 @@
+zabbix_export:
+  version: '7.4'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 95f30bd1578c48389a1979fa472b6246
+      template: 'Babbel by Zabbix trapper'
+      name: 'Babbel by Zabbix trapper'
+      description: |
+        Receives the JSON snapshot Babbel pushes every minute to the trapper
+        item babbel.status when BABBEL_ZABBIX_SERVER and BABBEL_ZABBIX_HOST are
+        set. Link it to a host whose host name equals BABBEL_ZABBIX_HOST. The
+        station and alert items are discovered from that snapshot.
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: 5893402fc1f54b5c9f6c8fed4f59cddb
+          name: 'Babbel: Status'
+          type: TRAP
+          key: babbel.status
+          history: 1d
+          value_type: TEXT
+          trends: '0'
+          description: 'The snapshot Babbel sends every minute while it runs.'
+          tags:
+            - tag: component
+              value: babbel
+          triggers:
+            - uuid: 6182c5df352c4560902fe5ede671acfa
+              expression: 'nodata(/Babbel by Zabbix trapper/babbel.status,5m)=1'
+              name: 'Babbel: no status for 5 minutes'
+              priority: AVERAGE
+              description: 'Babbel stopped, or cannot reach the Zabbix server or proxy.'
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 913a662e51b048348a8e8d2fd1e57289
+              expression: 'find(/Babbel by Zabbix trapper/babbel.status,5m,"like","\"stations\":")=0 and nodata(/Babbel by Zabbix trapper/babbel.status,5m)=0 and count(/Babbel by Zabbix trapper/babbel.status,#1:now-5m)>0'
+              name: 'Babbel: no station data for 5 minutes'
+              priority: WARNING
+              description: 'Babbel runs but cannot read the stations from its database.'
+      discovery_rules:
+        - uuid: 93941461eb3c48a5a1efa4d7d2dd86df
+          name: 'Babbel: Stations'
+          type: DEPENDENT
+          key: babbel.station.discovery
+          delay: '0'
+          item_prototypes:
+            - uuid: 761e3047672c41fcaa2235ca58004f42
+              name: 'Station {#STATION_NAME}: Eligible stories'
+              type: DEPENDENT
+              key: 'babbel.station.eligible[{#STATION_ID}]'
+              delay: '0'
+              description: 'Stories a bulletin generated now could choose from.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.stations[?(@.id=={#STATION_ID})].eligible.first()'
+              master_item:
+                key: babbel.status
+              tags:
+                - tag: station
+                  value: '{#STATION_NAME}'
+              trigger_prototypes:
+                - uuid: c685f039dce74c61bc199cfa342f59cf
+                  expression: 'max(/Babbel by Zabbix trapper/babbel.station.eligible[{#STATION_ID}],10m)=0 and count(/Babbel by Zabbix trapper/babbel.station.eligible[{#STATION_ID}],#1:now-10m)>0'
+                  name: 'Station {#STATION_NAME}: no eligible stories for 10 minutes'
+                  priority: WARNING
+                  description: 'The next bulletin for this station fails with no stories.'
+            - uuid: bbf2951f27ab47809f8efe3e49934e8e
+              name: 'Station {#STATION_NAME}: Queued jobs'
+              type: DEPENDENT
+              key: 'babbel.station.queued_jobs[{#STATION_ID}]'
+              delay: '0'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.stations[?(@.id=={#STATION_ID})].queued_jobs.first()'
+              master_item:
+                key: babbel.status
+              tags:
+                - tag: station
+                  value: '{#STATION_NAME}'
+              trigger_prototypes:
+                - uuid: c04d3a8dd1f644c0ad88b1f241af1a9b
+                  expression: 'min(/Babbel by Zabbix trapper/babbel.station.queued_jobs[{#STATION_ID}],10m)>{$BABBEL_MAX_QUEUED_JOBS} and count(/Babbel by Zabbix trapper/babbel.station.queued_jobs[{#STATION_ID}],#1:now-10m)>0'
+                  name: 'Station {#STATION_NAME}: more than {$BABBEL_MAX_QUEUED_JOBS} bulletin jobs queued for 10 minutes'
+                  priority: WARNING
+                  description: 'The bulletin worker is not keeping up or not running.'
+            - uuid: 3c0a58c9bcf447c8bae4218710d9335f
+              name: 'Station {#STATION_NAME}: Last bulletin age'
+              type: DEPENDENT
+              key: 'babbel.station.last_bulletin_age[{#STATION_ID}]'
+              delay: '0'
+              value_type: FLOAT
+              units: s
+              description: 'Seconds since the latest bulletin, or -1 when the station has none.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.stations[?(@.id=={#STATION_ID})].last_bulletin_age.first()'
+              master_item:
+                key: babbel.status
+              tags:
+                - tag: station
+                  value: '{#STATION_NAME}'
+              trigger_prototypes:
+                - uuid: 9c8eba53aa934f34b3532ace60725bd0
+                  expression: '{$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"}>0 and last(/Babbel by Zabbix trapper/babbel.station.last_bulletin_age[{#STATION_ID}])>{$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"}'
+                  name: 'Station {#STATION_NAME}: no bulletin for more than {$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"} seconds'
+                  priority: AVERAGE
+                  description: 'Off until {$BABBEL_MAX_BULLETIN_AGE} is set above 0, on the host or per station as {$BABBEL_MAX_BULLETIN_AGE:"<station id>"}. A station without any bulletin reports -1 and never fires.'
+          master_item:
+            key: babbel.status
+          lld_macro_paths:
+            - lld_macro: '{#STATION_ID}'
+              path: $.id
+            - lld_macro: '{#STATION_NAME}'
+              path: $.name
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.stations
+        - uuid: a002b099c96945c09c506f8e5598dde6
+          name: 'Babbel: Alert conditions'
+          type: DEPENDENT
+          key: babbel.alert.discovery
+          delay: '0'
+          lifetime_type: DELETE_AFTER
+          lifetime: 7d
+          enabled_lifetime_type: DISABLE_NEVER
+          description: |
+            The conditions Babbel also sends alert e-mails for, while they are
+            active. A condition that leaves the snapshot turns its item to 0,
+            which resolves its problem, also after a Babbel restart.
+          item_prototypes:
+            - uuid: 2e9ab4a875aa40bc9b9c23b1949cdccc
+              name: 'Alert {#KEY}'
+              type: DEPENDENT
+              key: 'babbel.alert["{#KEY}"]'
+              delay: '0'
+              description: '1 while the condition is active, 0 after its recovery.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - $.alerts
+                - type: JSONPATH
+                  parameters:
+                    - '$[?(@.key=="{#KEY}")].length()'
+              master_item:
+                key: babbel.status
+              tags:
+                - tag: component
+                  value: alert
+              trigger_prototypes:
+                - uuid: 6662b082f90c4bb0896ee58fab503b05
+                  expression: 'last(/Babbel by Zabbix trapper/babbel.alert["{#KEY}"])>0'
+                  name: 'Babbel: {#SUMMARY}'
+                  opdata: '{#KEY}'
+                  priority: AVERAGE
+                  description: 'Mirrors a Babbel alert. The alert e-mail, if configured, carries the details.'
+          master_item:
+            key: babbel.status
+          lld_macro_paths:
+            - lld_macro: '{#KEY}'
+              path: $.key
+            - lld_macro: '{#SUMMARY}'
+              path: $.summary
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.alerts
+      macros:
+        - macro: '{$BABBEL_MAX_BULLETIN_AGE}'
+          value: '0'
+          description: 'Seconds after which a missing bulletin is a problem. 0 turns the trigger off.'
+        - macro: '{$BABBEL_MAX_QUEUED_JOBS}'
+          value: '3'
+          description: 'Queued bulletin jobs above which a station has a problem.'

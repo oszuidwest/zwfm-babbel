@@ -34,6 +34,7 @@ type Config struct {
 	BulletinJobs  BulletinJobConfig
 	TTS           TTSConfig          `envPrefix:"ELEVENLABS_"`
 	Notifications NotificationConfig `envPrefix:"NOTIFICATIONS_"`
+	Zabbix        ZabbixConfig       `envPrefix:"ZABBIX_"`
 	// LogLevel values of 5 or higher enable debug logging; lower values log at info.
 	LogLevel int `env:"LOG_LEVEL" envDefault:"4"`
 	// Environment accepts development or production.
@@ -42,14 +43,9 @@ type Config struct {
 	FrontendURL string `env:"FRONTEND_URL"`
 }
 
-// NotificationConfig defines alert delivery and duplicate-suppression policy.
+// NotificationConfig defines alert e-mail delivery.
 type NotificationConfig struct {
 	Email GraphConfig `envPrefix:"EMAIL_"`
-	// Cooldown suppresses repeats for an active alert key.
-	Cooldown time.Duration
-	// FailureThreshold failures within FailureWindow trigger an alert.
-	FailureThreshold int
-	FailureWindow    time.Duration
 }
 
 // GraphConfig defines Microsoft Graph client-credentials mail settings.
@@ -101,6 +97,19 @@ type AutomationConfig struct {
 	Key               string `env:"AUTOMATION_KEY"`
 	GenerationTimeout time.Duration
 }
+
+// ZabbixConfig defines where Babbel pushes its monitoring values. Server and
+// Host both empty disable it.
+type ZabbixConfig struct {
+	// Server is the Zabbix server or proxy that accepts trapper values.
+	Server string `env:"SERVER"`
+	Port   int    `env:"PORT" envDefault:"10051"`
+	// Host is the technical host name of Babbel in Zabbix.
+	Host string `env:"HOST"`
+}
+
+// Enabled reports whether values should be pushed.
+func (z *ZabbixConfig) Enabled() bool { return z.Server != "" && z.Host != "" }
 
 // BulletinJobConfig defines asynchronous bulletin worker settings.
 type BulletinJobConfig struct {
@@ -200,11 +209,6 @@ func fixedConfig() Config {
 			ReadTimeout:    2 * time.Minute,
 			WriteTimeout:   2 * time.Minute,
 		},
-		Notifications: NotificationConfig{
-			Cooldown:         time.Hour,
-			FailureThreshold: 3,
-			FailureWindow:    10 * time.Minute,
-		},
 	}
 }
 
@@ -238,8 +242,27 @@ func (c *Config) Validate() error {
 	if err := c.validateNotifications(); err != nil {
 		return err
 	}
+	if err := c.validateZabbix(); err != nil {
+		return err
+	}
 	if err := c.validateAudioTools(); err != nil {
 		return err
+	}
+	return nil
+}
+
+// validateZabbix permits leaving Zabbix out entirely, but rejects a server
+// without a host name or the other way round, like the e-mail settings.
+func (c *Config) validateZabbix() error {
+	z := &c.Zabbix
+	if z.Server == "" && z.Host == "" {
+		return nil
+	}
+	if z.Server == "" || z.Host == "" {
+		return errors.New("set both BABBEL_ZABBIX_SERVER and BABBEL_ZABBIX_HOST, or neither")
+	}
+	if z.Port < 1 || z.Port > 65535 {
+		return fmt.Errorf("BABBEL_ZABBIX_PORT must be between 1 and 65535, got %d", z.Port)
 	}
 	return nil
 }

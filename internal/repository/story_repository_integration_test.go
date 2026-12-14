@@ -202,8 +202,9 @@ func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(stories) != tt.want {
-				t.Fatalf("selected %d stories, want %d", len(stories), tt.want)
+			// The station status counts by the same rules.
+			if counted := eligibleStories(t, db, station.ID, tt.date); len(stories) != tt.want || counted != tt.want {
+				t.Fatalf("selected %d and counted %d stories, want %d", len(stories), counted, tt.want)
 			}
 			if tt.want == 1 {
 				assertStoryDateJSON(t, stories[0], "2026-09-26")
@@ -213,6 +214,21 @@ func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing
 			}
 		})
 	}
+}
+
+func eligibleStories(t *testing.T, db *gorm.DB, stationID int64, date time.Time) int {
+	t.Helper()
+	statuses, err := NewStationRepository(db).Statuses(t.Context(), date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range statuses {
+		if status.ID == stationID {
+			return status.Eligible
+		}
+	}
+	t.Fatalf("no status for station %d", stationID)
+	return 0
 }
 
 // An update gets local midnight; the UTC session must not store the day before.
