@@ -1454,9 +1454,7 @@ paths:
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
         - 408: the upload did not complete within the time limit.
-        - 409: the story has no voice and no `voice_id` is given
-          (`story.no_voice`), or the story's voice changed while the file was
-          processed (`story.voice_changed`). Existing audio is kept.
+        - 409: the story has no voice and no `voice_id` is given (`story.no_voice`).
         - 413: the file is larger than 100 MB.
         - 422: the `audio` file is missing (`required`), has an unsupported
           extension (`unsupported`), cannot be decoded as audio
@@ -1498,10 +1496,7 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '409':
-          description: |
-            The story has no voice and no `voice_id` is given
-            (`story.no_voice`), or its voice changed while the file was
-            processed (`story.voice_changed`).
+          description: The story has no voice and no `voice_id` is given (`story.no_voice`).
           content:
             application/problem+json:
               schema:
@@ -1529,7 +1524,7 @@ paths:
       summary: Generate story audio via text-to-speech
       description: |
         Generates audio for a story using the ElevenLabs text-to-speech API.
-        Requires the story to have text content and a voice, assigned or given as `voice_id`, with an ElevenLabs voice ID configured.
+        Requires the story to have text content and a voice with an ElevenLabs voice ID configured.
         The generated audio is stored as the story audio. If the story already has audio,
         the request fails unless `force=true` is provided, in which case the existing
         story audio is replaced.
@@ -1582,7 +1577,6 @@ paths:
             - `story.audio_exists` - the story already has audio; retry with `?force=true` to overwrite it
             - `story.no_text` - the story has no text
             - `story.no_voice` - the story has no voice assigned and no `voice_id` is given
-            - `story.voice_changed` - the story's voice changed during generation; the new audio is not stored
             - `voice.no_elevenlabs_id` - the voice has no ElevenLabs voice ID configured
             - `voice.elevenlabs_not_found` - ElevenLabs does not know the configured voice ID
             - `story.tts_text_too_long` - the story text with the style prefix is over the ElevenLabs limit

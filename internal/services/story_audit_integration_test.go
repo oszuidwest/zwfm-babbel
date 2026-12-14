@@ -74,11 +74,11 @@ func TestStoryService_ConcurrentAudioRequestsPublishOwnFiles(t *testing.T) {
 			otherInput := audioFixture(t, service, tt.source)
 
 			repo.during = func() {
-				if err := service.ProcessAudio(t.Context(), story.ID, otherInput, repository.StoryAudioUpdate{}); !errors.Is(err, tt.wantErr) {
+				if err := service.ProcessAudio(t.Context(), story.ID, otherInput, nil, nil); !errors.Is(err, tt.wantErr) {
 					t.Fatalf("other request = %v, want %v", err, tt.wantErr)
 				}
 			}
-			if err := service.ProcessAudio(t.Context(), story.ID, firstInput, repository.StoryAudioUpdate{}); err != nil {
+			if err := service.ProcessAudio(t.Context(), story.ID, firstInput, nil, nil); err != nil {
 				t.Fatalf("first request = %v, want success", err)
 			}
 
@@ -119,15 +119,7 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 			service := newAudioIntegrationService(t, db)
 			repo := &interleavingRepository{storyRepository: service.storyRepo}
 			service.storyRepo = repo
-			voice := models.Voice{Name: t.Name(), ElevenLabsVoiceID: new("test-voice")}
-			if err := db.Create(&voice).Error; err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := db.Delete(&voice).Error; err != nil {
-					t.Errorf("cleanup: %v", err)
-				}
-			})
+			voice := createAudioIntegrationVoice(t, db, "a")
 			story := createAudioIntegrationStory(t, db, &voice.ID)
 			speech, err := os.ReadFile(audioFixture(t, service, "sine=frequency=440:duration=1")) // #nosec G304 - test temp file.
 			if err != nil {
@@ -138,7 +130,7 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 			service.pronunciationInjector = NewPronunciationInjector(&fakePronunciationRuleLister{})
 			upload := audioFixture(t, service, "sine=frequency=880:duration=2")
 			repo.during = func() {
-				if err := service.ProcessAudio(t.Context(), story.ID, upload, repository.StoryAudioUpdate{ReadVoiceID: &voice.ID}); err != nil {
+				if err := service.ProcessAudio(t.Context(), story.ID, upload, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -167,15 +159,7 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 func TestGenerateTTSAuditAndFailedPublication(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := newAudioIntegrationService(t, db)
-	voice := models.Voice{Name: t.Name(), ElevenLabsVoiceID: new("test-voice")}
-	if err := db.Create(&voice).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := db.Delete(&voice).Error; err != nil {
-			t.Errorf("cleanup: %v", err)
-		}
-	})
+	voice, given := createAudioIntegrationVoice(t, db, "a"), createAudioIntegrationVoice(t, db, "b")
 	story := createAudioIntegrationStory(t, db, &voice.ID)
 	speech := func(source string) []byte {
 		data, err := os.ReadFile(audioFixture(t, service, source)) // #nosec G304 - test temp file.
@@ -189,8 +173,11 @@ func TestGenerateTTSAuditAndFailedPublication(t *testing.T) {
 	service.ttsSettingsSvc = &fakeTTSSettingsGetter{settings: &models.TTSSettings{}}
 	service.pronunciationInjector = NewPronunciationInjector(&fakePronunciationRuleLister{})
 	actor := int64(307)
-	if err := service.GenerateTTS(t.Context(), story.ID, false, nil, &actor); err != nil {
+	if err := service.GenerateTTS(t.Context(), story.ID, false, &given.ID, &actor); err != nil {
 		t.Fatal(err)
+	}
+	if got := storyVoiceOf(t, db, story.ID); speechGenerator.voice != "b" || got == nil || *got != given.ID {
+		t.Fatalf("spoken by %q, stored voice %v, want b and %d", speechGenerator.voice, got, given.ID)
 	}
 	var events []models.AuditEvent
 	if err := db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Find(&events).Error; err != nil {
@@ -221,7 +208,7 @@ func TestStoryAudioNotPublishedWhenAuditFails(t *testing.T) {
 	upload := audioFixture(t, service, "sine=frequency=440:duration=1")
 	// The repeated upload changes no column but still replaces what listeners hear.
 	for range 2 {
-		if err := service.ProcessAudio(t.Context(), story.ID, upload, repository.StoryAudioUpdate{ActorUserID: &actor}); err != nil {
+		if err := service.ProcessAudio(t.Context(), story.ID, upload, nil, &actor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,7 +228,7 @@ func TestStoryAudioNotPublishedWhenAuditFails(t *testing.T) {
 
 	sentinel := errors.New("audit unavailable")
 	testutil.RejectAuditWrites(t, db, func() error { return sentinel })
-	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=880:duration=2"), repository.StoryAudioUpdate{ActorUserID: &actor}); !errors.Is(err, sentinel) {
+	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=880:duration=2"), nil, &actor); !errors.Is(err, sentinel) {
 		t.Fatalf("ProcessAudio = %v, want audit error", err)
 	}
 	if after := audioStateOf(t, service, db, story.ID); !reflect.DeepEqual(after, published) {
@@ -259,7 +246,7 @@ func TestStoryAudioRenameFailureRollsBack(t *testing.T) {
 	}
 	before := audioStateOf(t, service, db, story.ID)
 
-	err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=880:duration=2"), repository.StoryAudioUpdate{})
+	err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=880:duration=2"), nil, nil)
 	_, isDatabaseErr := errors.AsType[*apperrors.DatabaseError](err)
 	if audioErr, ok := errors.AsType[*apperrors.AudioError](err); !ok || audioErr.Operation != "finalize" || isDatabaseErr {
 		t.Fatalf("ProcessAudio = %v, want only a finalize audio error", err)
@@ -273,7 +260,7 @@ func TestStoryAudioForMissingOrDeletedStoryKeepsPublishedFile(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := newAudioIntegrationService(t, db)
 	deleted := createAudioIntegrationStory(t, db, nil)
-	if err := service.ProcessAudio(t.Context(), deleted.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), repository.StoryAudioUpdate{}); err != nil {
+	if err := service.ProcessAudio(t.Context(), deleted.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.NewStoryRepository(db).SoftDelete(t.Context(), deleted.ID, nil); err != nil {
@@ -301,7 +288,7 @@ func TestStoryAudioForMissingOrDeletedStoryKeepsPublishedFile(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			before := audioStateOf(t, service, db, tt.id)
-			if err := service.ProcessAudio(t.Context(), tt.id, replacement, repository.StoryAudioUpdate{}); !tt.wantErr(err) {
+			if err := service.ProcessAudio(t.Context(), tt.id, replacement, nil, nil); !tt.wantErr(err) {
 				t.Fatalf("ProcessAudio = %v", err)
 			}
 			if after := audioStateOf(t, service, db, tt.id); !reflect.DeepEqual(after, before) {
@@ -330,7 +317,7 @@ func TestStoryAudioPublishedInsideTransaction(t *testing.T) {
 			}
 		},
 	}
-	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), repository.StoryAudioUpdate{}); err != nil {
+	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !probed {
@@ -351,7 +338,7 @@ func TestStoryAudioCommitsAfterRequestCancel(t *testing.T) {
 	defer cancel()
 	service.txManager = cancelAfterPublish{TxManager: service.txManager, t: t, finalPath: finalPath, cancel: cancel}
 
-	if err := service.ProcessAudio(ctx, story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), repository.StoryAudioUpdate{}); err != nil {
+	if err := service.ProcessAudio(ctx, story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil); err != nil {
 		t.Fatalf("ProcessAudio = %v, want success after the request was cancelled", err)
 	}
 	if ctx.Err() == nil {
@@ -363,69 +350,22 @@ func TestStoryAudioCommitsAfterRequestCancel(t *testing.T) {
 	}
 }
 
-// newAudioIntegrationService returns a story service that writes through db
-// and publishes into a temporary directory.
-// The voice given with new audio is stored with it, also for a story without
-// a voice.
+// A voice given with an upload is stored with the audio, also for a story
+// without a voice.
 func TestStoryAudioUploadStoresGivenVoice(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := newAudioIntegrationService(t, db)
-	voiceA, voiceB := createAudioIntegrationVoice(t, db, "a"), createAudioIntegrationVoice(t, db, "b")
-	for _, readVoiceID := range []*int64{nil, &voiceA.ID} {
-		story := createAudioIntegrationStory(t, db, readVoiceID)
-		update, err := service.CheckAudioUpload(t.Context(), story.ID, &voiceB.ID, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), update); err != nil {
-			t.Fatal(err)
-		}
-		if got := storyVoiceOf(t, db, story.ID); got == nil || *got != voiceB.ID {
-			t.Fatalf("voice from %v = %v, want %d", readVoiceID, got, voiceB.ID)
-		}
-	}
-}
-
-func TestGenerateTTSWithGivenVoice(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	service := newAudioIntegrationService(t, db)
-	voiceA, voiceB := createAudioIntegrationVoice(t, db, "a"), createAudioIntegrationVoice(t, db, "b")
-	story := createAudioIntegrationStory(t, db, &voiceA.ID)
-	speech, err := os.ReadFile(audioFixture(t, service, "sine=frequency=440:duration=1")) // #nosec G304 - test temp file.
+	given := createAudioIntegrationVoice(t, db, "b")
+	story := createAudioIntegrationStory(t, db, nil)
+	voiceID, err := service.CheckAudioUpload(t.Context(), story.ID, &given.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	speechGenerator := &fakeSpeechGenerator{data: speech}
-	service.ttsSvc = speechGenerator
-	service.ttsSettingsSvc = &fakeTTSSettingsGetter{settings: &models.TTSSettings{}}
-	service.pronunciationInjector = NewPronunciationInjector(&fakePronunciationRuleLister{})
-	if err := service.GenerateTTS(t.Context(), story.ID, false, &voiceB.ID, nil); err != nil {
+	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), voiceID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := storyVoiceOf(t, db, story.ID); speechGenerator.voice != "b" || got == nil || *got != voiceB.ID {
-		t.Fatalf("spoken by %q, stored voice %v, want b and %d", speechGenerator.voice, got, voiceB.ID)
-	}
-}
-
-// A voice change during processing rejects the new audio and leaves no file.
-func TestStoryAudioRejectedWhenVoiceChangesDuringProcessing(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	service := newAudioIntegrationService(t, db)
-	repo := &interleavingRepository{storyRepository: service.storyRepo}
-	service.storyRepo = repo
-	voiceA, voiceB := createAudioIntegrationVoice(t, db, "a"), createAudioIntegrationVoice(t, db, "b")
-	story := createAudioIntegrationStory(t, db, &voiceA.ID)
-	before := audioStateOf(t, service, db, story.ID)
-	repo.during = func() {
-		if err := db.Model(&models.Story{}).Where("id = ?", story.ID).Update("voice_id", voiceB.ID).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"),
-		repository.StoryAudioUpdate{ReadVoiceID: &voiceA.ID})
-	assertConflict(t, err, "story.voice_changed")
-	if after := audioStateOf(t, service, db, story.ID); !reflect.DeepEqual(after, before) {
-		t.Fatalf("rejected audio changed state to %+v, want %+v", after, before)
+	if got := storyVoiceOf(t, db, story.ID); got == nil || *got != given.ID {
+		t.Fatalf("stored voice %v, want %d", got, given.ID)
 	}
 }
 
@@ -454,6 +394,8 @@ func storyVoiceOf(t *testing.T, db *gorm.DB, id int64) *int64 {
 	return voiceID
 }
 
+// newAudioIntegrationService returns a story service that writes through db
+// and publishes into a temporary directory.
 func newAudioIntegrationService(t *testing.T, db *gorm.DB) *StoryService {
 	t.Helper()
 	s := newPublishAudioTestService(t)

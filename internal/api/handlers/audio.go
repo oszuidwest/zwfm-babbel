@@ -138,7 +138,7 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	if !ok {
 		return
 	}
-	update, err := h.storySvc.CheckAudioUpload(c.Request.Context(), id, voiceID, actorUserID(c))
+	voice, err := h.storySvc.CheckAudioUpload(c.Request.Context(), id, voiceID)
 	if err != nil {
 		handleServiceError(c, err, "Story")
 		return
@@ -150,7 +150,7 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	}
 	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
 
-	if err := h.storySvc.ProcessAudio(c.Request.Context(), id, tempPath, update); err != nil {
+	if err := h.storySvc.ProcessAudio(c.Request.Context(), id, tempPath, voice, actorUserID(c)); err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}

@@ -183,7 +183,7 @@ func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing
 		t.Fatal(err)
 	}
 	if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
-		Action: models.AuditActionAudio, AudioFile: "calendar.wav", DurationSeconds: 10, ReadVoiceID: &voice.ID,
+		Action: models.AuditActionAudio, AudioFile: "calendar.wav", DurationSeconds: 10,
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -203,9 +203,8 @@ type StoryAudioUpdate struct {
 	DurationSeconds float64
 	// KeepExisting returns ErrStoryHasAudio if the story already has audio.
 	KeepExisting bool
-	// ReadVoiceID must still be the story's voice, else ErrStoryVoiceChanged.
-	// VoiceID, if set, is stored as its voice with the audio.
-	ReadVoiceID, VoiceID *int64
+	// VoiceID, if set, is the voice heard in the audio and becomes the story's voice.
+	VoiceID *int64
 }
 
 // UpdateAudio updates the row and records the audit event atomically. Inside
@@ -213,16 +212,13 @@ type StoryAudioUpdate struct {
 // so the caller can publish the file before commit in row-lock order.
 func (r *StoryRepository) UpdateAudio(ctx context.Context, id int64, u StoryAudioUpdate) error {
 	return r.withAudit(ctx, id, u.Action, u.ActorUserID, func(ctx context.Context, before *storyAuditRow) error {
-		if (before.VoiceID == nil) != (u.ReadVoiceID == nil) || before.VoiceID != nil && *before.VoiceID != *u.ReadVoiceID {
-			return ErrStoryVoiceChanged
-		}
 		if u.KeepExisting && before.DeletedAt == nil && before.AudioFile != nil && *before.AudioFile != "" {
 			return ErrStoryHasAudio
 		}
 		return r.UpdateByID(ctx, id, map[string]any{
 			"audio_file":       u.AudioFile,
 			"duration_seconds": u.DurationSeconds,
-			"voice_id":         cmp.Or(u.VoiceID, u.ReadVoiceID),
+			"voice_id":         cmp.Or(u.VoiceID, before.VoiceID),
 		})
 	})
 }
