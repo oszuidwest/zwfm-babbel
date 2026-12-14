@@ -107,7 +107,7 @@ func TestStoryNormalizationFilter(t *testing.T) {
 func TestSilenceTrimFilter(t *testing.T) {
 	t.Parallel()
 	trim := "silenceremove=start_periods=1:start_duration=0:start_threshold=-42.5dB:detection=rms:window=0.01"
-	if got, want := silenceTrimFilter(-42.5), trim+",areverse,"+trim+",areverse"; got != want {
+	if got, want := silenceTrimFilter(-42.5), "aformat=sample_fmts=dbl:sample_rates=48000,"+trim+",areverse,"+trim+",areverse"; got != want {
 		t.Fatalf("silenceTrimFilter(-42.5) = %q, want %q", got, want)
 	}
 }
