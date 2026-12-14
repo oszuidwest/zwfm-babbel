@@ -187,3 +187,35 @@ func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, mo
 func containsStory(stories []repository.BulletinStoryData, id int64) bool {
 	return slices.ContainsFunc(stories, func(s repository.BulletinStoryData) bool { return s.ID == id })
 }
+
+// Audio was made in the story's voice, so once it exists only that voice may be sent.
+func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
+	db := openAuditIntegrationTx(t)
+	service := newAudioIntegrationService(t, db)
+	voices := []models.Voice{{Name: t.Name() + " A"}, {Name: t.Name() + " B"}}
+	if err := db.Create(&voices).Error; err != nil {
+		t.Fatal(err)
+	}
+	story := models.Story{Title: t.Name(), Text: "News", VoiceID: &voices[0].ID,
+		StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now())}
+	if err := db.Create(&story).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &voices[1].ID}); err != nil {
+		t.Fatalf("Update() voice without audio = %v, want success", err)
+	}
+	if err := db.Model(&story).Update("audio_file", "story.wav").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &voices[1].ID}); err != nil {
+		t.Fatalf("Update() with the same voice = %v, want success", err)
+	}
+	title := "Changed"
+	_, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: &title, VoiceID: &voices[0].ID})
+	assertConflict(t, err, "story.voice_locked")
+	saved, err := service.GetByID(t.Context(), story.ID)
+	if err != nil || *saved.VoiceID != voices[1].ID || saved.Title != story.Title {
+		t.Fatalf("story after refused update = %+v, %v; want it unchanged", saved, err)
+	}
+}

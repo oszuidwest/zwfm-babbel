@@ -1801,6 +1801,9 @@ paths:
         Audio file must be uploaded separately via POST /stories/{id}/audio.
         A body that sets no field fails with 422 (`request`, `empty_update`);
         a `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
+        A story with audio keeps its voice: a different `voice_id` fails with
+        409 (`story.voice_locked`) and nothing changes. Upload or generate new
+        audio with `voice_id` to change it. The same `voice_id` is accepted.
       tags:
         - Stories
       parameters:
@@ -1905,7 +1908,8 @@ paths:
         story field other than `status` without a restore, or a soft delete
         with another field, fails with 422 (`request`, `unsupported`). An
         unknown status fails with 422 (`status`, `invalid_choice`); other
-        field errors match `PUT /stories/{id}`.
+        field errors match `PUT /stories/{id}`, including 409
+        (`story.voice_locked`) for a different `voice_id` on a story with audio.
       tags:
         - Stories
       parameters:
@@ -5613,6 +5617,7 @@ components:
         - `stationvoice.jingle_locked` - The station or voice cannot change while the station-voice has a jingle, intro or outro
         - `stationvoice.pair_changed` - The station-voice moved to another station or voice while its jingle, intro or outro upload ran; upload it again
         - `story.delete_event_mismatch` - A conditional restore named a delete audit event that is not the story's latest delete event
+        - `story.voice_locked` - The story has audio, so its voice can only change with new audio
       content:
         application/problem+json:
           schema:

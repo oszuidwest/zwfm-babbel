@@ -32,7 +32,8 @@ var (
 	// recovery hint names their own table do not misreport it.
 	ErrAuditSchemaUnavailable = errors.New("audit_events table unavailable")
 
-	// ErrStoryHasAudio indicates a StoryAudioUpdate with KeepExisting found audio.
+	// ErrStoryHasAudio indicates a StoryAudioUpdate with KeepExisting, or a
+	// voice change, found audio.
 	ErrStoryHasAudio = errors.New("story already has audio")
 
 	// ErrDeleteEventMismatch indicates a conditional restore whose delete
