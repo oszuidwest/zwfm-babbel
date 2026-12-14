@@ -458,29 +458,25 @@ func (s *Service) buildBulletinMix(
 
 		if pauseMs > 0 && i < len(paths)-1 {
 			filters = append(filters, fmt.Sprintf("[%d:a]apad=pad_dur=%dms[padded%d]", i, pauseMs, i))
+			fmt.Fprintf(&concatInputs, "[padded%d]", i)
 		} else {
-			filters = append(filters, fmt.Sprintf("[%d:a]anull[padded%d]", i, i))
+			fmt.Fprintf(&concatInputs, "[%d:a]", i)
 		}
-		fmt.Fprintf(&concatInputs, "[padded%d]", i)
 	}
-	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=0:a=1[concat_messages]", concatInputs.String(), len(paths)))
 
 	shape, err := s.shapeBed(ctx, jingle, bedPath, paths, pauseMs, mixMs)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var timing []string
+	spoken := fmt.Sprintf("%sconcat=n=%d:v=0:a=1", concatInputs.String(), len(paths))
 	if mixMs > 0 {
-		timing = append(timing, fmt.Sprintf("adelay=%d", mixMs))
+		spoken += fmt.Sprintf(",adelay=%d", mixMs)
 	}
 	if shape.tail > 0 {
-		timing = append(timing, fmt.Sprintf("apad=pad_dur=%dms", int(math.Round(shape.tail*1000))))
+		spoken += fmt.Sprintf(",apad=pad_dur=%dms", int(math.Round(shape.tail*1000)))
 	}
-	if len(timing) == 0 {
-		timing = append(timing, "anull")
-	}
-	filters = append(filters, "[concat_messages]"+strings.Join(timing, ",")+"[messages]")
+	filters = append(filters, spoken+"[messages]")
 
 	inputs, filters = addJingleMix(inputs, filters, bedPath, len(paths), shape)
 	return inputs, filters, nil
