@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
@@ -37,11 +38,9 @@ func TestStationVoiceFilesAlertsAndResolvesPerStation(t *testing.T) {
 	writeAudioStub(t, utils.StationVoicePath(service.config, 3, missingVoiceID, models.PartJingle), 1)
 
 	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &missingVoiceID})
-	if _, filters := addJingleMix(nil, nil, bed, 1, bedShape{}); len(filters) != 1 || filters[0] != "[messages]anull[mixed]" {
-		t.Fatalf("filters = %v", filters)
-	}
-	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-jingle:station:3" {
-		t.Fatalf("events = %+v", alerts.events)
+	if bed != "" || len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-jingle:station:3" ||
+		!strings.Contains(alerts.events[0].Details, "no jingle recorded") || strings.Contains(alerts.events[0].Details, "no readable") {
+		t.Fatalf("bed = %q, alerts = %+v", bed, alerts.events)
 	}
 	writeAudioStub(t, utils.StationVoicePath(service.config, 3, availableVoiceID, models.PartJingle), 1)
 	alerts.resolved = nil

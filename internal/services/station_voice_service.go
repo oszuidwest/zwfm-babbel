@@ -176,19 +176,8 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 	return stationVoice, nil
 }
 
-// Delete removes a relationship and its jingle, intro and outro files. The row
-// is locked before it is read, so a pair change or upload either commits
-// first and is seen, or waits for the delete. The canonical files of the
-// locked pair are removed even when the row recorded none, because an upload
-// whose commit failed can leave one published. The files are removed before
-// commit, while the uncommitted delete still blocks a replacement for the same
-// pair, so the cleanup cannot remove the replacement's audio. A file that
-// cannot be removed is logged and left behind: bulletins and downloads use
-// only the files a row records. A failed commit can keep
-// the row without its audio; bulletins then play without it until a new
-// upload. The transaction ignores request cancellation, so a client that
-// disconnects after the files are removed cannot roll the delete back;
-// stationVoiceDeleteTimeout bounds it instead.
+// Delete removes a relationship and its jingle, intro and outro files; see
+// removeAudio.
 func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
 	return s.removeAudio(ctx, id, apperrors.OpDelete, models.StationVoiceParts, func(txCtx context.Context) error {
 		return s.stationVoiceRepo.Delete(txCtx, id)
@@ -196,7 +185,7 @@ func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
 }
 
 // DeleteSegment clears the intro or outro of a station-voice and removes its
-// canonical file, under the same lock, ordering and timeout as Delete.
+// file; see removeAudio.
 func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segment models.StationVoicePart) error {
 	return s.removeAudio(ctx, id, apperrors.OpUpdate, []models.StationVoicePart{segment}, func(txCtx context.Context) error {
 		return s.stationVoiceRepo.UpdatePart(txCtx, id, segment, "", nil)
@@ -204,8 +193,16 @@ func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segme
 }
 
 // removeAudio locks row id, applies change as op and removes the canonical
-// files of parts for the locked pair, as Delete describes. A file that is
-// already gone is not an error.
+// files of parts for the locked pair. A pair change or upload either commits
+// first and is seen, or waits. A file is removed even when the row records
+// none, because an upload whose commit failed can leave one published, and
+// before commit, while the lock still blocks a replacement for the same pair,
+// so the cleanup cannot remove the replacement's audio. A file that cannot be
+// removed is logged and left behind: bulletins and downloads use only the
+// files a row records. A failed commit can keep the row without its audio
+// until a new upload. The transaction ignores request cancellation, so a
+// client that disconnects after the files are removed cannot roll the change
+// back; stationVoiceDeleteTimeout bounds it instead.
 func (s *StationVoiceService) removeAudio(ctx context.Context, id int64, op apperrors.Operation,
 	parts []models.StationVoicePart, change func(context.Context) error,
 ) error {

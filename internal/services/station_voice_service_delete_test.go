@@ -3,13 +3,12 @@ package services
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
 
 func newDeleteTestService(t *testing.T, row models.StationVoice) (*StationVoiceService, *jingleAudioRepository, *jingleTxManager) {
@@ -25,25 +24,19 @@ func newDeleteTestService(t *testing.T, row models.StationVoice) (*StationVoiceS
 
 // An upload whose commit failed leaves its file published while the row
 // records none, so Delete removes every file of the pair and nothing else. A
-// file that cannot be removed is left behind without stopping the delete or
-// the removal of the other files.
+// file that cannot be removed, here a non-empty directory, is left behind
+// without stopping the delete or the removal of the other files.
 func TestStationVoiceService_DeleteRemovesUnrecordedFiles(t *testing.T) {
 	t.Parallel()
 	service, repo, _ := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
-	// A non-empty directory under the jingle's name cannot be removed.
-	jingle := utils.StationVoicePath(service.config, 1, 2, models.PartJingle)
-	if err := os.MkdirAll(filepath.Join(jingle, "keep"), 0o700); err != nil {
+	jingle, outro, other := models.PartJingle.Filename(1, 2), models.PartOutro.Filename(1, 2), models.PartJingle.Filename(4, 2)
+	if err := os.CopyFS(service.config.Audio.ProcessedPath, fstest.MapFS{
+		jingle + "/keep":                {},
+		models.PartIntro.Filename(1, 2): {},
+		outro + "/keep":                 {},
+		other:                           {},
+	}); err != nil {
 		t.Fatal(err)
-	}
-	for _, path := range []string{
-		utils.StationVoicePath(service.config, 1, 2, models.PartIntro),
-		utils.StationVoicePath(service.config, 1, 2, models.PartOutro),
-		utils.StationVoicePath(service.config, 4, 2, models.PartJingle),
-	} {
-		// #nosec G703 - storage root and numeric IDs are controlled by the test.
-		if err := os.WriteFile(path, []byte("audio"), 0o600); err != nil {
-			t.Fatal(err)
-		}
 	}
 
 	if err := service.Delete(t.Context(), 3); err != nil {
@@ -53,9 +46,8 @@ func TestStationVoiceService_DeleteRemovesUnrecordedFiles(t *testing.T) {
 		t.Fatal("row was not deleted")
 	}
 	entries, err := os.ReadDir(service.config.Audio.ProcessedPath)
-	if err != nil || len(entries) != 2 || entries[0].Name() != models.PartJingle.Filename(1, 2) ||
-		entries[1].Name() != models.PartJingle.Filename(4, 2) {
-		t.Fatalf("processed directory = %v, %v; want only both jingles", entries, err)
+	if err != nil || len(entries) != 3 || entries[0].Name() != jingle || entries[1].Name() != outro || entries[2].Name() != other {
+		t.Fatalf("processed directory = %v, %v; want only %s, %s and %s", entries, err, jingle, outro, other)
 	}
 }
 

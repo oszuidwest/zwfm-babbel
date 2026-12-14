@@ -129,7 +129,7 @@ Two station-voice settings change how the bed ends:
 
 Babbel times the fade-out from the real length of the audio files, and stores the length of the rendered bulletin as its `duration_seconds`.
 
-If the file of a recorded intro or outro is missing, Babbel makes the bulletin without it and sends an alert.
+If the station-voice records no jingle, or the file of a recorded jingle, intro or outro is missing, Babbel makes the bulletin without it and sends an alert.
 
 ## Loudness Normalization
 

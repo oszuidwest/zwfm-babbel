@@ -500,28 +500,24 @@ func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle
 	}
 	voiceID := *jingle.VoiceID
 	usable := func(part models.StationVoicePart, file string) string {
-		path := utils.StationVoicePath(s.config, stationID, voiceID, part)
 		alertKey := fmt.Sprintf("bulletin:missing-%s:station:%d", part, stationID)
 		title := strings.ToUpper(string(part[:1])) + string(part[1:])
-		var err error
-		switch {
-		case file != "":
-			err = validateStationVoiceFile(path)
-		case part == models.PartJingle:
-			err = errors.New("no jingle recorded")
-		default:
-			path = ""
-		}
-		if err != nil {
-			if file == "" {
-				logger.Debug("Station-voice has no jingle, generating bulletin without it", "path", path)
-			} else {
+		var path, reason string
+		if file != "" {
+			path = utils.StationVoicePath(s.config, stationID, voiceID, part)
+			if err := validateStationVoiceFile(path); err != nil {
 				logger.Warn("Station-voice file is not usable", "part", part, "path", path, "error", err)
+				reason = fmt.Sprintf("no readable %s at %s: %v", part, path, err)
 			}
+		} else if part == models.PartJingle {
+			logger.Debug("Station-voice has no jingle, generating bulletin without it", "station_id", stationID, "voice_id", voiceID)
+			reason = "no jingle recorded"
+		}
+		if reason != "" {
 			s.alerts.Alert(ctx, notify.Event{
 				Key:     alertKey,
 				Summary: fmt.Sprintf("%s missing for station %d", title, stationID),
-				Details: fmt.Sprintf("Voice %d has no readable %s at %s: %v. The bulletin was generated without it.", voiceID, part, path, err),
+				Details: fmt.Sprintf("Voice %d: %s. The bulletin was generated without it.", voiceID, reason),
 			})
 			return ""
 		}
