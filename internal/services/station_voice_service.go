@@ -193,16 +193,13 @@ func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segme
 }
 
 // removeAudio locks row id, applies change as op and removes the canonical
-// files of parts for the locked pair. A pair change or upload either commits
-// first and is seen, or waits. A file is removed even when the row records
-// none, because an upload whose commit failed can leave one published, and
-// before commit, while the lock still blocks a replacement for the same pair,
-// so the cleanup cannot remove the replacement's audio. A file that cannot be
-// removed is logged and left behind: bulletins and downloads use only the
-// files a row records. A failed commit can keep the row without its audio
-// until a new upload. The transaction ignores request cancellation, so a
-// client that disconnects after the files are removed cannot roll the change
-// back; stationVoiceDeleteTimeout bounds it instead.
+// files of parts for the locked pair, before commit, so a replacement waiting
+// on the lock cannot lose its audio. A file is removed even when the row
+// records none, since an upload whose commit failed can leave one. A removal
+// error rolls the change back until a file is removed; after that it is
+// logged and the file left, which nothing plays or serves. A failed commit can
+// keep the row without its audio. The transaction ignores request
+// cancellation; stationVoiceDeleteTimeout bounds it.
 func (s *StationVoiceService) removeAudio(ctx context.Context, id int64, op apperrors.Operation,
 	parts []models.StationVoicePart, change func(context.Context) error,
 ) error {
@@ -216,12 +213,17 @@ func (s *StationVoiceService) removeAudio(ctx context.Context, id int64, op appe
 		if err := change(txCtx); err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, op, err)
 		}
+		removed := false
 		for _, part := range parts {
 			path := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
 			if err := os.Remove(path); err == nil {
+				removed = true
 				logger.Info("Removed station-voice audio file", "part", part, "station_voice_id", stationVoice.ID,
 					"station_id", stationVoice.StationID, "voice_id", stationVoice.VoiceID)
 			} else if !errors.Is(err, os.ErrNotExist) {
+				if !removed {
+					return fmt.Errorf("station-voice %d: %w", id, err)
+				}
 				logger.Error("Failed to remove station-voice audio file", "part", part, "path", path,
 					"station_voice_id", stationVoice.ID, "error", err)
 			}

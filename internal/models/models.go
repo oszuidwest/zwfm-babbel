@@ -139,7 +139,7 @@ const (
 	PartOutro StationVoicePart = "outro"
 )
 
-// StationVoiceParts lists every part of a station-voice.
+// StationVoiceParts lists every part, the jingle first, so a delete never leaves it behind.
 var StationVoiceParts = []StationVoicePart{PartJingle, PartIntro, PartOutro}
 
 // Filename returns the canonical filename of p for a station/voice pair.

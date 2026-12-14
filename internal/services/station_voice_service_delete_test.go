@@ -2,7 +2,9 @@ package services
 
 import (
 	"errors"
+	"io/fs"
 	"os"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -22,32 +24,33 @@ func newDeleteTestService(t *testing.T, row models.StationVoice) (*StationVoiceS
 	}, repo, txManager
 }
 
-// An upload whose commit failed leaves its file published while the row
-// records none, so Delete removes every file of the pair and nothing else. A
-// file that cannot be removed, here a non-empty directory, is left behind
-// without stopping the delete or the removal of the later files.
+// A failed upload commit can leave canonical audio that the row never recorded,
+// so Delete removes every file of the pair. A file that cannot be removed, here
+// a non-empty directory, rolls the delete back until a file is removed.
 func TestStationVoiceService_DeleteRemovesUnrecordedFiles(t *testing.T) {
 	t.Parallel()
-	service, repo, _ := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
-	jingle, intro, other := models.PartJingle.Filename(1, 2), models.PartIntro.Filename(1, 2), models.PartJingle.Filename(4, 2)
-	if err := os.CopyFS(service.config.Audio.ProcessedPath, fstest.MapFS{
-		jingle + "/keep":                {},
-		intro + "/keep":                 {},
-		models.PartOutro.Filename(1, 2): {},
-		other:                           {},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := service.Delete(t.Context(), 3); err != nil {
-		t.Fatalf("Delete() = %v", err)
-	}
-	if !repo.deleted {
-		t.Fatal("row was not deleted")
-	}
-	entries, err := os.ReadDir(service.config.Audio.ProcessedPath)
-	if err != nil || len(entries) != 3 || entries[0].Name() != intro || entries[1].Name() != jingle || entries[2].Name() != other {
-		t.Fatalf("processed directory = %v, %v; want only %s, %s and %s", entries, err, intro, jingle, other)
+	jingle, intro := models.PartJingle.Filename(1, 2), models.PartIntro.Filename(1, 2)
+	outro, other := models.PartOutro.Filename(1, 2), models.PartJingle.Filename(4, 2)
+	for stuck, want := range map[string][]string{
+		jingle: {intro, jingle, outro, other},
+		intro:  {intro, other},
+	} {
+		service, repo, tx := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
+		dir := service.config.Audio.ProcessedPath
+		files := fstest.MapFS{jingle: {}, intro: {}, outro: {}, other: {}, stuck + "/keep": {}}
+		delete(files, stuck)
+		if err := os.CopyFS(dir, files); err != nil {
+			t.Fatal(err)
+		}
+		wantRollback := stuck == jingle
+		err := service.Delete(t.Context(), 3)
+		if !repo.deleted || tx.rolledBack != wantRollback || (err != nil) != wantRollback {
+			t.Fatalf("stuck %s: Delete = %v, delete called = %v, rollback = %v; want rollback %v",
+				stuck, err, repo.deleted, tx.rolledBack, wantRollback)
+		}
+		if got, err := fs.Glob(os.DirFS(dir), "*"); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("stuck %s: files = %v, %v; want %v", stuck, got, err, want)
+		}
 	}
 }
 
