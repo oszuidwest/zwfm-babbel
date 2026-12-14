@@ -4682,7 +4682,9 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Voice ID. Omit or set to null to keep current value unchanged
+          description: |
+            Omit or send null to keep the current voice. Replacing an assigned voice on a story with audio
+            returns 409 (`story.voice_locked`). To replace it, send `voice_id` with an upload or forced TTS.
         status:
           type: [string, 'null']
           enum: [draft, active, expired, null]
@@ -5613,6 +5615,7 @@ components:
         - `stationvoice.jingle_locked` - The station or voice cannot change while the station-voice has a jingle, intro or outro
         - `stationvoice.pair_changed` - The station-voice moved to another station or voice while its jingle, intro or outro upload ran; upload it again
         - `story.delete_event_mismatch` - A conditional restore named a delete audit event that is not the story's latest delete event
+        - `story.voice_locked` - The story has audio, so its voice can only change with new audio
       content:
         application/problem+json:
           schema:

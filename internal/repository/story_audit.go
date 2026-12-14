@@ -76,6 +76,11 @@ func readStoryAuditRow(db *gorm.DB, id int64) (*storyAuditRow, error) {
 	return &story, nil
 }
 
+// hasAudio reports whether a live story has audio.
+func (story *storyAuditRow) hasAudio() bool {
+	return story.DeletedAt == nil && story.AudioFile != nil && *story.AudioFile != ""
+}
+
 func (story *storyAuditRow) values() map[string]any {
 	return map[string]any{
 		"title":            story.Title,
