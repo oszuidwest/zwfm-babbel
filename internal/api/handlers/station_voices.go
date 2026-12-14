@@ -3,7 +3,7 @@ package handlers
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/services"
+	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
 
@@ -48,7 +48,7 @@ func (h *Handlers) CreateStationVoice(c *gin.Context) {
 		return
 	}
 
-	serviceReq := &services.CreateStationVoiceRequest{
+	stationVoice := &models.StationVoice{
 		StationID:  *req.StationID,
 		VoiceID:    *req.VoiceID,
 		MixPoint:   req.MixPoint,
@@ -56,8 +56,7 @@ func (h *Handlers) CreateStationVoice(c *gin.Context) {
 		BedFadeOut: req.BedFadeOut,
 	}
 
-	stationVoice, err := h.stationVoiceSvc.Create(c.Request.Context(), serviceReq)
-	if err != nil {
+	if err := h.stationVoiceSvc.Create(c.Request.Context(), stationVoice); err != nil {
 		handleServiceError(c, err, "Station-voice relationship")
 		return
 	}
@@ -81,9 +80,8 @@ func (h *Handlers) UpdateStationVoice(c *gin.Context) {
 		return
 	}
 
-	serviceReq := services.UpdateStationVoiceRequest(req)
-
-	updated, err := h.stationVoiceSvc.Update(c.Request.Context(), id, &serviceReq)
+	updates := repository.StationVoiceUpdate(req)
+	updated, err := h.stationVoiceSvc.Update(c.Request.Context(), id, &updates)
 	if err != nil {
 		handleServiceError(c, err, "Station-voice relationship")
 		return

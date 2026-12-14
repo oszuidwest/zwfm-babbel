@@ -79,13 +79,13 @@ func (r *StoryRepository) Create(ctx context.Context, data *StoryCreateData) (*m
 		if err := db.Create(story).Error; err != nil {
 			return ParseDBError(err)
 		}
-		values, err := storyAuditValues(db, story.ID)
+		row, err := readStoryAuditRow(db, story.ID)
 		if err != nil {
 			return err
 		}
 		return RecordAudit(ctx, models.AuditEvent{
 			UserID: data.ActorUserID, EntityType: models.AuditEntityStory, EntityID: story.ID, Action: models.AuditActionCreate,
-		}, nil, values)
+		}, nil, row.values())
 	})
 	if err != nil {
 		return nil, err
@@ -136,28 +136,27 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 	if len(updateMap) == 0 {
 		return nil
 	}
-	return r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, func(ctx context.Context) error {
+	return r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, func(ctx context.Context, _ *storyAuditRow) error {
 		return r.UpdateByID(ctx, id, updateMap)
 	})
 }
 
 // SoftDelete marks a story as deleted without removing it from the database.
 func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID *int64) error {
-	return r.withAudit(ctx, id, models.AuditActionDelete, actorUserID, func(ctx context.Context) error {
-		err := r.classifyWriteError(ctx, id, r.Delete(ctx, id), true)
-		if _, ok := errors.AsType[*StoryDeletedError](err); ok {
+	return r.withAudit(ctx, id, models.AuditActionDelete, actorUserID, func(ctx context.Context, before *storyAuditRow) error {
+		if before.DeletedAt != nil {
 			return nil
 		}
-		return err
+		return r.Delete(ctx, id)
 	})
 }
 
 // Restore clears the deleted_at timestamp. With deleteEventID, a deleted story
 // is restored only when that delete audit event is its current deletion.
 func (r *StoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64) error {
-	return r.withAudit(ctx, id, models.AuditActionRestore, actorUserID, func(ctx context.Context) error {
+	return r.withAudit(ctx, id, models.AuditActionRestore, actorUserID, func(ctx context.Context, before *storyAuditRow) error {
 		db := DBFromContext(ctx, r.db)
-		if deleteEventID != nil {
+		if deleteEventID != nil && before.DeletedAt != nil {
 			if err := r.checkCurrentDeletion(ctx, id, *deleteEventID); err != nil {
 				return err
 			}
@@ -175,19 +174,11 @@ func (r *StoryRepository) Restore(ctx context.Context, id int64, actorUserID, de
 	})
 }
 
-// checkCurrentDeletion returns ErrDeleteEventMismatch when the story is deleted and its
-// latest delete audit event is not eventID. Callers hold the story row lock; the reads
-// lock to skip the transaction's snapshot.
+// checkCurrentDeletion checks the latest delete event for a deleted, locked story.
+// Its locking read sees an event committed after the transaction snapshot.
 func (r *StoryRepository) checkCurrentDeletion(ctx context.Context, id, eventID int64) error {
 	db := DBFromContext(ctx, r.db).WithContext(ctx)
 	locking := clause.Locking{Strength: clause.LockingStrengthUpdate}
-	var story struct{ DeletedAt *time.Time }
-	if err := db.Clauses(locking).Table("stories").Select("deleted_at").Where("id = ?", id).Take(&story).Error; err != nil {
-		return ParseDBError(err)
-	}
-	if story.DeletedAt == nil {
-		return nil
-	}
 	var latest []int64
 	// Without the hint, a small table can get a primary key scan that locks its newest rows.
 	if err := db.Clauses(locking).Table("audit_events FORCE INDEX (idx_audit_entity)").
@@ -217,20 +208,9 @@ type StoryAudioUpdate struct {
 // a caller's transaction the row stays locked until that transaction commits,
 // so the caller can publish the file before commit in row-lock order.
 func (r *StoryRepository) UpdateAudio(ctx context.Context, id int64, u StoryAudioUpdate) error {
-	return r.withAudit(ctx, id, u.Action, u.ActorUserID, func(ctx context.Context) error {
-		if u.KeepExisting {
-			// A locking read sees committed audio, also when an earlier read in
-			// this transaction started an older snapshot. UpdateByID reports a
-			// deleted story.
-			var audioFile *string
-			if err := DBFromContext(ctx, r.db).WithContext(ctx).Table("stories").
-				Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-				Where("id = ? AND deleted_at IS NULL", id).Select("audio_file").Scan(&audioFile).Error; err != nil {
-				return ParseDBError(err)
-			}
-			if audioFile != nil && *audioFile != "" {
-				return ErrStoryHasAudio
-			}
+	return r.withAudit(ctx, id, u.Action, u.ActorUserID, func(ctx context.Context, before *storyAuditRow) error {
+		if u.KeepExisting && before.DeletedAt == nil && before.AudioFile != nil && *before.AudioFile != "" {
+			return ErrStoryHasAudio
 		}
 		return r.UpdateByID(ctx, id, map[string]any{
 			"audio_file":       u.AudioFile,
@@ -315,12 +295,21 @@ func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResu
 // BulletinStoryData contains story data with the station-voice settings of
 // its voice for audio processing.
 type BulletinStoryData struct {
-	models.Story
-	MixPoint   float64 `gorm:"column:mix_point"`
-	IntroFile  string  `gorm:"column:intro_file"`
-	OutroFile  string  `gorm:"column:outro_file"`
-	BedLoop    bool    `gorm:"column:bed_loop"`
-	BedFadeOut float64 `gorm:"column:bed_fade_out"`
+	ID          int64
+	IsBreaking  bool
+	StartDate   models.Date `json:"start_date"`
+	EndDate     models.Date `json:"end_date"`
+	BulletinMix `gorm:"embedded"`
+}
+
+// BulletinMix holds the highest-priority story's station-voice settings for playback.
+type BulletinMix struct {
+	VoiceID    *int64
+	MixPoint   float64
+	IntroFile  string
+	OutroFile  string
+	BedLoop    bool
+	BedFadeOut float64
 }
 
 // GetStoriesForBulletin selects up to limit stories with the station-voice
@@ -356,7 +345,8 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 
 	err := r.db.WithContext(ctx).
 		Model(&models.Story{}).
-		Select("stories.*, sv.mix_point, sv.intro_file, sv.outro_file, sv.bed_loop, sv.bed_fade_out, "+
+		Select("stories.id, stories.is_breaking, stories.start_date, stories.end_date, stories.voice_id, "+
+			"sv.mix_point, sv.intro_file, sv.outro_file, sv.bed_loop, sv.bed_fade_out, "+
 			lastUsedSubquery+" as last_used_today", stationID, todayLocal).
 		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = stories.voice_id", stationID).
 		Where("stories.status = ?", models.StoryStatusActive).

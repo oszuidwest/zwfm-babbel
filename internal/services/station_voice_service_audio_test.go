@@ -21,15 +21,22 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
 
+// jingleAudioRepository holds one station-voice row, which only queries
+// inside the transaction can lock, change and delete.
 type jingleAudioRepository struct {
 	stationVoiceRepository
 	// row is what GetForUpdate returns; newJingleTestService seeds it with the
-	// loaded station-voice.
-	row       models.StationVoice
-	update    func()
-	err       error
-	id        int64
-	audioFile string
+	// loaded station-voice. A zero row is missing.
+	row     models.StationVoice
+	update  func()
+	err     error
+	deleted bool
+	// id, segment, file and duration are what UpdatePart last recorded.
+	id       int64
+	segment  models.StationVoicePart
+	file     string
+	duration *float64
+	updated  bool
 }
 
 func (r *jingleAudioRepository) GetForUpdate(ctx context.Context, id int64) (*models.StationVoice, error) {
@@ -43,7 +50,15 @@ func (r *jingleAudioRepository) GetForUpdate(ctx context.Context, id int64) (*mo
 	return &row, nil
 }
 
-func (r *jingleAudioRepository) UpdatePart(ctx context.Context, id int64, _ models.StationVoicePart, filename string, _ *float64) error {
+func (r *jingleAudioRepository) Delete(ctx context.Context, _ int64) error {
+	if ctx.Value(jingleTxKey{}) == nil {
+		return errors.New("Delete ran outside the transaction")
+	}
+	r.deleted = true
+	return nil
+}
+
+func (r *jingleAudioRepository) UpdatePart(ctx context.Context, id int64, segment models.StationVoicePart, file string, duration *float64) error {
 	if ctx.Value(jingleTxKey{}) == nil {
 		return errors.New("UpdatePart ran outside the transaction")
 	}
@@ -53,7 +68,7 @@ func (r *jingleAudioRepository) UpdatePart(ctx context.Context, id int64, _ mode
 	if r.err != nil {
 		return r.err
 	}
-	r.id, r.audioFile = id, filename
+	r.id, r.segment, r.file, r.duration, r.updated = id, segment, file, duration, true
 	return nil
 }
 
@@ -243,8 +258,8 @@ func TestStationVoiceService_ConcurrentJingleRequestsPublishOwnFiles(t *testing.
 			// The first request publishes last and must publish its own bytes.
 			assertJingleContent(t, service, stationVoice, expected)
 			filename := models.PartJingle.Filename(stationVoice.StationID, stationVoice.VoiceID)
-			if repo.id != stationVoice.ID || repo.audioFile != filename {
-				t.Fatalf("row = %d, %q; want %d, %q", repo.id, repo.audioFile, stationVoice.ID, filename)
+			if repo.id != stationVoice.ID || repo.file != filename {
+				t.Fatalf("row = %d, %q; want %d, %q", repo.id, repo.file, stationVoice.ID, filename)
 			}
 			assertUmaskMode(t, utils.StationVoicePath(service.config, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle))
 			assertNoProcessingJingles(t, service, stationVoice)
@@ -323,8 +338,8 @@ func TestStationVoiceService_JingleRefusesChangedPair(t *testing.T) {
 			if conflict, ok := errors.AsType[*apperrors.ConflictError](err); !ok || conflict.Code != "stationvoice.pair_changed" || isDatabaseErr {
 				t.Fatalf("ProcessPart() = %v, want stationvoice.pair_changed conflict", err)
 			}
-			if repo.audioFile != "" {
-				t.Fatalf("row jingle = %q, want unchanged", repo.audioFile)
+			if repo.file != "" {
+				t.Fatalf("row jingle = %q, want unchanged", repo.file)
 			}
 			if !service.txManager.(*jingleTxManager).rolledBack {
 				t.Fatal("transaction was not rolled back")
@@ -348,8 +363,8 @@ func TestStationVoiceService_JingleForDeletedStationVoice(t *testing.T) {
 		notFound.ID == nil || *notFound.ID != stationVoice.ID {
 		t.Fatalf("ProcessPart() = %v, want StationVoice %d not found", err, stationVoice.ID)
 	}
-	if repo.audioFile != "" {
-		t.Fatalf("row jingle = %q, want none", repo.audioFile)
+	if repo.file != "" {
+		t.Fatalf("row jingle = %q, want none", repo.file)
 	}
 	entries, err := os.ReadDir(service.config.Audio.ProcessedPath)
 	if err != nil || len(entries) != 0 {

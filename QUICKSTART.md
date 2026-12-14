@@ -232,7 +232,7 @@ docker compose run --rm --no-deps babbel ./babbel -check-migrations &&
   docker compose up -d
 ```
 
-Babbel applies the migrations of a new version when it starts, and logs each one. Make the backup above first: a migration cannot be undone. Babbel upgrades databases of Babbel 1.1 and newer; the [README](README.md#database-migrations) describes the first start on a database of Babbel 1.1.
+Babbel applies the migrations of a new version when it starts, and logs each one. Make the backup above first: a migration cannot be undone. Update a database of Babbel 1.1 with Babbel 1.2 first; the [README](README.md#database-migrations) has the details.
 
 A newer MySQL version in the compose file upgrades the database files on its first start. An older version cannot start on them again, so make the backup above first.
 

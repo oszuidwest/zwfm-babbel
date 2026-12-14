@@ -14,22 +14,22 @@ import (
 // the before/after difference as one story audit event. Writes that change
 // nothing are not recorded, except audio and TTS writes. Both reads are locking
 // reads, so a transaction with an older snapshot compares current values too.
-func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, write func(context.Context) error) error {
+func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, write func(context.Context, *storyAuditRow) error) error {
 	return r.inTx(ctx, func(ctx context.Context) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		locking := clause.Locking{Strength: clause.LockingStrengthUpdate}
-		before, err := storyAuditValues(db.Clauses(locking), id)
+		before, err := readStoryAuditRow(db.Clauses(locking), id)
 		if err != nil {
 			return err
 		}
-		if err := write(ctx); err != nil {
+		if err := write(ctx, before); err != nil {
 			return err
 		}
-		after, err := storyAuditValues(db.Clauses(locking), id)
+		after, err := readStoryAuditRow(db.Clauses(locking), id)
 		if err != nil {
 			return err
 		}
-		changes, err := auditChanges(before, after)
+		changes, err := auditChanges(before.values(), after.values())
 		if err != nil {
 			return err
 		}
@@ -51,28 +51,32 @@ func (r *StoryRepository) inTx(ctx context.Context, fn func(context.Context) err
 	return NewTxManager(DBFromContext(ctx, r.db)).WithTransaction(ctx, fn)
 }
 
-// storyAuditValues reads stored values without Story.AfterFind's HTML decoding
-// or computed fields. The anonymous struct carries no gorm.DeletedAt, so deleted
-// rows stay visible for restore; scoped writes still reject them with ErrNotFound.
-// Nullable columns stay nullable; dates and durations reflect database precision.
-func storyAuditValues(db *gorm.DB, id int64) (map[string]any, error) {
-	var story struct {
-		Title           string
-		Text            string
-		VoiceID         *int64
-		AudioFile       *string
-		DurationSeconds *float64
-		Status          *string
-		StartDate       models.Date
-		EndDate         models.Date
-		Weekdays        models.Weekdays
-		IsBreaking      bool
-		Metadata        *datatypes.JSONMap
-		DeletedAt       *time.Time
-	}
+// storyAuditRow keeps stored values, including NULLs and the deletion time.
+// GORM reads it without applying Story.AfterFind or filtering deleted rows.
+type storyAuditRow struct {
+	Title           string
+	Text            string
+	VoiceID         *int64
+	AudioFile       *string
+	DurationSeconds *float64
+	Status          *string
+	StartDate       models.Date
+	EndDate         models.Date
+	Weekdays        models.Weekdays
+	IsBreaking      bool
+	Metadata        *datatypes.JSONMap
+	DeletedAt       *time.Time
+}
+
+func readStoryAuditRow(db *gorm.DB, id int64) (*storyAuditRow, error) {
+	var story storyAuditRow
 	if err := db.Table("stories").Where("id = ?", id).Take(&story).Error; err != nil {
 		return nil, ParseDBError(err)
 	}
+	return &story, nil
+}
+
+func (story *storyAuditRow) values() map[string]any {
 	return map[string]any{
 		"title":            story.Title,
 		"text":             story.Text,
@@ -86,5 +90,5 @@ func storyAuditValues(db *gorm.DB, id int64) (map[string]any, error) {
 		"is_breaking":      story.IsBreaking,
 		"metadata":         story.Metadata,
 		"deleted_at":       story.DeletedAt,
-	}, nil
+	}
 }

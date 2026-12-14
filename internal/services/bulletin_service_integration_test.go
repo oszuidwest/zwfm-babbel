@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
@@ -27,7 +26,7 @@ func TestBulletinService_SaveWithDeletedStoryIsConflict(t *testing.T) {
 	_, err := service.saveBulletinToDatabase(t.Context(), saveBulletinParams{
 		StationID:    station.ID,
 		BulletinPath: t.Name() + ".wav",
-		Stories:      []repository.BulletinStoryData{{Story: models.Story{ID: math.MaxInt32}}},
+		Stories:      []repository.BulletinStoryData{{ID: math.MaxInt32}},
 	}, nil)
 	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
 	if !ok || conflict.Code != "bulletin.reference_missing" {

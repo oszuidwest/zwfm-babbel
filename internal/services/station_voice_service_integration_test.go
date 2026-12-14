@@ -261,8 +261,8 @@ func newJingleDeleteFixture(t *testing.T) jingleDeleteFixture {
 		AudioSvc:         audio.NewService(cfg, nil),
 		Config:           cfg,
 	})
-	stationVoice, err := service.Create(t.Context(), &CreateStationVoiceRequest{StationID: station.ID, VoiceID: voice.ID, MixPoint: 1})
-	if err != nil {
+	stationVoice := &models.StationVoice{StationID: station.ID, VoiceID: voice.ID, MixPoint: 1}
+	if err := service.Create(t.Context(), stationVoice); err != nil {
 		t.Fatal(err)
 	}
 	return jingleDeleteFixture{
@@ -281,8 +281,8 @@ func newJingleDeleteFixture(t *testing.T) jingleDeleteFixture {
 func (f jingleDeleteFixture) replaceAndUploadJingle(t *testing.T) error {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	replacement, err := f.service.Create(ctx, &CreateStationVoiceRequest{StationID: f.stationVoice.StationID, VoiceID: f.stationVoice.VoiceID, MixPoint: 1})
-	if err != nil {
+	replacement := &models.StationVoice{StationID: f.stationVoice.StationID, VoiceID: f.stationVoice.VoiceID, MixPoint: 1}
+	if err := f.service.Create(ctx, replacement); err != nil {
 		return err
 	}
 	return f.service.ProcessPart(ctx, replacement, models.PartJingle, f.input)
@@ -309,7 +309,7 @@ func TestStationVoiceService_JingleUploadRefusesChangedPair(t *testing.T) {
 	otherStation := createNamedStation(t, f.db, t.Name()+"/other")
 	t.Cleanup(func() { f.db.Delete(&models.StationVoice{}, f.stationVoice.ID) })
 
-	stored, err := f.uploadAfterUpdate(t, &UpdateStationVoiceRequest{StationID: &otherStation.ID})
+	stored, err := f.uploadAfterUpdate(t, &repository.StationVoiceUpdate{StationID: &otherStation.ID})
 	if conflict, ok := errors.AsType[*apperrors.ConflictError](err); !ok || conflict.Code != "stationvoice.pair_changed" {
 		t.Fatalf("ProcessPart() = %v, want stationvoice.pair_changed conflict", err)
 	}
@@ -327,7 +327,7 @@ func TestStationVoiceService_JingleUploadKeepsUnchangedPair(t *testing.T) {
 	f := newJingleDeleteFixture(t)
 	mixPoint := 2.5
 
-	stored, err := f.uploadAfterUpdate(t, &UpdateStationVoiceRequest{MixPoint: &mixPoint})
+	stored, err := f.uploadAfterUpdate(t, &repository.StationVoiceUpdate{MixPoint: &mixPoint})
 	if err != nil {
 		t.Fatalf("ProcessPart() = %v, want success", err)
 	}
@@ -345,7 +345,7 @@ func TestStationVoiceService_JingleUploadKeepsUnchangedPair(t *testing.T) {
 // loaded before req, like a request whose conversion outlasted the update.
 // ProcessPart reads the row only in its publication transaction. It returns
 // the stored row and the upload's error.
-func (f jingleDeleteFixture) uploadAfterUpdate(t *testing.T, req *UpdateStationVoiceRequest) (models.StationVoice, error) {
+func (f jingleDeleteFixture) uploadAfterUpdate(t *testing.T, req *repository.StationVoiceUpdate) (models.StationVoice, error) {
 	t.Helper()
 	if _, err := f.service.Update(t.Context(), f.stationVoice.ID, req); err != nil {
 		t.Fatalf("Update() = %v", err)
@@ -385,7 +385,7 @@ func TestStationVoiceService_UpdateKeepsJingleWithItsPair(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			stations, voices, stationVoice := createStationVoiceFixture(t, db, tt.jingle)
 
-			req := &UpdateStationVoiceRequest{MixPoint: &mixPoint}
+			req := &repository.StationVoiceUpdate{MixPoint: &mixPoint}
 			if tt.station != omit {
 				req.StationID = &stations[tt.station].ID
 			}
@@ -448,7 +448,7 @@ func TestStationVoiceService_UpdateSeesUncommittedJingle(t *testing.T) {
 
 	errc := make(chan error, 1)
 	go func() {
-		_, err := service.Update(t.Context(), stationVoice.ID, &UpdateStationVoiceRequest{StationID: &stations[1].ID})
+		_, err := service.Update(t.Context(), stationVoice.ID, &repository.StationVoiceUpdate{StationID: &stations[1].ID})
 		errc <- err
 	}()
 	// Let Update reach its read before the jingle commits. Without the lock it

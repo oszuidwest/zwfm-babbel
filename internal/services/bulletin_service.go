@@ -149,16 +149,8 @@ func (s *BulletinService) create(
 
 // prepareStoriesForPlayback keeps the highest-priority story's jingle while
 // shuffling playback, so breaking stories have no fixed on-air position.
-func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle func(int, func(int, int))) audio.JingleContext {
-	first := stories[0]
-	jingle := audio.JingleContext{
-		VoiceID:    first.VoiceID,
-		MixPoint:   first.MixPoint,
-		Intro:      first.IntroFile != "",
-		Outro:      first.OutroFile != "",
-		BedLoop:    first.BedLoop,
-		BedFadeOut: first.BedFadeOut,
-	}
+func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle func(int, func(int, int))) repository.BulletinMix {
+	jingle := stories[0].BulletinMix
 	shuffle(len(stories), func(i, j int) {
 		stories[i], stories[j] = stories[j], stories[i]
 	})
@@ -172,7 +164,7 @@ func (s *BulletinService) generateBulletinAudio(
 	ctx context.Context,
 	station *models.Station,
 	stories []repository.BulletinStoryData,
-	jingle audio.JingleContext,
+	jingle repository.BulletinMix,
 ) (string, float64, error) {
 	timestamp := time.Now()
 	bulletinPath := utils.GenerateBulletinPaths(s.config, station.ID, timestamp)

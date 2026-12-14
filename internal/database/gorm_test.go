@@ -3,7 +3,6 @@ package database
 import (
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +45,7 @@ func TestMySQLDSNTransportTimeouts(t *testing.T) {
 
 // A login from a public file would let anyone into a new production install.
 func TestProductionInstallSeedsNoUsers(t *testing.T) {
-	statements := slices.Clone(baseSchema)
+	var statements []string
 	for _, step := range migrations {
 		statements = append(statements, step.statements...)
 	}

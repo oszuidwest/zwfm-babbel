@@ -66,7 +66,7 @@ func TestPrepareStoriesForPlaybackCapturesJingleBeforeShuffle(t *testing.T) {
 	})
 
 	// The first story's station-voice decides, also for the outro.
-	if jingle.VoiceID != &voiceID || jingle.MixPoint != 5 || !jingle.Intro || jingle.Outro || !jingle.BedLoop || jingle.BedFadeOut != 2 {
+	if jingle.VoiceID != &voiceID || jingle.MixPoint != 5 || jingle.IntroFile != "intro.wav" || jingle.OutroFile != "" || !jingle.BedLoop || jingle.BedFadeOut != 2 {
 		t.Fatalf("jingle = %+v, want the first story's voice, mix point, intro and bed options", jingle)
 	}
 	if stories[0].ID != 2 || stories[1].ID != 1 {
