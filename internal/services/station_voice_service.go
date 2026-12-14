@@ -197,9 +197,9 @@ func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segme
 // on the lock cannot lose its audio. A file is removed even when the row
 // records none, since an upload whose commit failed can leave one. A removal
 // error rolls the change back until a file is removed; after that it is
-// logged and the file left, which nothing plays or serves. A failed commit can
-// keep the row without its audio. The transaction ignores request
-// cancellation; stationVoiceDeleteTimeout bounds it.
+// logged and the file left. A failed commit can keep the row without its
+// audio. The transaction ignores request cancellation;
+// stationVoiceDeleteTimeout bounds it.
 func (s *StationVoiceService) removeAudio(ctx context.Context, id int64, op apperrors.Operation,
 	parts []models.StationVoicePart, change func(context.Context) error,
 ) error {
