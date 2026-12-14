@@ -1801,9 +1801,6 @@ paths:
         Audio file must be uploaded separately via POST /stories/{id}/audio.
         A body that sets no field fails with 422 (`request`, `empty_update`);
         a `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
-        A story with audio and a voice fails a different `voice_id` with 409
-        (`story.voice_locked`); send `voice_id` with new audio or a forced TTS
-        instead.
       tags:
         - Stories
       parameters:
@@ -4685,7 +4682,9 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Voice ID. Omit or set to null to keep current value unchanged
+          description: |
+            Omit or send null to keep the current voice. Replacing an assigned voice on a story with audio
+            returns 409 (`story.voice_locked`). To replace it, send `voice_id` with an upload or forced TTS.
         status:
           type: [string, 'null']
           enum: [draft, active, expired, null]
@@ -5077,7 +5076,6 @@ components:
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS.
           `story.no_voice` also applies to an audio upload.
-        - `story.voice_locked` - 409 `voice_id` cannot change while the story has audio
         - `stationvoice.jingle_locked` - 409 `station_id` or `voice_id` cannot change while the station-voice has a jingle, intro or outro
         - `stationvoice.pair_changed` - 409 the station-voice moved to another station or voice while its jingle, intro or outro upload ran
         - `tts.upstream_failed` - 502 ElevenLabs could not be reached, failed, rejected the request or returned silent or undecodable audio

@@ -188,25 +188,24 @@ func containsStory(stories []repository.BulletinStoryData, id int64) bool {
 	return slices.ContainsFunc(stories, func(s repository.BulletinStoryData) bool { return s.ID == id })
 }
 
-// Audio was made in the story's voice, so once it exists only that voice may be sent.
 func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
 	db := openAuditIntegrationTx(t)
 	service := &StoryService{storyRepo: repository.NewStoryRepository(db), voiceRepo: repository.NewVoiceRepository(db)}
 	a, b := createAudioIntegrationVoice(t, db, "a"), createAudioIntegrationVoice(t, db, "b")
 	story := createAudioIntegrationStory(t, db, &a.ID)
-	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &b.ID}); err != nil {
-		t.Fatalf("Update() voice without audio = %v, want success", err)
+	setVoice := func(step string) {
+		t.Helper()
+		got, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &b.ID})
+		if err != nil || got.VoiceID == nil || *got.VoiceID != b.ID {
+			t.Fatalf("%s: got %+v, %v, want voice %d", step, got, err, b.ID)
+		}
 	}
+	setVoice("change voice without audio")
 	if err := db.Model(&story).Updates(map[string]any{"audio_file": "story.wav", "voice_id": nil}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &b.ID}); err != nil {
-		t.Fatalf("Update() first voice of a story with audio = %v, want success", err)
-	}
-
-	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &b.ID}); err != nil {
-		t.Fatalf("Update() with the same voice = %v, want success", err)
-	}
+	setVoice("first voice with audio")
+	setVoice("same voice with audio")
 	_, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: new("Changed"), VoiceID: &a.ID})
 	assertConflict(t, err, "story.voice_locked")
 	saved, err := service.GetByID(t.Context(), story.ID)
