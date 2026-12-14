@@ -1454,7 +1454,8 @@ paths:
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
         - 408: the upload did not complete within the time limit.
-        - 409: the story has no voice and no `voice_id` is given (`story.no_voice`).
+        - 409: the story has no voice and no `voice_id` is given (`story.no_voice`),
+          or its voice was deleted while the file was processed (`story.reference_missing`).
         - 413: the file is larger than 100 MB.
         - 422: the `audio` file is missing (`required`), has an unsupported
           extension (`unsupported`), cannot be decoded as audio
@@ -1496,7 +1497,7 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '409':
-          description: The story has no voice and no `voice_id` is given (`story.no_voice`).
+          description: The story has no voice and no `voice_id` is given (`story.no_voice`), or its voice was deleted meanwhile (`story.reference_missing`).
           content:
             application/problem+json:
               schema:
@@ -1580,6 +1581,7 @@ paths:
             - `voice.no_elevenlabs_id` - the voice has no ElevenLabs voice ID configured
             - `voice.elevenlabs_not_found` - ElevenLabs does not know the configured voice ID
             - `story.tts_text_too_long` - the story text with the style prefix is over the ElevenLabs limit
+            - `story.reference_missing` - the voice was deleted during generation
           content:
             application/problem+json:
               schema:
@@ -3448,7 +3450,8 @@ components:
       description: |
         Voice heard in the new audio. It is stored as the story's voice in the
         same write as the audio, so it also corrects a story whose audio was
-        attributed to the wrong voice. Without it, the story keeps its voice.
+        attributed to the wrong voice. If omitted, the audio is stored with the
+        voice the story had when processing started.
         A value that is not a positive integer fails with 422
         (`errors[].field` is `voice_id`, code `invalid_format`); an unknown
         voice fails with 422 (code `not_found`).

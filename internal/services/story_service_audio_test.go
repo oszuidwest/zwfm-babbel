@@ -274,7 +274,7 @@ func TestStoryService_CheckAudioUpload(t *testing.T) {
 
 	voiceID := int64(1)
 	if got, err := (&StoryService{storyRepo: storyLookupRepository{story: &models.Story{VoiceID: &voiceID}}}).
-		CheckAudioUpload(t.Context(), 1, nil); err != nil || got != &voiceID {
+		CheckAudioUpload(t.Context(), 1, nil); err != nil || got == nil || *got != voiceID {
 		t.Fatalf("story with a voice: %v, %v", got, err)
 	}
 

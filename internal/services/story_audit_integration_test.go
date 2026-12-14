@@ -100,8 +100,8 @@ func TestStoryService_ConcurrentAudioRequestsPublishOwnFiles(t *testing.T) {
 	}
 }
 
-// An upload that lands while ElevenLabs generates must survive a non-forced
-// request; force keeps replacing it.
+// An upload in another voice that lands while ElevenLabs generates must survive
+// a non-forced request with its voice; force replaces both.
 func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -119,7 +119,7 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 			service := newAudioIntegrationService(t, db)
 			repo := &interleavingRepository{storyRepository: service.storyRepo}
 			service.storyRepo = repo
-			voice := createAudioIntegrationVoice(t, db, "a")
+			voice, uploaded := createAudioIntegrationVoice(t, db, "a"), createAudioIntegrationVoice(t, db, "b")
 			story := createAudioIntegrationStory(t, db, &voice.ID)
 			speech, err := os.ReadFile(audioFixture(t, service, "sine=frequency=440:duration=1")) // #nosec G304 - test temp file.
 			if err != nil {
@@ -130,7 +130,7 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 			service.pronunciationInjector = NewPronunciationInjector(&fakePronunciationRuleLister{})
 			upload := audioFixture(t, service, "sine=frequency=880:duration=2")
 			repo.during = func() {
-				if err := service.ProcessAudio(t.Context(), story.ID, upload, nil, nil); err != nil {
+				if err := service.ProcessAudio(t.Context(), story.ID, upload, &uploaded.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -151,6 +151,13 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 			if math.Abs(duration-tt.wantDuration) > 0.1 || math.Abs(state.Duration-tt.wantDuration) > 0.1 ||
 				len(state.Files) != 1 || len(state.EventIDs) != tt.wantEvents {
 				t.Fatalf("file %.3f s, state %+v, want %.0f s, one file and %d events", duration, state, tt.wantDuration, tt.wantEvents)
+			}
+			wantVoice := uploaded.ID
+			if tt.force {
+				wantVoice = voice.ID
+			}
+			if got := storyVoiceOf(t, db, story.ID); got == nil || *got != wantVoice {
+				t.Fatalf("stored voice %v, want %d", got, wantVoice)
 			}
 		})
 	}

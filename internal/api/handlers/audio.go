@@ -127,7 +127,8 @@ func (w *rangeProblemWriter) Write(p []byte) (int, error) {
 }
 
 // UploadStoryAudio validates and converts an uploaded story file.
-// The story must exist and have a voice before temporary upload data is accepted.
+// The story must exist and have or be given a voice before temporary upload
+// data is accepted.
 func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
