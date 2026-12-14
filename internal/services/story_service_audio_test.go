@@ -259,29 +259,19 @@ func (acceptingAudioRepository) UpdateAudio(context.Context, int64, repository.S
 	return nil
 }
 
-// storyLookupRepository returns story from GetByIDForWrite.
-type storyLookupRepository struct {
-	storyRepository
-	story *models.Story
-}
-
-func (r storyLookupRepository) GetByIDForWrite(context.Context, int64) (*models.Story, error) {
-	return r.story, nil
-}
-
 func TestStoryService_CheckAudioUpload(t *testing.T) {
 	t.Parallel()
+	story := &models.Story{VoiceID: new(int64(1))}
+	service := &StoryService{storyRepo: &fakeStoryRepository{story: story}}
 
-	voiceID := int64(1)
-	if got, err := (&StoryService{storyRepo: storyLookupRepository{story: &models.Story{VoiceID: &voiceID}}}).
-		CheckAudioUpload(t.Context(), 1, nil); err != nil || got == nil || *got != voiceID {
+	got, err := service.CheckAudioUpload(t.Context(), 1, nil)
+	if err != nil || got == nil || *got != 1 {
 		t.Fatalf("story with a voice: %v, %v", got, err)
 	}
 
-	_, err := (&StoryService{storyRepo: storyLookupRepository{story: &models.Story{}}}).CheckAudioUpload(t.Context(), 1, nil)
-	if appErr, ok := errors.AsType[*apperrors.ConflictError](err); !ok || appErr.Code != "story.no_voice" {
-		t.Fatalf("story without a voice: got %v, want conflict story.no_voice", err)
-	}
+	story.VoiceID = nil
+	_, err = service.CheckAudioUpload(t.Context(), 1, nil)
+	assertConflict(t, err, "story.no_voice")
 }
 
 func TestStoryService_PublishAudioReportsTransactionFailuresAsDatabaseErrors(t *testing.T) {

@@ -156,7 +156,7 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 			if tt.force {
 				wantVoice = voice.ID
 			}
-			if got := storyVoiceOf(t, db, story.ID); got == nil || *got != wantVoice {
+			if got := state.VoiceID; got == nil || *got != wantVoice {
 				t.Fatalf("stored voice %v, want %d", got, wantVoice)
 			}
 		})
@@ -183,9 +183,6 @@ func TestGenerateTTSAuditAndFailedPublication(t *testing.T) {
 	if err := service.GenerateTTS(t.Context(), story.ID, false, &given.ID, &actor); err != nil {
 		t.Fatal(err)
 	}
-	if got := storyVoiceOf(t, db, story.ID); speechGenerator.voice != "b" || got == nil || *got != given.ID {
-		t.Fatalf("spoken by %q, stored voice %v, want b and %d", speechGenerator.voice, got, given.ID)
-	}
 	var events []models.AuditEvent
 	if err := db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Find(&events).Error; err != nil {
 		t.Fatal(err)
@@ -194,11 +191,14 @@ func TestGenerateTTSAuditAndFailedPublication(t *testing.T) {
 		t.Fatalf("TTS events = %+v", events)
 	}
 	published := audioStateOf(t, service, db, story.ID)
+	if got := published.VoiceID; speechGenerator.voice != "b" || got == nil || *got != given.ID {
+		t.Fatalf("spoken by %q, stored voice %v, want b and %d", speechGenerator.voice, got, given.ID)
+	}
 
 	sentinel := errors.New("audit unavailable")
 	testutil.RejectAuditWrites(t, db, func() error { return sentinel })
 	speechGenerator.data = speech("sine=frequency=880:duration=2")
-	if err := service.GenerateTTS(t.Context(), story.ID, true, nil, &actor); !errors.Is(err, sentinel) {
+	if err := service.GenerateTTS(t.Context(), story.ID, true, &voice.ID, &actor); !errors.Is(err, sentinel) {
 		t.Fatalf("failed TTS = %v", err)
 	}
 	// The filename never changes, so only the contents show a premature publish.
@@ -308,7 +308,12 @@ func TestStoryAudioForMissingOrDeletedStoryKeepsPublishedFile(t *testing.T) {
 func TestStoryAudioPublishedInsideTransaction(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := newAudioIntegrationService(t, db)
+	given := createAudioIntegrationVoice(t, db, "b")
 	story := createAudioIntegrationStory(t, db, nil)
+	voiceID, err := service.CheckAudioUpload(t.Context(), story.ID, &given.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	finalPath := utils.StoryPath(service.config, story.ID)
 	probed := false
 	service.storyRepo = probingStoryRepository{
@@ -316,7 +321,7 @@ func TestStoryAudioPublishedInsideTransaction(t *testing.T) {
 		probe: func() {
 			probed = true
 			// Other connections see neither write before the rename and commit.
-			if mid := audioStateOf(t, service, db, story.ID); mid.AudioFile != "" || len(mid.EventIDs) != 0 {
+			if mid := audioStateOf(t, service, db, story.ID); mid.AudioFile != "" || mid.VoiceID != nil || len(mid.EventIDs) != 0 {
 				t.Errorf("state visible before commit = %+v", mid)
 			}
 			if _, err := os.Stat(finalPath); !os.IsNotExist(err) {
@@ -324,14 +329,14 @@ func TestStoryAudioPublishedInsideTransaction(t *testing.T) {
 			}
 		},
 	}
-	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil); err != nil {
+	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), voiceID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !probed {
 		t.Fatal("probe did not run during the publication")
 	}
 	if after := audioStateOf(t, service, db, story.ID); after.AudioFile != utils.StoryFilename(story.ID) ||
-		len(after.EventIDs) != 1 || after.Files[utils.StoryFilename(story.ID)] == "" {
+		after.VoiceID == nil || *after.VoiceID != given.ID || len(after.EventIDs) != 1 || after.Files[utils.StoryFilename(story.ID)] == "" {
 		t.Fatalf("published state = %+v", after)
 	}
 }
@@ -357,25 +362,6 @@ func TestStoryAudioCommitsAfterRequestCancel(t *testing.T) {
 	}
 }
 
-// A voice given with an upload is stored with the audio, also for a story
-// without a voice.
-func TestStoryAudioUploadStoresGivenVoice(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	service := newAudioIntegrationService(t, db)
-	given := createAudioIntegrationVoice(t, db, "b")
-	story := createAudioIntegrationStory(t, db, nil)
-	voiceID, err := service.CheckAudioUpload(t.Context(), story.ID, &given.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), voiceID, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := storyVoiceOf(t, db, story.ID); got == nil || *got != given.ID {
-		t.Fatalf("stored voice %v, want %d", got, given.ID)
-	}
-}
-
 // createAudioIntegrationVoice creates a voice with an ElevenLabs ID and
 // removes it on cleanup, after stories created later.
 func createAudioIntegrationVoice(t *testing.T, db *gorm.DB, elevenLabsID string) models.Voice {
@@ -390,15 +376,6 @@ func createAudioIntegrationVoice(t *testing.T, db *gorm.DB, elevenLabsID string)
 		}
 	})
 	return voice
-}
-
-func storyVoiceOf(t *testing.T, db *gorm.DB, id int64) *int64 {
-	t.Helper()
-	var voiceID *int64
-	if err := db.Table("stories").Where("id = ?", id).Select("voice_id").Scan(&voiceID).Error; err != nil {
-		t.Fatal(err)
-	}
-	return voiceID
 }
 
 // newAudioIntegrationService returns a story service that writes through db
@@ -439,6 +416,7 @@ func createAudioIntegrationStory(t *testing.T, db *gorm.DB, voiceID *int64) mode
 
 // audioState is what a rejected or failed publication must leave unchanged.
 type audioState struct {
+	VoiceID   *int64
 	AudioFile string
 	Duration  float64
 	EventIDs  []int64
@@ -449,13 +427,14 @@ type audioState struct {
 func audioStateOf(t *testing.T, s *StoryService, db *gorm.DB, id int64) audioState {
 	t.Helper()
 	var row struct {
+		VoiceID         *int64
 		AudioFile       *string
 		DurationSeconds *float64
 	}
-	if err := db.Table("stories").Select("audio_file", "duration_seconds").Where("id = ?", id).Scan(&row).Error; err != nil {
+	if err := db.Table("stories").Select("audio_file", "duration_seconds", "voice_id").Where("id = ?", id).Scan(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	state := audioState{Files: map[string]string{}}
+	state := audioState{VoiceID: row.VoiceID, Files: map[string]string{}}
 	if row.AudioFile != nil {
 		state.AudioFile = *row.AudioFile
 	}

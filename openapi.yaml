@@ -1525,7 +1525,6 @@ paths:
       summary: Generate story audio via text-to-speech
       description: |
         Generates audio for a story using the ElevenLabs text-to-speech API.
-        Requires the story to have text content and a voice with an ElevenLabs voice ID configured.
         The generated audio is stored as the story audio. If the story already has audio,
         the request fails unless `force=true` is provided, in which case the existing
         story audio is replaced.
@@ -1541,8 +1540,7 @@ paths:
         - TTS must be enabled (BABBEL_ELEVENLABS_API_KEY configured)
         - The `tts_settings` singleton row must exist
         - Story must have non-empty `text`
-        - Story must have a `voice_id` assigned, or the request gives one
-        - That voice must have an `elevenlabs_voice_id` configured
+        - The requested or assigned voice must have an `elevenlabs_voice_id` configured
 
         **Audio pipeline:** ElevenLabs returns Opus (`opus_48000_128`) → converted to 48kHz mono WAV → stored as story audio.
       tags:
@@ -3448,13 +3446,10 @@ components:
         type: integer
         minimum: 1
       description: |
-        Voice heard in the new audio. It is stored as the story's voice in the
-        same write as the audio, so it also corrects a story whose audio was
-        attributed to the wrong voice. If omitted, the audio is stored with the
-        voice the story had when processing started.
-        A value that is not a positive integer fails with 422
-        (`errors[].field` is `voice_id`, code `invalid_format`); an unknown
-        voice fails with 422 (code `not_found`).
+        Voice heard in the new audio. Babbel saves it as the story's voice in the
+        same write as the audio. The default is the story's voice when processing starts.
+        Malformed or out-of-range IDs return 422 (`invalid_format`). Unknown IDs
+        return 422 (`not_found`). Both errors identify `voice_id` in `errors[].field`.
     rangeHeader:
       name: Range
       in: header

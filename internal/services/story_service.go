@@ -177,9 +177,9 @@ func (s *StoryService) Create(ctx context.Context, req *CreateStoryRequest) (int
 // Update applies a partial story update and validates the effective date range,
 // including the existing date when only one side of the range changes.
 func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryRequest) (*models.Story, error) {
-	existing, err := s.storyRepo.GetByIDForWrite(ctx, id)
+	existing, err := s.GetByIDForWrite(ctx, id)
 	if err != nil {
-		return nil, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpQuery, err)
+		return nil, err
 	}
 
 	startDate, endDate, err := s.parseDateUpdates(req)
@@ -282,10 +282,7 @@ func (s *StoryService) GetByID(ctx context.Context, id int64) (*models.Story, er
 // GetByIDForWrite loads a story before writing, reporting deleted stories separately.
 func (s *StoryService) GetByIDForWrite(ctx context.Context, id int64) (*models.Story, error) {
 	story, err := s.storyRepo.GetByIDForWrite(ctx, id)
-	if err != nil {
-		return nil, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpQuery, err)
-	}
-	return story, nil
+	return story, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpQuery, err)
 }
 
 // CheckAudioUpload checks that story id is writable and has or is given a
