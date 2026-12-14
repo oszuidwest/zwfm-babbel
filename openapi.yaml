@@ -1802,8 +1802,9 @@ paths:
         A body that sets no field fails with 422 (`request`, `empty_update`);
         a `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
         A story with audio keeps its voice: a different `voice_id` fails with
-        409 (`story.voice_locked`) and nothing changes. Upload or generate new
-        audio with `voice_id` to change it. The same `voice_id` is accepted.
+        409 (`story.voice_locked`) and nothing changes. To change it, upload new
+        audio with `voice_id`, or regenerate TTS with `voice_id` and
+        `force=true`. The same `voice_id` is accepted.
       tags:
         - Stories
       parameters:

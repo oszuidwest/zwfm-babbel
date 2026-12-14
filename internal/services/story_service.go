@@ -227,7 +227,7 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 	if err := s.storyRepo.Update(ctx, id, updates); err != nil {
 		if errors.Is(err, repository.ErrStoryHasAudio) {
 			return nil, apperrors.Conflict("story.voice_locked", "Story audio was made in its current voice",
-				"Upload or generate new audio with voice_id to change the voice")
+				"Upload new audio with voice_id, or regenerate TTS with voice_id and ?force=true")
 		}
 		return nil, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpUpdate, err)
 	}
