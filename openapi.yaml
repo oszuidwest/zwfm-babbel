@@ -1454,7 +1454,9 @@ paths:
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
         - 408: the upload did not complete within the time limit.
-        - 409: the story has no voice (`story.no_voice`). Assign one first.
+        - 409: the story has no voice and no `voice_id` is given
+          (`story.no_voice`), or the story's voice changed while the file was
+          processed (`story.voice_changed`). Existing audio is kept.
         - 413: the file is larger than 100 MB.
         - 422: the `audio` file is missing (`required`), has an unsupported
           extension (`unsupported`), cannot be decoded as audio
@@ -1468,6 +1470,7 @@ paths:
         - Stories
       parameters:
         - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/audioVoiceId'
       requestBody:
         required: true
         content:
@@ -1495,7 +1498,10 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '409':
-          description: The story has no voice (`story.no_voice`). Assign one first.
+          description: |
+            The story has no voice and no `voice_id` is given
+            (`story.no_voice`), or its voice changed while the file was
+            processed (`story.voice_changed`).
           content:
             application/problem+json:
               schema:
@@ -1523,7 +1529,7 @@ paths:
       summary: Generate story audio via text-to-speech
       description: |
         Generates audio for a story using the ElevenLabs text-to-speech API.
-        Requires the story to have text content and a voice with an ElevenLabs voice ID configured.
+        Requires the story to have text content and a voice, assigned or given as `voice_id`, with an ElevenLabs voice ID configured.
         The generated audio is stored as the story audio. If the story already has audio,
         the request fails unless `force=true` is provided, in which case the existing
         story audio is replaced.
@@ -1539,8 +1545,8 @@ paths:
         - TTS must be enabled (BABBEL_ELEVENLABS_API_KEY configured)
         - The `tts_settings` singleton row must exist
         - Story must have non-empty `text`
-        - Story must have a `voice_id` assigned
-        - The assigned voice must have an `elevenlabs_voice_id` configured
+        - Story must have a `voice_id` assigned, or the request gives one
+        - That voice must have an `elevenlabs_voice_id` configured
 
         **Audio pipeline:** ElevenLabs returns Opus (`opus_48000_128`) → converted to 48kHz mono WAV → stored as story audio.
       tags:
@@ -1558,6 +1564,7 @@ paths:
             already has audio fails with 409 `story.audio_exists`. A value that
             is not a boolean fails with 422 (`errors[].field` is `force`, code
             `invalid_format`).
+        - $ref: '#/components/parameters/audioVoiceId'
       responses:
         '201':
           description: TTS audio generated successfully
@@ -1574,7 +1581,8 @@ paths:
             The story or its voice is not ready for TTS. `code` is one of:
             - `story.audio_exists` - the story already has audio; retry with `?force=true` to overwrite it
             - `story.no_text` - the story has no text
-            - `story.no_voice` - the story has no voice assigned
+            - `story.no_voice` - the story has no voice assigned and no `voice_id` is given
+            - `story.voice_changed` - the story's voice changed during generation; the new audio is not stored
             - `voice.no_elevenlabs_id` - the voice has no ElevenLabs voice ID configured
             - `voice.elevenlabs_not_found` - ElevenLabs does not know the configured voice ID
             - `story.tts_text_too_long` - the story text with the style prefix is over the ElevenLabs limit
@@ -3436,6 +3444,20 @@ components:
         with 422 Unprocessable Entity (`errors[].field` is `id`, code
         `invalid_format`); a zero, negative or too large ID with code
         `out_of_range`.
+    audioVoiceId:
+      name: voice_id
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+      description: |
+        Voice heard in the new audio. It is stored as the story's voice in the
+        same write as the audio, so it also corrects a story whose audio was
+        attributed to the wrong voice. Without it, the story keeps its voice.
+        A value that is not a positive integer fails with 422
+        (`errors[].field` is `voice_id`, code `invalid_format`); an unknown
+        voice fails with 422 (code `not_found`).
     rangeHeader:
       name: Range
       in: header

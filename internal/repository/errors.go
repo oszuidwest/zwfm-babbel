@@ -35,6 +35,9 @@ var (
 	// ErrStoryHasAudio indicates a StoryAudioUpdate with KeepExisting found audio.
 	ErrStoryHasAudio = errors.New("story already has audio")
 
+	// ErrStoryVoiceChanged indicates a StoryAudioUpdate whose ReadVoiceID is stale.
+	ErrStoryVoiceChanged = errors.New("story voice changed during audio processing")
+
 	// ErrDeleteEventMismatch indicates a conditional restore whose delete
 	// audit event is not the current deletion of the story.
 	ErrDeleteEventMismatch = errors.New("delete event is not the current deletion of the story")

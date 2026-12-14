@@ -254,10 +254,29 @@ func (h *Handlers) GenerateStoryTTS(c *gin.Context) {
 		force = parsed
 	}
 
-	if err := h.storySvc.GenerateTTS(c.Request.Context(), id, force, actorUserID(c)); err != nil {
+	voiceID, ok := optionalVoiceID(c)
+	if !ok {
+		return
+	}
+	if err := h.storySvc.GenerateTTS(c.Request.Context(), id, force, voiceID, actorUserID(c)); err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
 
 	utils.CreatedWithMessage(c, "TTS audio generated successfully")
+}
+
+// optionalVoiceID reads the voice_id query parameter that sets the voice with new audio.
+func optionalVoiceID(c *gin.Context) (*int64, bool) {
+	raw, ok := utils.SingleQueryValue(c, "voice_id")
+	if _, present := c.GetQuery("voice_id"); !ok || !present {
+		return nil, ok
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id < 1 {
+		utils.ProblemQueryValidation(c, "Invalid query parameter",
+			apperrors.FieldError{Field: "voice_id", Code: apperrors.CodeInvalidFormat, Message: "must be a positive integer"})
+		return nil, false
+	}
+	return &id, true
 }

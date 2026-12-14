@@ -288,18 +288,33 @@ func (s *StoryService) GetByIDForWrite(ctx context.Context, id int64) (*models.S
 	return story, nil
 }
 
-// CheckAudioUpload reports whether story id can take an uploaded file: it must
-// be writable and have a voice, so its audio is attributed to a voice.
-func (s *StoryService) CheckAudioUpload(ctx context.Context, id int64) error {
-	story, err := s.GetByIDForWrite(ctx, id)
-	if err != nil {
-		return err
-	}
-	if story.VoiceID == nil {
-		return apperrors.Conflict("story.no_voice", "Story has no voice assigned for audio upload",
+// CheckAudioUpload checks that story id is writable and has or is given a voice,
+// so its audio is attributed to a voice, and returns the update for ProcessAudio.
+func (s *StoryService) CheckAudioUpload(ctx context.Context, id int64, voiceID, actorUserID *int64) (repository.StoryAudioUpdate, error) {
+	story, u, err := s.prepareAudio(ctx, id, voiceID, actorUserID)
+	if err == nil && story.VoiceID == nil {
+		err = apperrors.Conflict("story.no_voice", "Story has no voice assigned for audio upload",
 			"Assign a voice to the story first")
 	}
-	return nil
+	return u, err
+}
+
+// prepareAudio loads story id for new audio and makes a given voiceID its
+// voice, rejecting an unknown one as Update does. The update keeps the voice read here.
+func (s *StoryService) prepareAudio(ctx context.Context, id int64, voiceID, actorUserID *int64) (*models.Story, repository.StoryAudioUpdate, error) {
+	story, err := s.GetByIDForWrite(ctx, id)
+	if err != nil {
+		return nil, repository.StoryAudioUpdate{}, err
+	}
+	u := repository.StoryAudioUpdate{ActorUserID: actorUserID, ReadVoiceID: story.VoiceID, VoiceID: voiceID}
+	if voiceID == nil {
+		return story, u, nil
+	}
+	story.VoiceID = voiceID
+	if story.Voice, err = s.voiceRepo.GetByID(ctx, *voiceID); errors.Is(err, repository.ErrNotFound) {
+		return nil, u, apperrors.Invalid("voice_id", apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", *voiceID))
+	}
+	return story, u, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 }
 
 // Exists reports whether a story with the given ID exists.
@@ -347,8 +362,9 @@ func (s *StoryService) Restore(ctx context.Context, id int64, update *UpdateStor
 }
 
 // ProcessAudio converts uploaded audio and atomically replaces the published file.
-func (s *StoryService) ProcessAudio(ctx context.Context, storyID int64, tempPath string, actorUserID *int64) error {
-	err := s.publishAudio(ctx, storyID, tempPath, models.AuditActionAudio, actorUserID, false)
+func (s *StoryService) ProcessAudio(ctx context.Context, storyID int64, tempPath string, u repository.StoryAudioUpdate) error {
+	u.Action = models.AuditActionAudio
+	err := s.publishAudio(ctx, storyID, tempPath, u)
 	// The AudioError message omits its cause, which has ffprobe's message.
 	if rejected := rejectedUpload("audio", errors.Unwrap(err)); rejected != nil {
 		return rejected
@@ -371,12 +387,12 @@ func rejectedUpload(field string, err error) error {
 	return nil
 }
 
-// publishAudio converts audio at tempPath and publishes it, recording action
-// in the story's history. Cancelling ctx stops the conversion; publication
-// then ignores cancellation and is bounded by audioPublishTimeout. With
-// keepExisting, audio that arrived during processing stays and the new file is
-// dropped.
-func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath string, action models.AuditAction, actorUserID *int64, keepExisting bool) error {
+// publishAudio converts audio at tempPath and publishes it with u, recording
+// u.Action in the story's history. Cancelling ctx stops the conversion;
+// publication then ignores cancellation and is bounded by audioPublishTimeout.
+// If u is refused, audio that arrived during processing stays and the new file
+// is dropped.
+func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath string, u repository.StoryAudioUpdate) error {
 	finalPath := utils.StoryPath(s.config, storyID)
 	convertedPath, cleanup, err := utils.ProcessingPath(finalPath, fmt.Sprintf("story_%d", storyID))
 	if err != nil {
@@ -401,13 +417,8 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 	alertKey := fmt.Sprintf("story:unrecorded-audio:%d", storyID)
 	published := false
 	err = s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
-		if err := s.storyRepo.UpdateAudio(txCtx, storyID, repository.StoryAudioUpdate{
-			ActorUserID:     actorUserID,
-			Action:          action,
-			AudioFile:       utils.StoryFilename(storyID),
-			DurationSeconds: duration,
-			KeepExisting:    keepExisting,
-		}); err != nil {
+		u.AudioFile, u.DurationSeconds = utils.StoryFilename(storyID), duration
+		if err := s.storyRepo.UpdateAudio(txCtx, storyID, u); err != nil {
 			return err
 		}
 		if err := os.Rename(convertedPath, finalPath); err != nil {
@@ -424,6 +435,9 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 		}
 		if errors.Is(err, repository.ErrStoryHasAudio) {
 			return errStoryAudioExists
+		}
+		if errors.Is(err, repository.ErrStoryVoiceChanged) {
+			return apperrors.Conflict("story.voice_changed", "Story voice changed during processing", "Check the voice and try again")
 		}
 		if published {
 			err = fmt.Errorf("story %d audio published to %s but commit failed: %w", storyID, finalPath, err)
@@ -461,12 +475,13 @@ func (s *StoryService) List(
 }
 
 // GenerateTTS creates story audio through the configured text-to-speech service.
-// Existing audio is preserved unless force is true.
-func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force bool, actorUserID *int64) error {
-	story, err := s.storyRepo.GetByIDForWrite(ctx, storyID)
+// Existing audio is preserved unless force is true. A given voiceID speaks it.
+func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force bool, voiceID, actorUserID *int64) error {
+	story, u, err := s.prepareAudio(ctx, storyID, voiceID, actorUserID)
 	if err != nil {
-		return apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpQuery, err)
+		return err
 	}
+	u.Action, u.KeepExisting = models.AuditActionTTS, !force
 
 	if err := validateStoryTTSPrerequisites(story, force); err != nil {
 		return err
@@ -509,7 +524,7 @@ func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force boo
 		}
 	}()
 
-	if err := s.publishAudio(ctx, storyID, tempPath, models.AuditActionTTS, actorUserID, !force); err != nil {
+	if err := s.publishAudio(ctx, storyID, tempPath, u); err != nil {
 		if errors.Is(err, audio.ErrUndecodable) {
 			// AudioError omits its cause from Error(); retain ffprobe's message
 			// for both the handler's log and the operational alert.
