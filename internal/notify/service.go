@@ -1,4 +1,5 @@
-// Package notify sends deduplicated operational alerts through Microsoft Graph.
+// Package notify tracks operational alert conditions and sends deduplicated
+// alert e-mails through Microsoft Graph when delivery is configured.
 package notify
 
 import (
@@ -25,7 +26,7 @@ type Event struct {
 	Key     string
 	Summary string
 	Details string
-	// RequiresThreshold delays delivery until the configured failure threshold.
+	// RequiresThreshold delays delivery until the failure threshold.
 	// Its zero value sends on the first occurrence.
 	RequiresThreshold bool
 }
@@ -61,9 +62,12 @@ type alertState struct {
 	windowStarted time.Time
 	count         int
 	lastSent      time.Time
-	lastSeen      time.Time
 	sendPending   bool
 	queuedResolve *queuedResolve
+	// summary is the latest summary of an active condition: set from the
+	// occurrence that meets the policy until the recovery, whether or not an
+	// e-mail went out, and empty while the condition is not active.
+	summary string
 }
 
 // queuedResolve holds a recovery that arrived while the alert e-mail for the
@@ -76,9 +80,17 @@ type queuedResolve struct {
 	at      time.Time
 }
 
+// The alert policy: a thresholded condition alerts at failureThreshold
+// occurrences within failureWindow, and an alert e-mail repeats at most once
+// per cooldown.
+const (
+	cooldown         = time.Hour
+	failureThreshold = 3
+	failureWindow    = 10 * time.Minute
+)
+
 // Service applies occurrence thresholds and cooldowns before sending mail.
 type Service struct {
-	config     *config.NotificationConfig
 	recipients []string
 	mailer     mailer
 	now        func() time.Time
@@ -95,7 +107,6 @@ type Service struct {
 // New returns a notification service. Empty Graph settings disable delivery.
 func New(cfg *config.NotificationConfig) *Service {
 	s := &Service{
-		config: cfg,
 		now:    time.Now,
 		states: make(map[string]*alertState),
 		chains: make(map[string]chan struct{}),
@@ -121,9 +132,10 @@ func New(cfg *config.NotificationConfig) *Service {
 // IsConfigured reports whether all Microsoft Graph delivery settings exist.
 func (s *Service) IsConfigured() bool { return s != nil && s.mailer != nil }
 
-// Alert records an occurrence and sends only when its policy permits it.
+// Alert records an occurrence and sends only when its policy permits it. The
+// condition is tracked without e-mail delivery too, for [Service.ActiveAlerts].
 func (s *Service) Alert(ctx context.Context, event Event) {
-	if !s.IsConfigured() || event.Key == "" || event.Summary == "" {
+	if s == nil || event.Key == "" || event.Summary == "" {
 		return
 	}
 
@@ -133,24 +145,29 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 	s.pruneStates(now)
 	state := s.states[event.Key]
 	if state == nil {
-		state = &alertState{windowStarted: now, lastSeen: now}
+		state = &alertState{windowStarted: now}
 		s.states[event.Key] = state
 	}
-	state.lastSeen = now
 	// A re-occurrence cancels a recovery still waiting on the in-flight alert
 	// e-mail: the incident never actually cleared, so the recovery must not go out.
 	state.queuedResolve = nil
-	if now.Sub(state.windowStarted) > s.config.FailureWindow {
+	if now.Sub(state.windowStarted) > failureWindow {
 		state.windowStarted = now
 		state.count = 0
 	}
 	state.count++
 	threshold := 1
 	if event.RequiresThreshold {
-		threshold = s.config.FailureThreshold
+		threshold = failureThreshold
+	}
+	if state.count >= threshold || state.summary != "" {
+		state.summary = event.Summary
+	}
+	if !s.IsConfigured() {
+		return
 	}
 	shouldSend := !state.sendPending && state.count >= threshold &&
-		(state.lastSent.IsZero() || now.Sub(state.lastSent) >= s.config.Cooldown)
+		(state.lastSent.IsZero() || now.Sub(state.lastSent) >= cooldown)
 	if !shouldSend {
 		return
 	}
@@ -164,8 +181,8 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 	}
 }
 
-// finishAlertSend applies the delivery outcome for an alert key. Success marks
-// the incident active and starts the cooldown; failure leaves the state
+// finishAlertSend applies the delivery outcome for an alert key. Success
+// starts the cooldown; failure leaves the state
 // untouched so the next occurrence retries immediately. A recovery queued
 // while the alert was in flight is sent only when the alert was delivered.
 func (s *Service) finishAlertSend(key string, sentAt time.Time, sendErr error) {
@@ -200,9 +217,10 @@ func (s *Service) SendCritical(ctx context.Context, event Event) error {
 	return s.send(ctx, subject, body)
 }
 
-// Resolve sends one recovery message only when an alert was previously active.
+// Resolve ends the condition and sends one recovery message only when an
+// alert e-mail went out for it.
 func (s *Service) Resolve(ctx context.Context, key, summary, details string) {
-	if !s.IsConfigured() || key == "" {
+	if s == nil || key == "" {
 		return
 	}
 
@@ -285,13 +303,12 @@ func (s *Service) sendAsync(parent context.Context, key, subject, body string, o
 	return true
 }
 
-// pruneStates removes stale inactive incidents while retaining active incidents
-// until their corresponding recovery is observed and incidents with an
-// in-flight delivery until their outcome is recorded.
+// pruneStates removes conditions that never became active once their failure
+// window has passed; such a state has no e-mail in flight or delivered. An
+// active condition stays until its recovery.
 func (s *Service) pruneStates(now time.Time) {
-	retention := max(s.config.Cooldown, s.config.FailureWindow) * 2
 	for key, state := range s.states {
-		if state.lastSent.IsZero() && !state.sendPending && now.Sub(state.lastSeen) > retention {
+		if state.summary == "" && now.Sub(state.windowStarted) > failureWindow {
 			delete(s.states, key)
 		}
 	}

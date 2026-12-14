@@ -7,17 +7,21 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/api"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/database"
+	"github.com/oszuidwest/zwfm-babbel/internal/monitoring"
 	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/scheduler"
+	"github.com/oszuidwest/zwfm-babbel/internal/zabbix"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 	"github.com/oszuidwest/zwfm-babbel/pkg/version"
 	"gorm.io/gorm"
@@ -75,7 +79,7 @@ func run() error {
 	if alerts.IsConfigured() {
 		logger.Info("Microsoft Graph e-mail notifications configured")
 	} else {
-		logger.Warn("E-mail notifications are not configured; operational failures will only be logged")
+		logger.Warn("E-mail notifications are not configured; alerts go only to the log and to Zabbix when configured")
 	}
 
 	if err := database.Migrate(context.Background(), cfg); err != nil {
@@ -97,7 +101,14 @@ func run() error {
 	}
 
 	srv := newServer(cfg, router)
-	serverErr := startServer(srv)
+	serverErr, err := startServer(srv)
+	if err != nil {
+		notifyCritical(alerts, "startup:http-server", "Babbel HTTP server could not start", err)
+		return fmt.Errorf("start server: %w", err)
+	}
+	// Only a Babbel that serves reports its status, so neither a restart loop
+	// nor a shutdown keeps Zabbix quiet.
+	stopZabbix := startZabbix(cfg, db, alerts)
 
 	bulletinWorker.Start()
 
@@ -111,6 +122,7 @@ func run() error {
 	databaseHealthService.Start()
 
 	serveErr := waitForShutdown(serverErr)
+	stopZabbix()
 
 	logger.Info("Shutting down server...")
 	databaseHealthService.Stop()
@@ -192,16 +204,21 @@ func newServer(cfg *config.Config, handler http.Handler) *http.Server {
 	}
 }
 
-// startServer serves in the background and reports unexpected listener errors.
-func startServer(srv *http.Server) <-chan error {
+// startServer binds the listener, then serves in the background and reports
+// unexpected server errors.
+func startServer(srv *http.Server) (<-chan error, error) {
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", srv.Addr)
+	if err != nil {
+		return nil, err
+	}
+	logger.Info("Starting Babbel API server", "address", listenAddress, "version", version.Version, "commit", version.Commit)
 	serverErr := make(chan error, 1)
 	go func() {
-		logger.Info("Starting Babbel API server", "address", listenAddress, "version", version.Version, "commit", version.Commit)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
 		}
 	}()
-	return serverErr
+	return serverErr, nil
 }
 
 // waitForShutdown blocks until an OS termination signal or server failure.
@@ -239,4 +256,19 @@ func notifyCritical(alerts *notify.Service, key, summary string, err error) {
 	}); sendErr != nil {
 		log.Printf("Failed to send critical notification: %v", sendErr)
 	}
+}
+
+// startZabbix starts pushing the monitoring snapshot when Zabbix is
+// configured and returns the function that stops it.
+func startZabbix(cfg *config.Config, db *gorm.DB, alerts *notify.Service) func() {
+	z := cfg.Zabbix
+	if !z.Enabled() {
+		return func() {}
+	}
+	address := net.JoinHostPort(z.Server, strconv.Itoa(z.Port))
+	send := func(ctx context.Context, value string) error {
+		return zabbix.Send(ctx, address, z.Host, monitoring.StatusKey, value)
+	}
+	logger.Info("Zabbix monitoring configured", "address", address, "host", z.Host)
+	return monitoring.Start(send, monitoring.Stations(db), alerts.ActiveAlerts)
 }

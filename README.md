@@ -362,6 +362,45 @@ Babbel groups the alerts by condition and by resource. In the cooldown time, Bab
 
 The `/health` endpoint also does a database check. If the database ping fails, the endpoint returns HTTP 503 with `status: "unhealthy"`. A background monitor does the same database check each minute. This monitor also operates when no load balancer polls the endpoint.
 
+### Monitoring with Zabbix
+
+Babbel can push its state to Zabbix with the sender protocol, the protocol of `zabbix_sender`. Zabbix then sees whether bulletins are still being made and how many stories meet the selection rules for each station, and mirrors the conditions that cause alert e-mails. This works whether or not e-mail is configured.
+
+| Env var | Default | Description |
+|---|---:|---|
+| `BABBEL_ZABBIX_SERVER` | unset | The Zabbix server or proxy that accepts trapper values. |
+| `BABBEL_ZABBIX_PORT` | `10051` | Its trapper port. |
+| `BABBEL_ZABBIX_HOST` | unset | The host name of Babbel in Zabbix. |
+
+Keep both `BABBEL_ZABBIX_SERVER` and `BABBEL_ZABBIX_HOST` empty to disable it. If only one is set, Babbel does not start.
+
+Import [`docs/zabbix/template.yaml`](docs/zabbix/template.yaml) (Zabbix 7.4) and link the template `Babbel by Zabbix trapper` to a host whose host name equals `BABBEL_ZABBIX_HOST`.
+
+Every minute Babbel sends one JSON snapshot to the trapper item `babbel.status`. The template discovers the stations and the alert conditions from it, so Zabbix creates their items without further setup:
+
+```json
+{
+  "stations": [{"id": 1, "name": "Radio One", "eligible": 4, "queued_jobs": 0, "last_bulletin_age": 1800}],
+  "alerts": [{"key": "bulletin:no-stories:station:2", "summary": "No stories available for station 2"}]
+}
+```
+
+| Item key | Value |
+|---|---|
+| `babbel.status` | the snapshot |
+| `babbel.station.eligible[<id>]` | stories a bulletin generated now could choose from |
+| `babbel.station.queued_jobs[<id>]` | queued bulletin jobs |
+| `babbel.station.last_bulletin_age[<id>]` | seconds since the latest bulletin, `-1` when there is none |
+| `babbel.alert["<key>"]` | `1` while the alert condition is active, `0` after its recovery |
+
+An alert condition is active from the occurrence that meets its policy (the first one, or the third within 10 minutes for thresholded conditions) until Babbel sees it recover, whether or not an alert e-mail went out for it. If a thresholded condition recovers and fails again while its alert e-mail is still being sent, that first new failure keeps it active, as it does for the e-mail. The summary never includes the e-mail details. Babbel keeps the conditions in memory, so a restart clears them and their items in Zabbix return to `0`. Zabbix sees the state once a minute: a condition that becomes active and recovers between two snapshots does not reach it, and a new condition gets its item from the first snapshot and its value from the next. Startup and shutdown failures only go out by e-mail.
+
+When Babbel cannot read the stations from the database, the snapshot leaves out `stations`: the station items then become unsupported instead of reporting zeros.
+
+Sending happens in the background: a Zabbix server that is down or slow never delays bulletins. Babbel logs the failed send and sends a fresh snapshot a minute later.
+
+The template's triggers: no snapshot for 5 minutes; no station data for 5 minutes; no eligible stories for a station for 10 minutes; more than `{$BABBEL_MAX_QUEUED_JOBS}` queued jobs for 10 minutes; each active alert condition; and no bulletin for more than `{$BABBEL_MAX_BULLETIN_AGE}` seconds, off until you set that macro above 0, on the host or per station as `{$BABBEL_MAX_BULLETIN_AGE:"<station id>"}`. A station that never had a bulletin reports `-1` and does not trigger it.
+
 ## API Documentation
 
 - **Base URL**: `/api/v1/`
@@ -449,12 +488,14 @@ internal/
   config/               # Configuration management
   database/             # Database connection
   models/               # Data models
-  notify/               # Operational alert e-mails (Microsoft Graph)
+  monitoring/           # Status snapshot pushed to Zabbix
+  notify/               # Operational alert state and e-mails (Microsoft Graph)
   repository/           # Data access layer (GORM)
   scheduler/            # Background tasks
   services/             # Business logic layer
   tts/                  # ElevenLabs text-to-speech integration
   utils/                # Shared utilities
+  zabbix/               # Zabbix sender protocol client
 tests/                  # Integration test suite
 openapi.yaml           # API specification
 ```

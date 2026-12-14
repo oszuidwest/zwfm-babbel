@@ -317,6 +317,25 @@ type BulletinMix struct {
 	BedFadeOut float64
 }
 
+// bulletinEligible narrows a stories query to what a bulletin on date may
+// play: active stories with audio, inside their date range and scheduled for
+// date's weekday. The caller joins station_voices as sv for the station or
+// stations it needs; a voice linked to the station is the last rule.
+func bulletinEligible(db *gorm.DB, date time.Time) *gorm.DB {
+	// time.Weekday is always in range [0,6], safe to convert to uint8.
+	weekdayBit := 1 << uint8(date.Weekday()) // #nosec G115
+
+	// A date string avoids timezone conversion in MySQL DATE comparisons.
+	dateStr := date.Format(time.DateOnly)
+
+	return db.
+		Where("stories.status = ?", models.StoryStatusActive).
+		Where("stories.audio_file != ''").
+		Where("stories.start_date <= ?", dateStr).
+		Where("stories.end_date >= ?", dateStr).
+		Where("stories.weekdays & ? > 0", weekdayBit)
+}
+
 // GetStoriesForBulletin selects up to limit stories with the station-voice
 // settings of their voices.
 // Eligible stories are active, have audio and a voice linked to the station,
@@ -330,13 +349,7 @@ type BulletinMix struct {
 func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID int64, date time.Time, limit int) ([]BulletinStoryData, error) {
 	var stories []BulletinStoryData
 
-	// time.Weekday is always in range [0,6], safe to convert to uint8.
-	weekdayBit := 1 << uint8(date.Weekday()) // #nosec G115
-
 	todayLocal := startOfDay(date)
-
-	// A date string avoids timezone conversion in MySQL DATE comparisons.
-	dateStr := date.Format(time.DateOnly)
 
 	// NULL marks stories unused by this station since local midnight.
 	lastUsedSubquery := `(
@@ -348,17 +361,11 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 		  AND b.created_at >= ?
 	)`
 
-	err := r.db.WithContext(ctx).
-		Model(&models.Story{}).
+	err := bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date).
 		Select("stories.id, stories.is_breaking, stories.start_date, stories.end_date, stories.voice_id, "+
 			"sv.mix_point, sv.audio_file AS jingle_file, sv.intro_file, sv.outro_file, sv.bed_loop, sv.bed_fade_out, "+
 			lastUsedSubquery+" as last_used_today", stationID, todayLocal).
 		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = stories.voice_id", stationID).
-		Where("stories.status = ?", models.StoryStatusActive).
-		Where("stories.audio_file != ''").
-		Where("stories.start_date <= ?", dateStr).
-		Where("stories.end_date >= ?", dateStr).
-		Where("stories.weekdays & ? > 0", weekdayBit).
 		Order("stories.is_breaking DESC, CASE WHEN stories.is_breaking = 1 THEN stories.start_date END DESC, last_used_today IS NULL DESC, CASE WHEN last_used_today IS NULL THEN stories.start_date END DESC, last_used_today ASC, RAND()").
 		Limit(limit).
 		Find(&stories).Error

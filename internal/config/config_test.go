@@ -114,9 +114,6 @@ func TestLoadNotificationConfig(t *testing.T) {
 	if got := cfg.Notifications.Email.ClientID; got != "abcdefab-1234-5678-90ab-abcdefabcdef" {
 		t.Fatalf("client ID = %q", got)
 	}
-	if cfg.Notifications.Cooldown != time.Hour || cfg.Notifications.FailureThreshold != 3 || cfg.Notifications.FailureWindow != 10*time.Minute {
-		t.Fatalf("unexpected notification policy: %+v", cfg.Notifications)
-	}
 }
 
 func TestValidateNotifications(t *testing.T) {
@@ -488,5 +485,36 @@ func TestLoadDatabaseSettings(t *testing.T) {
 	}
 	if d.MigrationTimeout != 30*time.Minute {
 		t.Fatalf("migration timeout = %v, want 30m", d.MigrationTimeout)
+	}
+}
+
+func TestValidateZabbix(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg     ZabbixConfig
+		wantErr bool
+	}{
+		"off":                 {ZabbixConfig{Port: 10051}, false},
+		"complete":            {ZabbixConfig{Server: "zabbix.example", Port: 10051, Host: "babbel"}, false},
+		"server without host": {ZabbixConfig{Server: "zabbix.example", Port: 10051}, true},
+		"host without server": {ZabbixConfig{Port: 10051, Host: "babbel"}, true},
+		"port out of range":   {ZabbixConfig{Server: "zabbix.example", Port: 70000, Host: "babbel"}, true},
+	} {
+		cfg := &Config{Zabbix: tc.cfg}
+		if err := cfg.validateZabbix(); (err != nil) != tc.wantErr {
+			t.Errorf("%s: err = %v, wantErr %v", name, err, tc.wantErr)
+		}
+	}
+}
+
+func TestZabbixPortDefault(t *testing.T) {
+	t.Setenv("BABBEL_ZABBIX_SERVER", "zabbix.example")
+	t.Setenv("BABBEL_ZABBIX_HOST", "babbel")
+	t.Setenv("BABBEL_ZABBIX_PORT", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Zabbix.Port != 10051 || !cfg.Zabbix.Enabled() {
+		t.Fatalf("zabbix = %+v", cfg.Zabbix)
 	}
 }

@@ -116,9 +116,6 @@ func newTestService(now *time.Time) (*Service, *recordingMailer) {
 			TenantID: "tenant", ClientID: "client", ClientSecret: "secret",
 			FromAddress: "sender@example.com", Recipients: "one@example.com, two@example.com",
 		},
-		Cooldown:         time.Hour,
-		FailureThreshold: 3,
-		FailureWindow:    10 * time.Minute,
 	}
 	mailer := newRecordingMailer()
 	svc := New(cfg)
@@ -248,7 +245,7 @@ func TestServiceFailedDeliveryDoesNotStartCooldown(t *testing.T) {
 		t.Fatalf("messages after failed delivery = %d, want 0", got)
 	}
 
-	// The failure must not have started a cooldown or marked the alert active:
+	// The failure must not have started a cooldown:
 	// the next occurrence retries immediately.
 	svc.Alert(t.Context(), event)
 	recorder.waitForCount(t, 1)
