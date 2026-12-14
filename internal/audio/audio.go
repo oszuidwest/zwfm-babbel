@@ -484,8 +484,8 @@ func (s *Service) buildBulletinMix(
 
 // stationVoiceFiles returns the paths of jingle's bed, intro and outro that
 // the bulletin plays, empty for each it plays without. Only a part the
-// station-voice records plays, so a file left behind by a removal is never
-// mixed. A jingle that is not recorded, or a recorded part whose file is not
+// station-voice recorded when the stories were selected plays, so a later
+// bulletin does not mix a file left behind by a removal. A jingle that is not recorded, or a recorded part whose file is not
 // a readable regular file, raises an alert; a readable file or an unset
 // segment resolves it.
 func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle repository.BulletinMix) (bed, intro, outro string) {
