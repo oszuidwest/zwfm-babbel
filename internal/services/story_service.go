@@ -349,28 +349,26 @@ func (s *StoryService) Restore(ctx context.Context, id int64, update *UpdateStor
 // ProcessAudio converts uploaded audio and atomically replaces the published file.
 func (s *StoryService) ProcessAudio(ctx context.Context, storyID int64, tempPath string, actorUserID *int64) error {
 	err := s.publishAudio(ctx, storyID, tempPath, models.AuditActionAudio, actorUserID, false)
-	if errors.Is(err, audio.ErrUndecodable) {
-		// The AudioError message omits its cause, which has ffprobe's message.
-		return undecodableUpload("audio", errors.Unwrap(err))
-	}
-	if silent, ok := errors.AsType[*audio.SilentError](err); ok {
-		return silentUpload("audio", silent)
+	// The AudioError message omits its cause, which has ffprobe's message.
+	if rejected := rejectedUpload("audio", errors.Unwrap(err)); rejected != nil {
+		return rejected
 	}
 	return err
 }
 
-// silentUpload rejects an uploaded file in field that is silent or too quiet.
-// The cause carries the loudness for the log.
-func silentUpload(field string, cause *audio.SilentError) error {
-	return apperrors.InvalidWithCause(field, apperrors.CodeSilentAudio,
-		"audio is silent or too quiet; check the recording level and input channel", cause)
-}
-
-// undecodableUpload rejects an uploaded file in field that is not decodable
-// audio. The cause carries ffprobe's message for the log.
-func undecodableUpload(field string, cause error) error {
-	return apperrors.InvalidWithCause(field, apperrors.CodeUndecodable,
-		"the file cannot be decoded as audio; check that it is a complete, valid audio file", cause)
+// rejectedUpload returns the client error in field for an upload that err
+// shows is not decodable audio, or is silent or too quiet, and nil otherwise.
+// The cause carries ffprobe's message or the loudness for the log.
+func rejectedUpload(field string, err error) error {
+	if errors.Is(err, audio.ErrUndecodable) {
+		return apperrors.InvalidWithCause(field, apperrors.CodeUndecodable,
+			"the file cannot be decoded as audio; check that it is a complete, valid audio file", err)
+	}
+	if silent, ok := errors.AsType[*audio.SilentError](err); ok {
+		return apperrors.InvalidWithCause(field, apperrors.CodeSilentAudio,
+			"audio is silent or too quiet; check the recording level and input channel", silent)
+	}
+	return nil
 }
 
 // publishAudio converts audio at tempPath and publishes it, recording action

@@ -3195,22 +3195,9 @@ paths:
       description: |
         Upload the spoken outro of a station-voice. Bulletins of this voice on
         this station play it after the last story, with the station's
-        `pause_seconds` in between. Like story audio, it is converted to mono
-        and normalized to -16 LUFS. An upload replaces the existing outro.
-
-        Errors:
-        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
-        - 408: the upload did not complete within the time limit.
-        - 409 `stationvoice.pair_changed`: the station-voice moved to another
-          station or voice while the upload ran. Nothing is stored; upload the
-          outro again.
-        - 413: the file is larger than 100 MB.
-        - 422: the `outro` file is missing (`required`), has an unsupported
-          extension (`unsupported`), cannot be decoded as audio
-          (`undecodable_audio`), or is silent, below -50 LUFS, or shorter
-          than 100 ms after silence trimming (`silent_audio`). The existing
-          outro is kept.
-        - 500: the server could not store or process the file.
+        `pause_seconds` in between. It works like
+        `POST /api/v1/station-voices/{id}/intro`, with the file in the `outro`
+        field.
       tags:
         - Station-Voices
       parameters:

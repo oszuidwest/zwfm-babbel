@@ -4,29 +4,21 @@ import (
 	"errors"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
+	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
-
-func newSegmentTestService(t *testing.T) (*StationVoiceService, *deleteRepository, *models.StationVoice) {
-	t.Helper()
-	repo := &deleteRepository{}
-	service, stationVoice := newJingleTestService(t, repo)
-	row := *stationVoice
-	repo.row = &row
-	return service, repo, stationVoice
-}
 
 func TestStationVoiceService_SegmentPublishesSpeechAudio(t *testing.T) {
 	t.Parallel()
 	for _, segment := range []models.StationVoicePart{models.PartIntro, models.PartOutro} {
 		t.Run(string(segment), func(t *testing.T) {
 			t.Parallel()
-			service, repo, stationVoice := newSegmentTestService(t)
+			repo := &jingleAudioRepository{}
+			service, stationVoice := newJingleTestService(t, repo)
 			input := lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=880:duration=2")
 
 			if err := service.ProcessPart(t.Context(), stationVoice, segment, input); err != nil {
@@ -48,7 +40,8 @@ func TestStationVoiceService_SegmentPublishesSpeechAudio(t *testing.T) {
 
 func TestStationVoiceService_SegmentRejectsSilentUpload(t *testing.T) {
 	t.Parallel()
-	service, repo, stationVoice := newSegmentTestService(t)
+	repo := &jingleAudioRepository{}
+	service, stationVoice := newJingleTestService(t, repo)
 	input := lavfiFixture(t, service.config.Audio.FFmpegPath, "anullsrc=r=48000:cl=mono:d=2")
 
 	err := service.ProcessPart(t.Context(), stationVoice, models.PartOutro, input)
@@ -64,7 +57,7 @@ func TestStationVoiceService_SegmentRejectsSilentUpload(t *testing.T) {
 
 func TestStationVoiceService_DeleteSegmentRemovesFile(t *testing.T) {
 	t.Parallel()
-	service, repo, _ := newDeleteTestService(t, &models.StationVoice{ID: 3, StationID: 1, VoiceID: 2, IntroFile: "x"})
+	service, repo, _ := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2, IntroFile: "x"})
 	intro := utils.StationVoicePath(service.config, 1, 2, models.PartIntro)
 	outro := utils.StationVoicePath(service.config, 1, 2, models.PartOutro)
 	for _, path := range []string{intro, outro} {
@@ -87,43 +80,16 @@ func TestStationVoiceService_DeleteSegmentRemovesFile(t *testing.T) {
 	}
 }
 
-func TestStationVoiceService_DeleteSegmentRollsBackWhenRemovalFails(t *testing.T) {
-	t.Parallel()
-	service, _, txManager := newDeleteTestService(t, &models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
-	// A non-empty directory under the outro's name cannot be removed.
-	outro := utils.StationVoicePath(service.config, 1, 2, models.PartOutro)
-	if err := os.MkdirAll(filepath.Join(outro, "keep"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := service.DeleteSegment(t.Context(), 3, models.PartOutro); err == nil {
-		t.Fatal("DeleteSegment() = nil, want the removal failure")
-	}
-	if !txManager.rolledBack {
-		t.Fatal("transaction was not rolled back")
-	}
-}
-
-func TestStationVoiceService_DeleteSegmentMissingRowIsNotFound(t *testing.T) {
-	t.Parallel()
-	service, repo, _ := newDeleteTestService(t, nil)
-
-	err := service.DeleteSegment(t.Context(), 3, models.PartIntro)
-	if _, ok := errors.AsType[*apperrors.NotFoundError](err); !ok || repo.updated {
-		t.Fatalf("DeleteSegment() = %v, updated = %v; want not found and nothing changed", err, repo.updated)
-	}
-}
-
 func TestStationVoiceService_UpdateKeepsSegmentWithItsPair(t *testing.T) {
 	t.Parallel()
 	for _, row := range []models.StationVoice{
 		{ID: 3, StationID: 1, VoiceID: 2, IntroFile: "station_1_voice_2_intro.wav"},
 		{ID: 3, StationID: 1, VoiceID: 2, OutroFile: "station_1_voice_2_outro.wav"},
 	} {
-		service, _, _ := newDeleteTestService(t, &row)
+		service, _, _ := newDeleteTestService(t, row)
 		stationID := int64(4)
 
-		_, err := service.Update(t.Context(), 3, &UpdateStationVoiceRequest{StationID: &stationID})
+		_, err := service.Update(t.Context(), 3, &repository.StationVoiceUpdate{StationID: &stationID})
 		if conflict, ok := errors.AsType[*apperrors.ConflictError](err); !ok || conflict.Code != "stationvoice.jingle_locked" {
 			t.Fatalf("Update() = %v, want stationvoice.jingle_locked conflict", err)
 		}

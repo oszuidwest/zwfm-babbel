@@ -22,94 +22,84 @@ func writeAudioStub(t *testing.T, path string, seconds float64) {
 	}
 }
 
-// A station-voice without intro, outro, loop or fade-out mixes exactly the
-// graph Babbel built before these options existed, without probing any file.
-func TestBuildBulletinMixWithoutSegmentsIsUnchanged(t *testing.T) {
-	processedPath := t.TempDir()
-	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}}, &alertRecorder{})
+func TestBuildBulletinMix(t *testing.T) {
 	voiceID := int64(4)
-	station := &models.Station{ID: 3, PauseSeconds: 0.5}
-	stories := []repository.BulletinStoryData{{Story: models.Story{ID: 11}}, {Story: models.Story{ID: 12}}}
-	writeAudioStub(t, utils.StationVoicePath(service.config, station.ID, voiceID, models.PartJingle), 1)
+	tests := []struct {
+		name    string
+		stories []repository.BulletinStoryData
+		jingle  JingleContext
+		// files are the seconds of each file in the processed folder.
+		files       map[string]float64
+		wantInputs  []string
+		wantFilters []string
+	}{{
+		// Without intro, outro, loop or fade-out no file is probed.
+		name:       "no segments",
+		stories:    []repository.BulletinStoryData{{Story: models.Story{ID: 11}}, {Story: models.Story{ID: 12}}},
+		jingle:     JingleContext{VoiceID: &voiceID, MixPoint: 2.5},
+		files:      map[string]float64{"station_3_voice_4_jingle.wav": 1},
+		wantInputs: []string{"story_11.wav", "story_12.wav", "station_3_voice_4_jingle.wav"},
+		wantFilters: []string{
+			"[0:a]apad=pad_dur=500ms[padded0]",
+			"[1:a]anull[padded1]",
+			"[padded0][padded1]concat=n=2:v=0:a=1[concat_messages]",
+			"[concat_messages]adelay=2500[messages]",
+			"[messages]aformat=channel_layouts=stereo[messages_stereo]",
+			"[messages_stereo][2:a]amix=inputs=2:duration=first:dropout_transition=0[mixed]",
+		},
+	}, {
+		// The stored durations are wrong on purpose: the files decide. 1 + 1
+		// + 2 + 1 seconds of speech, three 0.5 s pauses and the 2.5 s mix
+		// point end the outro at 9 s. The 4 s jingle repeats its last 1.5 s.
+		name: "segments and bed options",
+		stories: []repository.BulletinStoryData{
+			{Story: models.Story{ID: 11, DurationSeconds: new(0.0)}},
+			{Story: models.Story{ID: 12, DurationSeconds: new(40.0)}},
+		},
+		jingle: JingleContext{VoiceID: &voiceID, MixPoint: 2.5, Intro: true, Outro: true, BedLoop: true, BedFadeOut: 4},
+		files: map[string]float64{"station_3_voice_4_intro.wav": 1, "story_11.wav": 1, "story_12.wav": 2,
+			"station_3_voice_4_outro.wav": 1, "station_3_voice_4_jingle.wav": 4},
+		wantInputs: []string{"station_3_voice_4_intro.wav", "story_11.wav", "story_12.wav",
+			"station_3_voice_4_outro.wav", "station_3_voice_4_jingle.wav"},
+		wantFilters: []string{
+			"[0:a]apad=pad_dur=500ms[padded0]",
+			"[1:a]apad=pad_dur=500ms[padded1]",
+			"[2:a]apad=pad_dur=500ms[padded2]",
+			"[3:a]anull[padded3]",
+			"[padded0][padded1][padded2][padded3]concat=n=4:v=0:a=1[concat_messages]",
+			"[concat_messages]adelay=2500,apad=pad_dur=4000ms[messages]",
+			"[messages]aformat=channel_layouts=stereo[messages_stereo]",
+			"[4:a]asplit=2[bed_once][bed_rest]",
+			"[bed_once]atrim=end=2.500[bed_head]",
+			"[bed_rest]atrim=start=2.500,asetpts=PTS-STARTPTS,aloop=loop=-1:size=72000[bed_body]",
+			"[bed_head][bed_body]concat=n=2:v=0:a=1[bed_looped]",
+			"[bed_looped]afade=t=out:st=9.000:d=4.000[bed]",
+			"[messages_stereo][bed]amix=inputs=2:duration=first:dropout_transition=0[mixed]",
+		},
+	}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			processedPath := t.TempDir()
+			service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}}, &alertRecorder{})
+			for name, seconds := range tt.files {
+				writeAudioStub(t, filepath.Join(processedPath, name), seconds)
+			}
+			var wantInputs []string
+			for _, name := range tt.wantInputs {
+				wantInputs = append(wantInputs, "-i", filepath.Join(processedPath, name))
+			}
 
-	inputs, filters, err := service.buildBulletinMix(t.Context(), station, stories, JingleContext{VoiceID: &voiceID, MixPoint: 2.5})
-	if err != nil {
-		t.Fatalf("buildBulletinMix: %v", err)
-	}
-
-	wantInputs := []string{
-		"-i", filepath.Join(processedPath, "story_11.wav"),
-		"-i", filepath.Join(processedPath, "story_12.wav"),
-		"-i", filepath.Join(processedPath, "station_3_voice_4_jingle.wav"),
-	}
-	wantFilters := []string{
-		"[0:a]apad=pad_dur=500ms[padded0]",
-		"[1:a]anull[padded1]",
-		"[padded0][padded1]concat=n=2:v=0:a=1[concat_messages]",
-		"[concat_messages]adelay=2500[messages]",
-		"[messages]aformat=channel_layouts=stereo[messages_stereo]",
-		"[messages_stereo][2:a]amix=inputs=2:duration=first:dropout_transition=0[mixed]",
-	}
-	if !slices.Equal(inputs, wantInputs) {
-		t.Fatalf("inputs = %q, want %q", inputs, wantInputs)
-	}
-	if !slices.Equal(filters, wantFilters) {
-		t.Fatalf("filters = %q, want %q", filters, wantFilters)
-	}
-}
-
-func TestBuildBulletinMixWithSegmentsAndBedOptions(t *testing.T) {
-	t.Parallel()
-	processedPath := t.TempDir()
-	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}}, &alertRecorder{})
-	voiceID := int64(4)
-	station := &models.Station{ID: 3, PauseSeconds: 0.5}
-	// The stored durations are wrong on purpose: the files decide.
-	stories := []repository.BulletinStoryData{
-		{Story: models.Story{ID: 11, DurationSeconds: new(0.0)}},
-		{Story: models.Story{ID: 12, DurationSeconds: new(40.0)}},
-	}
-	writeAudioStub(t, utils.StationVoicePath(service.config, station.ID, voiceID, models.PartIntro), 1)
-	writeAudioStub(t, utils.StoryPath(service.config, 11), 1)
-	writeAudioStub(t, utils.StoryPath(service.config, 12), 2)
-	writeAudioStub(t, utils.StationVoicePath(service.config, station.ID, voiceID, models.PartOutro), 1)
-	writeAudioStub(t, utils.StationVoicePath(service.config, station.ID, voiceID, models.PartJingle), 4)
-	jingle := JingleContext{VoiceID: &voiceID, MixPoint: 2.5, Intro: true, Outro: true, BedLoop: true, BedFadeOut: 4}
-
-	inputs, filters, err := service.buildBulletinMix(t.Context(), station, stories, jingle)
-	if err != nil {
-		t.Fatalf("buildBulletinMix: %v", err)
-	}
-
-	wantInputs := []string{
-		"-i", filepath.Join(processedPath, "station_3_voice_4_intro.wav"),
-		"-i", filepath.Join(processedPath, "story_11.wav"),
-		"-i", filepath.Join(processedPath, "story_12.wav"),
-		"-i", filepath.Join(processedPath, "station_3_voice_4_outro.wav"),
-		"-i", filepath.Join(processedPath, "station_3_voice_4_jingle.wav"),
-	}
-	// 1 + 1 + 2 + 1 seconds of speech, three 0.5 s pauses and the 2.5 s mix
-	// point end the outro at 9 s. The 4 s jingle repeats its last 1.5 s.
-	wantFilters := []string{
-		"[0:a]apad=pad_dur=500ms[padded0]",
-		"[1:a]apad=pad_dur=500ms[padded1]",
-		"[2:a]apad=pad_dur=500ms[padded2]",
-		"[3:a]anull[padded3]",
-		"[padded0][padded1][padded2][padded3]concat=n=4:v=0:a=1[concat_messages]",
-		"[concat_messages]adelay=2500,apad=pad_dur=4000ms[messages]",
-		"[messages]aformat=channel_layouts=stereo[messages_stereo]",
-		"[4:a]asplit=2[bed_once][bed_rest]",
-		"[bed_once]atrim=end=2.500[bed_head]",
-		"[bed_rest]atrim=start=2.500,asetpts=PTS-STARTPTS,aloop=loop=-1:size=72000[bed_body]",
-		"[bed_head][bed_body]concat=n=2:v=0:a=1[bed_looped]",
-		"[bed_looped]afade=t=out:st=9.000:d=4.000[bed]",
-		"[messages_stereo][bed]amix=inputs=2:duration=first:dropout_transition=0[mixed]",
-	}
-	if !slices.Equal(inputs, wantInputs) {
-		t.Fatalf("inputs = %q, want %q", inputs, wantInputs)
-	}
-	if !slices.Equal(filters, wantFilters) {
-		t.Fatalf("filters = %q, want %q", filters, wantFilters)
+			inputs, filters, err := service.buildBulletinMix(t.Context(), &models.Station{ID: 3, PauseSeconds: 0.5}, tt.stories, tt.jingle)
+			if err != nil {
+				t.Fatalf("buildBulletinMix: %v", err)
+			}
+			if !slices.Equal(inputs, wantInputs) {
+				t.Fatalf("inputs = %q, want %q", inputs, wantInputs)
+			}
+			if !slices.Equal(filters, tt.wantFilters) {
+				t.Fatalf("filters = %q, want %q", filters, tt.wantFilters)
+			}
+		})
 	}
 }
 

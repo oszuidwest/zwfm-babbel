@@ -70,50 +70,23 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 	}
 }
 
-// CreateStationVoiceRequest identifies the station, voice, mix point and bed
-// options for a new station-voice relationship.
-type CreateStationVoiceRequest struct {
-	StationID  int64
-	VoiceID    int64
-	MixPoint   float64
-	BedLoop    bool
-	BedFadeOut float64
-}
-
-// UpdateStationVoiceRequest carries PATCH-style station-voice fields.
-// Nil pointers leave the corresponding field unchanged.
-type UpdateStationVoiceRequest struct {
-	StationID  *int64
-	VoiceID    *int64
-	MixPoint   *float64
-	BedLoop    *bool
-	BedFadeOut *float64
-}
-
-// Create inserts a relationship after validating both parents and uniqueness in
-// a single transaction.
-func (s *StationVoiceService) Create(ctx context.Context, req *CreateStationVoiceRequest) (*models.StationVoice, error) {
-	stationVoice := &models.StationVoice{
-		StationID:  req.StationID,
-		VoiceID:    req.VoiceID,
-		MixPoint:   req.MixPoint,
-		BedLoop:    req.BedLoop,
-		BedFadeOut: req.BedFadeOut,
-	}
-	err := inTransaction(ctx, s.txManager, "StationVoice", apperrors.OpCreate, func(txCtx context.Context) error {
-		if err := requireReference(txCtx, s.stationRepo.Exists, "StationVoice", "station_id", req.StationID); err != nil {
+// Create inserts stationVoice, which then carries its ID, after validating
+// both parents and uniqueness in a single transaction.
+func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.StationVoice) error {
+	return inTransaction(ctx, s.txManager, "StationVoice", apperrors.OpCreate, func(txCtx context.Context) error {
+		if err := requireReference(txCtx, s.stationRepo.Exists, "StationVoice", "station_id", stationVoice.StationID); err != nil {
 			return err
 		}
-		if err := requireReference(txCtx, s.voiceRepo.Exists, "StationVoice", "voice_id", req.VoiceID); err != nil {
+		if err := requireReference(txCtx, s.voiceRepo.Exists, "StationVoice", "voice_id", stationVoice.VoiceID); err != nil {
 			return err
 		}
 
-		taken, err := s.stationVoiceRepo.IsCombinationTaken(txCtx, req.StationID, req.VoiceID, nil)
+		taken, err := s.stationVoiceRepo.IsCombinationTaken(txCtx, stationVoice.StationID, stationVoice.VoiceID, nil)
 		if err != nil {
 			return apperrors.TranslateRepoError("StationVoice", apperrors.OpQuery, err)
 		}
 		if taken {
-			return apperrors.Duplicate("StationVoice", "station_id/voice_id", fmt.Sprintf("%d/%d", req.StationID, req.VoiceID))
+			return apperrors.Duplicate("StationVoice", "station_id/voice_id", fmt.Sprintf("%d/%d", stationVoice.StationID, stationVoice.VoiceID))
 		}
 
 		if err := s.stationVoiceRepo.Create(txCtx, stationVoice); err != nil {
@@ -125,16 +98,12 @@ func (s *StationVoiceService) Create(ctx context.Context, req *CreateStationVoic
 
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return stationVoice, nil
 }
 
 // Update applies relationship changes while preserving the uniqueness of the
 // final station/voice pair. The jingle, intro and outro files are named after
 // the pair, so the station and voice cannot change once one of them exists.
-func (s *StationVoiceService) Update(ctx context.Context, id int64, req *UpdateStationVoiceRequest) (*models.StationVoice, error) {
+func (s *StationVoiceService) Update(ctx context.Context, id int64, req *repository.StationVoiceUpdate) (*models.StationVoice, error) {
 	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
 		// The row lock makes a jingle write that has not committed yet finish
 		// first, so the check sees it. An upload that loaded the pair before
@@ -153,8 +122,7 @@ func (s *StationVoiceService) Update(ctx context.Context, id int64, req *UpdateS
 		if err := s.validateUpdateRequest(txCtx, id, current, req); err != nil {
 			return err
 		}
-		updates := repository.StationVoiceUpdate(*req)
-		if err := s.stationVoiceRepo.Update(txCtx, id, &updates); err != nil {
+		if err := s.stationVoiceRepo.Update(txCtx, id, req); err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpUpdate, err)
 		}
 		return nil
@@ -172,14 +140,14 @@ func hasAudio(stationVoice *models.StationVoice) bool {
 }
 
 // changesPair reports whether req moves stationVoice to another station or voice.
-func changesPair(stationVoice *models.StationVoice, req *UpdateStationVoiceRequest) bool {
+func changesPair(stationVoice *models.StationVoice, req *repository.StationVoiceUpdate) bool {
 	return (req.StationID != nil && *req.StationID != stationVoice.StationID) ||
 		(req.VoiceID != nil && *req.VoiceID != stationVoice.VoiceID)
 }
 
 // validateUpdateRequest checks that changed parents exist and that the final
 // station/voice pair stays unique. Binding enforces ID and mix_point ranges.
-func (s *StationVoiceService) validateUpdateRequest(ctx context.Context, id int64, current *models.StationVoice, req *UpdateStationVoiceRequest) error {
+func (s *StationVoiceService) validateUpdateRequest(ctx context.Context, id int64, current *models.StationVoice, req *repository.StationVoiceUpdate) error {
 	if req.StationID != nil {
 		if err := requireReference(ctx, s.stationRepo.Exists, "StationVoice", "station_id", *req.StationID); err != nil {
 			return err
@@ -236,53 +204,45 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 // disconnects after the files are removed cannot roll the delete back;
 // stationVoiceDeleteTimeout bounds it instead.
 func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
-	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stationVoiceDeleteTimeout)
-	defer cancel()
-	return inTransaction(deleteCtx, s.txManager, "StationVoice", apperrors.OpDelete, func(txCtx context.Context) error {
-		stationVoice, err := s.stationVoiceRepo.GetForUpdate(txCtx, id)
-		if err != nil {
-			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
-		}
-		if err := s.stationVoiceRepo.Delete(txCtx, id); err != nil {
-			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpDelete, err)
-		}
-
-		for _, part := range models.StationVoiceParts {
-			if err := s.removePartFile(stationVoice, part); err != nil {
-				return err
-			}
-		}
-		return nil
+	return s.removeAudio(ctx, id, apperrors.OpDelete, models.StationVoiceParts, func(txCtx context.Context) error {
+		return s.stationVoiceRepo.Delete(txCtx, id)
 	})
-}
-
-// removePartFile removes the canonical part file of stationVoice's pair. A
-// file that is already gone is not an error.
-func (s *StationVoiceService) removePartFile(stationVoice *models.StationVoice, part models.StationVoicePart) error {
-	path := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
-	if err := os.Remove(path); err == nil {
-		logger.Info("Removed station-voice audio file", "part", part, "station_voice_id", stationVoice.ID,
-			"station_id", stationVoice.StationID, "voice_id", stationVoice.VoiceID)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove %s %s of station-voice %d: %w", part, path, stationVoice.ID, err)
-	}
-	return nil
 }
 
 // DeleteSegment clears the intro or outro of a station-voice and removes its
 // canonical file, under the same lock, ordering and timeout as Delete.
 func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segment models.StationVoicePart) error {
+	return s.removeAudio(ctx, id, apperrors.OpUpdate, []models.StationVoicePart{segment}, func(txCtx context.Context) error {
+		return s.stationVoiceRepo.UpdatePart(txCtx, id, segment, "", nil)
+	})
+}
+
+// removeAudio locks row id, applies change as op and removes the canonical
+// files of parts for the locked pair, as Delete describes. A file that is
+// already gone is not an error.
+func (s *StationVoiceService) removeAudio(ctx context.Context, id int64, op apperrors.Operation,
+	parts []models.StationVoicePart, change func(context.Context) error,
+) error {
 	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stationVoiceDeleteTimeout)
 	defer cancel()
-	return inTransaction(deleteCtx, s.txManager, "StationVoice", apperrors.OpUpdate, func(txCtx context.Context) error {
+	return inTransaction(deleteCtx, s.txManager, "StationVoice", op, func(txCtx context.Context) error {
 		stationVoice, err := s.stationVoiceRepo.GetForUpdate(txCtx, id)
 		if err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
 		}
-		if err := s.stationVoiceRepo.UpdatePart(txCtx, id, segment, "", nil); err != nil {
-			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpUpdate, err)
+		if err := change(txCtx); err != nil {
+			return apperrors.TranslateRepoErrorWithID("StationVoice", id, op, err)
 		}
-		return s.removePartFile(stationVoice, segment)
+		for _, part := range parts {
+			path := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
+			if err := os.Remove(path); err == nil {
+				logger.Info("Removed station-voice audio file", "part", part, "station_voice_id", stationVoice.ID,
+					"station_id", stationVoice.StationID, "voice_id", stationVoice.VoiceID)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove %s %s of station-voice %d: %w", part, path, stationVoice.ID, err)
+			}
+		}
+		return nil
 	})
 }
 
@@ -310,11 +270,8 @@ func (s *StationVoiceService) ProcessPart(ctx context.Context, stationVoice *mod
 		duration = &seconds
 	}
 	if err != nil {
-		if errors.Is(err, audio.ErrUndecodable) {
-			return undecodableUpload(string(part), err)
-		}
-		if silent, ok := errors.AsType[*audio.SilentError](err); ok {
-			return silentUpload(string(part), silent)
+		if rejected := rejectedUpload(string(part), err); rejected != nil {
+			return rejected
 		}
 		return apperrors.Audio("StationVoice", "convert", err)
 	}

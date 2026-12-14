@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 )
 
 func TestInTransactionReturnsErrorFromFnUntranslated(t *testing.T) {
@@ -45,8 +46,7 @@ func TestTransactionFailuresAreDatabaseErrors(t *testing.T) {
 			return (&UserService{txManager: beginFails}).SoftDelete(ctx, 1)
 		}},
 		{"StationVoiceService.Create begin", "StationVoice", apperrors.OpCreate, func(ctx context.Context) error {
-			_, err := (&StationVoiceService{txManager: beginFails}).Create(ctx, &CreateStationVoiceRequest{StationID: 1, VoiceID: 1})
-			return err
+			return (&StationVoiceService{txManager: beginFails}).Create(ctx, &models.StationVoice{StationID: 1, VoiceID: 1})
 		}},
 		{"StationVoiceService.Delete begin", "StationVoice", apperrors.OpDelete, func(ctx context.Context) error {
 			return (&StationVoiceService{txManager: beginFails}).Delete(ctx, 1)
