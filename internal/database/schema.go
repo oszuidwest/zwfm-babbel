@@ -1,28 +1,26 @@
 package database
 
-// The schema lives in code. A new database gets baseSchema, the schema of
-// Babbel 1.1, and then every step in migrations, so a new install and an
-// upgraded one take the same path and end up the same.
+// The schema lives in code: migrations, from version 1 on. A new database
+// gets every step, an older one the steps it has not recorded, so both end up
+// the same.
 //
-// To change the schema, append a step to migrations with the next version.
-// Never edit baseSchema or a step that has shipped: databases already have
-// them.
+// To change the schema, append a step with the next version. Never edit a
+// step that has shipped: databases already have it.
 
-// baseVersion is the version of baseSchema. Babbel upgrades no database older
-// than Babbel 1.1.
-const baseVersion = 1
-
-// migration is one change to the schema after baseSchema.
+// migration is one change to the schema.
 type migration struct {
 	version    int
 	statements []string
 }
 
-// migrations are the changes after baseSchema, from version 2 on, in order.
-// Each statement runs on its own, and MySQL commits a schema change at once.
-// A step that fails halfway stays half applied and recorded as -version,
-// which stops the next start until someone completes it by hand.
+// migrations are the changes to the schema, in order. Each statement runs on
+// its own, and MySQL commits a schema change at once. A step that fails
+// halfway stays half applied and recorded as -version, which stops the next
+// start until someone completes it by hand.
 var migrations = []migration{
+	// The schema of Babbel 1.1. Babbel 1.2 recorded it for a database of
+	// Babbel 1.1, which records no migrations.
+	{1, baseSchema},
 	{2, []string{
 		// A spoken intro and outro per station-voice, and the bed options
 		// that shape how the jingle ends. The defaults keep every bulletin
@@ -37,7 +35,7 @@ var migrations = []migration{
 	}},
 }
 
-// baseSchema creates the schema of Babbel 1.1 in an empty database.
+// baseSchema is the schema of Babbel 1.1.
 var baseSchema = []string{
 	`ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
 	`CREATE TABLE stations (

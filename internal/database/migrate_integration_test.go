@@ -5,7 +5,6 @@ package database
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"fmt"
 	"maps"
 	"regexp"
@@ -14,12 +13,6 @@ import (
 	"testing"
 	"time"
 )
-
-// babbel11SQL is the schema of Babbel 1.1.1, as databases that Babbel 1.1 used
-// have it.
-//
-//go:embed testdata/schema_babbel_1_1.sql
-var babbel11SQL string
 
 const testLockWait = time.Second
 
@@ -70,7 +63,7 @@ func openMigrationConn(t *testing.T) *sql.Conn {
 func dropAllTables(t *testing.T) {
 	t.Helper()
 	conn := setupConn(t)
-	tables, err := baseTables(context.Background(), conn)
+	tables, err := databaseTables(context.Background(), conn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,13 +72,6 @@ func dropAllTables(t *testing.T) {
 		statements = append(statements, "DROP TABLE `"+table+"`")
 	}
 	mustExec(t, conn, strings.Join(append(statements, "SET FOREIGN_KEY_CHECKS = 1"), ";\n"))
-}
-
-// loadBabbel11 leaves a database as Babbel 1.1 used it: no schema_migrations.
-func loadBabbel11(t *testing.T) {
-	t.Helper()
-	dropAllTables(t)
-	mustExec(t, setupConn(t), babbel11SQL)
 }
 
 func mustExec(t *testing.T, conn *sql.Conn, query string) {
@@ -104,13 +90,9 @@ func recorded(t *testing.T, conn *sql.Conn) []int {
 	return slices.Sorted(maps.Keys(applied))
 }
 
-func allVersions() []int {
-	return append([]int{baseVersion}, versionsOf(migrations)...)
-}
-
 func hasTable(t *testing.T, conn *sql.Conn, name string) bool {
 	t.Helper()
-	tables, err := baseTables(t.Context(), conn)
+	tables, err := databaseTables(t.Context(), conn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,8 +128,8 @@ func TestMigrateCreatesTheSchemaInAnEmptyDatabase(t *testing.T) {
 			if err := Migrate(t.Context(), appConfig(t)); err != nil {
 				t.Fatal(err)
 			}
-			if got := recorded(t, conn); !slices.Equal(got, allVersions()) {
-				t.Errorf("recorded %v, want %v", got, allVersions())
+			if got := recorded(t, conn); !slices.Equal(got, versionsOf(migrations)) {
+				t.Errorf("recorded %v, want %v", got, versionsOf(migrations))
 			}
 			// A second start keeps the data.
 			mustExec(t, conn, "INSERT INTO stations (name) VALUES ('keep on restart')")
@@ -161,59 +143,32 @@ func TestMigrateCreatesTheSchemaInAnEmptyDatabase(t *testing.T) {
 	}
 }
 
-func TestMigrateAdoptsADatabaseOfBabbel11(t *testing.T) {
-	for name, ledger := range map[string]string{"no tracking table": "", "empty tracking table": createLedger} {
-		t.Run(name, func(t *testing.T) {
-			conn := openMigrationConn(t)
-			loadBabbel11(t)
-			if ledger != "" {
-				mustExec(t, conn, ledger)
-			}
-			mustExec(t, conn, "INSERT INTO stations (name) VALUES ('keep on adoption')")
-
-			if err := Migrate(t.Context(), appConfig(t)); err != nil {
-				t.Fatal(err)
-			}
-			if countStations(t, conn, "keep on adoption") != 1 {
-				t.Error("the adoption lost a station")
-			}
-			if got := recorded(t, conn); !slices.Equal(got, allVersions()) {
-				t.Errorf("recorded %v, want %v", got, allVersions())
-			}
-		})
-	}
-}
-
 // A refusal records nothing and changes nothing.
-func TestMigrateRefusesADatabaseItCannotAdopt(t *testing.T) {
+func TestMigrateRefuses(t *testing.T) {
 	tests := []struct {
 		name string
-		// fromEmpty starts from an empty database rather than one of
-		// Babbel 1.1.
+		// fromEmpty starts from an empty database rather than an up to date
+		// one.
 		fromEmpty bool
 		setup     string
 		want      string
 	}{
-		{name: "older than Babbel 1.1", setup: "ALTER TABLE stories DROP INDEX idx_stories_external_id, DROP COLUMN external_id", want: "stories.external_id"},
-		// A key counts whole, whatever its name: one on another column
-		// protects nothing.
-		{name: "a foreign key on another column", setup: "ALTER TABLE stories DROP FOREIGN KEY stories_ibfk_1; ALTER TABLE voices ADD other_id INT UNIQUE; ALTER TABLE stories ADD FOREIGN KEY (voice_id) REFERENCES voices(other_id) ON DELETE RESTRICT",
-			want: "stories foreign key (voice_id) references voices (id) on delete RESTRICT"},
-		// A database in use is never taken for empty.
-		{name: "in use with a table missing", setup: "DROP TABLE audit_events; INSERT INTO stations (name) VALUES ('Test')", want: "audit_events.action required"},
+		// Babbel 1.1 recorded no migrations.
+		{name: "no tracking table", setup: "DROP TABLE schema_migrations", want: "records no migrations"},
+		{name: "an empty tracking table", setup: "DELETE FROM schema_migrations", want: "records no migrations"},
 		// MariaDB lists a system-versioned table under its own TABLE_TYPE.
-		{name: "one populated system-versioned table", fromEmpty: true, setup: "CREATE TABLE stations (id INT PRIMARY KEY) /*M! WITH SYSTEM VERSIONING */; INSERT INTO stations VALUES (1)", want: "voices.id"},
-		{name: "a leftover that blocks inserts", setup: "ALTER TABLE bulletin_jobs ADD COLUMN target_date DATE NOT NULL", want: "bulletin_jobs.target_date required are not in the schema of Babbel 1.1; Babbel refuses"},
-		{name: "the unique key of migration 014", setup: "ALTER TABLE stories ADD COLUMN idempotency_key VARCHAR(100) NULL, ADD UNIQUE KEY idx_idempotency (idempotency_key)", want: "stories unique (idempotency_key)"},
-		{name: "a unique key on a prefix", setup: "ALTER TABLE stories DROP INDEX idx_stories_external_id, ADD UNIQUE KEY idx_stories_external_id (external_id(1))", want: "stories unique (external_id(1))"},
+		{name: "one populated system-versioned table", fromEmpty: true, setup: "CREATE TABLE stations (id INT PRIMARY KEY) /*M! WITH SYSTEM VERSIONING */; INSERT INTO stations VALUES (1)", want: "records no migrations"},
+		{name: "a version it does not have", setup: "INSERT INTO schema_migrations (version) VALUES (999)", want: "records migration 999"},
+		{name: "the table of golang-migrate", setup: "DROP TABLE schema_migrations; CREATE TABLE schema_migrations (version BIGINT NOT NULL PRIMARY KEY, dirty BOOLEAN NOT NULL); INSERT INTO schema_migrations VALUES (1, TRUE)", want: "which Babbel did not create"},
+		{name: "the table of dbmate", setup: "DROP TABLE schema_migrations; CREATE TABLE schema_migrations (version VARCHAR(128) NOT NULL PRIMARY KEY); INSERT INTO schema_migrations VALUES ('20260101000000')", want: "which Babbel did not create"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			conn := openMigrationConn(t)
 			if tt.fromEmpty {
 				dropAllTables(t)
-			} else {
-				loadBabbel11(t)
+			} else if err := Migrate(t.Context(), appConfig(t)); err != nil {
+				t.Fatal(err)
 			}
 			mustExec(t, setupConn(t), tt.setup)
 			before := schemaSignature(t, conn)
@@ -228,7 +183,7 @@ func TestMigrateRefusesADatabaseItCannotAdopt(t *testing.T) {
 
 func TestMigrateAppliesStepsAndStopsAtAFailure(t *testing.T) {
 	conn := openMigrationConn(t)
-	next := baseVersion + len(migrations) + 1
+	next := len(migrations) + 1
 	steps := append(slices.Clone(migrations),
 		migration{next, []string{"ALTER TABLE stations ADD COLUMN migrate_test INT NULL"}},
 		migration{next + 1, []string{"ALTER TABLE stations ADD COLUMN migrate_half INT NULL", "ALTER TABLE no_such_table ADD COLUMN x INT NULL"}},
@@ -251,13 +206,6 @@ func TestMigrateAppliesStepsAndStopsAtAFailure(t *testing.T) {
 	if !columns["migrate_test"] || !columns["migrate_half"] || columns["migrate_never"] {
 		t.Errorf("stations columns = %v, want migrate_test and migrate_half, not migrate_never", columns)
 	}
-}
-
-func TestMigrateRefusesAVersionItDoesNotHave(t *testing.T) {
-	conn := openMigrationConn(t)
-	mustExec(t, conn, "INSERT INTO schema_migrations (version) VALUES (999)")
-
-	wantError(t, Migrate(t.Context(), appConfig(t)), "records migration 999")
 }
 
 func TestMigrateWaitsForAnotherInstance(t *testing.T) {
@@ -284,7 +232,7 @@ var autoIncrement = regexp.MustCompile(` AUTO_INCREMENT=\d+`)
 // schemaSignature is SHOW CREATE TABLE of every table, without the counter.
 func schemaSignature(t *testing.T, conn *sql.Conn) map[string]bool {
 	t.Helper()
-	tables, err := baseTables(t.Context(), conn)
+	tables, err := databaseTables(t.Context(), conn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,102 +247,31 @@ func schemaSignature(t *testing.T, conn *sql.Conn) map[string]bool {
 	return signature
 }
 
-// A new install and an upgraded database of Babbel 1.1 must end up with the
-// same schema. This also checks that baseSchema and baseFingerprint match the
-// schema Babbel 1.1.1 shipped.
-func TestNewAndUpgradedDatabasesMatch(t *testing.T) {
-	conn := openMigrationConn(t)
-	dropAllTables(t)
-	if err := Migrate(t.Context(), appConfig(t)); err != nil {
-		t.Fatal(err)
-	}
-	fresh := schemaSignature(t, conn)
-
-	loadBabbel11(t)
-	if got, err := schemaFingerprint(t.Context(), conn); err != nil || !maps.Equal(got, baseFingerprintLines()) {
-		t.Errorf("baseFingerprint does not match testdata/schema_babbel_1_1.sql (%v)", err)
-	}
-	if err := Migrate(t.Context(), appConfig(t)); err != nil {
-		t.Fatal(err)
-	}
-	upgraded := schemaSignature(t, conn)
-
-	for _, line := range slices.Sorted(maps.Keys(fresh)) {
-		if !upgraded[line] {
-			t.Errorf("only the new database has: %s", line)
-		}
-	}
-	for _, line := range slices.Sorted(maps.Keys(upgraded)) {
-		if !fresh[line] {
-			t.Errorf("only the upgraded database has: %s", line)
-		}
-	}
-}
-
-func TestMigrateRefusesAForeignTrackingTable(t *testing.T) {
-	shapes := map[string]string{
-		"golang-migrate": "CREATE TABLE schema_migrations (version BIGINT NOT NULL PRIMARY KEY, dirty BOOLEAN NOT NULL); INSERT INTO schema_migrations VALUES (1, TRUE)",
-		"dbmate":         "CREATE TABLE schema_migrations (version VARCHAR(128) NOT NULL PRIMARY KEY); INSERT INTO schema_migrations VALUES ('20260101000000')",
-	}
-	for tool, create := range shapes {
-		t.Run(tool, func(t *testing.T) {
-			conn := openMigrationConn(t)
-			mustExec(t, setupConn(t), "DROP TABLE schema_migrations; "+create)
-			before := schemaSignature(t, conn)
-
-			wantError(t, Migrate(t.Context(), appConfig(t)), "which Babbel did not create")
-			if after := schemaSignature(t, conn); !maps.Equal(before, after) {
-				t.Error("the refused database changed")
-			}
-		})
-	}
-}
-
-func TestMigrateAcceptsLeftoversThatDoNotBlockInserts(t *testing.T) {
-	conn := openMigrationConn(t)
-	loadBabbel11(t)
-	mustExec(t, setupConn(t), `ALTER TABLE stories ADD COLUMN idempotency_key VARCHAR(100) NULL;
-		ALTER TABLE tts_settings ADD COLUMN model VARCHAR(64) NOT NULL DEFAULT 'x';
-		ALTER TABLE tts_settings ALTER COLUMN model DROP DEFAULT;
-		CREATE TABLE other_tool (id INT PRIMARY KEY) CHARACTER SET latin1;
-		CREATE TABLE `+"`stories backup`"+` (id INT NOT NULL);
-		CREATE TABLE IF NOT EXISTS Stories (id INT PRIMARY KEY, code INT NOT NULL, UNIQUE KEY (code))`)
-
-	if err := Migrate(t.Context(), appConfig(t)); err != nil {
-		t.Fatalf("Migrate() refused leftovers Babbel works with: %v", err)
-	}
-	if got := recorded(t, conn); !slices.Equal(got, allVersions()) {
-		t.Errorf("recorded %v, want %v", got, allVersions())
-	}
-}
-
 func TestMigratePlanChangesNothing(t *testing.T) {
 	conn := openMigrationConn(t)
-	dropAllTables(t)
-
-	report, err := CheckMigrations(t.Context(), appConfig(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(report, "A start would create the schema in the empty database") {
-		t.Errorf("report = %q, want the schema created", report)
-	}
-	if tables, err := baseTables(t.Context(), conn); err != nil || len(tables) > 0 {
-		t.Errorf("tables after a plan = %v (%v), want none", tables, err)
-	}
-
-	loadBabbel11(t)
-	next := baseVersion + len(migrations) + 1
+	next := len(migrations) + 1
 	steps := append(slices.Clone(migrations), migration{next, []string{"DROP TABLE audit_events"}})
-	report, err = migrate(t.Context(), conn, steps, true, testLockWait)
+	report, err := migrate(t.Context(), conn, steps, true, testLockWait)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(report, "A start would record that the database has the schema of Babbel 1.1") || !slices.Contains(report, fmt.Sprintf("A start would apply migration %d", next)) {
-		t.Errorf("report = %q, want the adoption and migration %d", report, next)
+	if want := []string{fmt.Sprintf("A start would apply migration %d", next)}; !slices.Equal(report, want) {
+		t.Errorf("report = %q, want %q", report, want)
 	}
-	if hasTable(t, conn, "schema_migrations") || !hasTable(t, conn, "audit_events") {
+	if !hasTable(t, conn, "audit_events") {
 		t.Error("the plan changed the database")
+	}
+
+	dropAllTables(t)
+	report, err = CheckMigrations(t.Context(), appConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(report, "A start would apply migration 1") {
+		t.Errorf("report = %q, want migration 1", report)
+	}
+	if tables, err := databaseTables(t.Context(), conn); err != nil || len(tables) > 0 {
+		t.Errorf("tables after a plan = %v (%v), want none", tables, err)
 	}
 }
 

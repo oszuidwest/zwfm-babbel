@@ -19,6 +19,7 @@ import (
 const migrationLockWait = time.Minute
 
 // createLedger creates the table that records the versions a database has.
+// Every step runs it first, so it is there before the first record.
 const createLedger = `CREATE TABLE IF NOT EXISTS schema_migrations (
     version    INT       NOT NULL PRIMARY KEY,
     applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -85,40 +86,29 @@ func migrate(ctx context.Context, conn *sql.Conn, steps []migration, planOnly bo
 		defer func() { err = errors.Join(err, unlockMigrations(ctx, conn)) }()
 	}
 
-	plan, err := planRun(ctx, conn, steps)
+	pending, err := planRun(ctx, conn, steps)
 	if err != nil {
 		return nil, err
 	}
+	current := steps[len(steps)-1].version
 	if planOnly {
-		return plan.describe(), nil
+		return describe(pending, current), nil
 	}
-	plan.logWarnings()
-	if err := executePlan(ctx, conn, plan); err != nil {
+	if err := applySteps(ctx, conn, pending); err != nil {
 		return nil, err
 	}
-	logger.Info("Database schema is up to date", "version", plan.current)
+	logger.Info("Database schema is up to date", "version", current)
 	return nil, nil
 }
 
-// executePlan makes the changes planRun decided on. A step is recorded as
+// applySteps applies the steps planRun returned. A step is recorded as
 // -version before its first statement and as version after its last, so a
 // step that stopped halfway, also one the server finished after Babbel gave
 // up, never runs again unseen.
-func executePlan(ctx context.Context, conn *sql.Conn, plan migrationPlan) error {
-	if plan.create || plan.adopt {
-		var statements []string
-		if plan.create {
-			logger.Info("Creating the schema in the empty database", "version", baseVersion)
-			statements = baseSchema
-		}
-		statements = slices.Concat(statements, []string{createLedger, fmt.Sprintf("INSERT INTO schema_migrations (version) VALUES (%d)", baseVersion)})
-		if err := execStatements(ctx, conn, statements, baseVersion); err != nil {
-			return err
-		}
-	}
-	for _, step := range plan.run {
+func applySteps(ctx context.Context, conn *sql.Conn, pending []migration) error {
+	for _, step := range pending {
 		statements := slices.Concat(
-			[]string{fmt.Sprintf("INSERT INTO schema_migrations (version) VALUES (%d)", -step.version)},
+			[]string{createLedger, fmt.Sprintf("INSERT INTO schema_migrations (version) VALUES (%d)", -step.version)},
 			step.statements,
 			[]string{fmt.Sprintf("UPDATE schema_migrations SET version = %d, applied_at = CURRENT_TIMESTAMP WHERE version = %d", step.version, -step.version)})
 		if err := execStatements(ctx, conn, statements, step.version); err != nil {
@@ -140,17 +130,15 @@ func execStatements(ctx context.Context, conn *sql.Conn, statements []string, ve
 
 // pendingMigrations returns the steps the database has not recorded. It
 // refuses a database with a step that stopped halfway, one that records a
-// version this Babbel does not have or one after a missing version, and one
-// without baseVersion, which Babbel records first.
+// version this Babbel does not have or one after a missing version.
 func pendingMigrations(steps []migration, applied map[int]bool) ([]migration, error) {
 	for version := range applied {
 		if version < 0 {
-			return nil, fmt.Errorf("schema_migrations records %d: migration %d started and did not finish. Babbel changes nothing. If another Babbel instance is migrating, wait until it is done and check again; otherwise the migration stopped halfway: compare the database with migration %d in internal/database/schema.go of the Babbel version that started it, complete it by hand and change that record to %d",
+			return nil, fmt.Errorf("schema_migrations records %d: migration %d started and did not finish. Babbel changes nothing. If another Babbel instance is migrating, wait until it is done and check again; otherwise the migration stopped halfway: compare the database with migration %d in internal/database/schema.go of the Babbel version that started it, complete it by hand and change that record to %d. After a failed first start of a new install, empty the database instead",
 				version, -version, -version, -version)
 		}
 	}
 	unknown := maps.Clone(applied)
-	delete(unknown, baseVersion)
 	var pending []migration
 	for _, step := range steps {
 		delete(unknown, step.version)
@@ -167,9 +155,6 @@ func pendingMigrations(steps []migration, applied map[int]bool) ([]migration, er
 			versions = append(versions, fmt.Sprintf("%d", version))
 		}
 		return nil, fmt.Errorf("the database records migration %s, which this Babbel version does not have: run the Babbel version that applied it, or a newer one", strings.Join(versions, ", "))
-	}
-	if !applied[baseVersion] {
-		return nil, fmt.Errorf("schema_migrations does not record version %d, which Babbel records first, so Babbel did not fill it. Babbel changes nothing", baseVersion)
 	}
 	return pending, nil
 }
@@ -198,11 +183,11 @@ func unlockMigrations(ctx context.Context, conn *sql.Conn) error {
 	return nil
 }
 
-// baseTables maps each table to whether its character set is not utf8mb4.
-// Every table but a view counts, such as a MariaDB system-versioned one, so a
-// database that holds data is never taken for empty.
-func baseTables(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
-	return queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, COALESCE(TABLE_COLLATION, '') NOT LIKE 'utf8mb4%' FROM information_schema.TABLES
+// databaseTables returns the tables of the database. Every table but a view
+// counts, such as a MariaDB system-versioned one, so a database that holds
+// data is never taken for empty.
+func databaseTables(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
+	return queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, TRUE FROM information_schema.TABLES
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE NOT LIKE '%VIEW'`)
 }
 
