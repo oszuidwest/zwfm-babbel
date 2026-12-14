@@ -120,40 +120,6 @@ func TestStationVoiceService_DeleteKeepsReplacementJingle(t *testing.T) {
 	}
 }
 
-func TestStationVoiceService_DeleteRollsBackWhenJingleRemovalFails(t *testing.T) {
-	f := newJingleDeleteFixture(t)
-
-	// A non-empty directory at the jingle path makes os.Remove fail with an
-	// error other than not-exist.
-	if err := os.Mkdir(f.jinglePath, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.jinglePath, "keep"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// The jingle is removed first, so the kept row also keeps its intro and outro.
-	var segments []string
-	for _, part := range []models.StationVoicePart{models.PartIntro, models.PartOutro} {
-		path := utils.StationVoicePath(f.service.config, f.stationVoice.StationID, f.stationVoice.VoiceID, part)
-		if err := os.WriteFile(path, []byte("audio"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		segments = append(segments, path)
-	}
-
-	if err := f.service.Delete(t.Context(), f.stationVoice.ID); err == nil {
-		t.Fatal("Delete() = nil, want the removal error")
-	}
-	if _, err := f.service.GetByID(t.Context(), f.stationVoice.ID); err != nil {
-		t.Fatalf("GetByID() after failed delete = %v, want the row kept", err)
-	}
-	for _, path := range segments {
-		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("segment after failed delete: %v, want it kept", err)
-		}
-	}
-}
-
 func TestStationVoiceService_DeleteRemovesJingleOfCommittedPair(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := newJingleDirTestService(t, db)

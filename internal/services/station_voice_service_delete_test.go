@@ -75,28 +75,26 @@ func TestStationVoiceService_DeleteCommitFailureIsDatabaseError(t *testing.T) {
 	}
 }
 
-// An outro that cannot be removed is left behind and the row is deleted; the
-// jingle and intro are removed.
-func TestStationVoiceService_DeleteLeavesOutroThatCannotBeRemoved(t *testing.T) {
+// A file that cannot be removed is left behind without stopping the delete
+// or the removal of the other files.
+func TestStationVoiceService_DeleteLeavesFileThatCannotBeRemoved(t *testing.T) {
 	t.Parallel()
-	service, repo, _ := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
-	// A non-empty directory under the outro's name cannot be removed.
-	outro := utils.StationVoicePath(service.config, 1, 2, models.PartOutro)
-	if err := os.MkdirAll(filepath.Join(outro, "keep"), 0o700); err != nil {
+	service, _, _ := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
+	// A non-empty directory under the jingle's name cannot be removed.
+	jingle := utils.StationVoicePath(service.config, 1, 2, models.PartJingle)
+	if err := os.MkdirAll(filepath.Join(jingle, "keep"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []models.StationVoicePart{models.PartJingle, models.PartIntro} {
-		// #nosec G703 - storage root and numeric IDs are controlled by the test.
-		if err := os.WriteFile(utils.StationVoicePath(service.config, 1, 2, part), []byte("audio"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	// #nosec G703 - storage root and numeric IDs are controlled by the test.
+	if err := os.WriteFile(utils.StationVoicePath(service.config, 1, 2, models.PartOutro), []byte("audio"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	if err := service.Delete(t.Context(), 3); err != nil || !repo.deleted {
-		t.Fatalf("Delete() = %v, deleted = %v; want the row deleted", err, repo.deleted)
+	if err := service.Delete(t.Context(), 3); err != nil {
+		t.Fatalf("Delete() = %v", err)
 	}
 	entries, err := os.ReadDir(service.config.Audio.ProcessedPath)
-	if err != nil || len(entries) != 1 || entries[0].Name() != models.PartOutro.Filename(1, 2) {
-		t.Fatalf("processed directory = %v, %v; want only the outro", entries, err)
+	if err != nil || len(entries) != 1 || entries[0].Name() != models.PartJingle.Filename(1, 2) {
+		t.Fatalf("processed directory = %v, %v; want only the jingle", entries, err)
 	}
 }

@@ -306,6 +306,7 @@ type BulletinStoryData struct {
 type BulletinMix struct {
 	VoiceID    *int64
 	MixPoint   float64
+	JingleFile string
 	IntroFile  string
 	OutroFile  string
 	BedLoop    bool
@@ -346,7 +347,7 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 	err := r.db.WithContext(ctx).
 		Model(&models.Story{}).
 		Select("stories.id, stories.is_breaking, stories.start_date, stories.end_date, stories.voice_id, "+
-			"sv.mix_point, sv.intro_file, sv.outro_file, sv.bed_loop, sv.bed_fade_out, "+
+			"sv.mix_point, sv.audio_file AS jingle_file, sv.intro_file, sv.outro_file, sv.bed_loop, sv.bed_fade_out, "+
 			lastUsedSubquery+" as last_used_today", stationID, todayLocal).
 		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = stories.voice_id", stationID).
 		Where("stories.status = ?", models.StoryStatusActive).

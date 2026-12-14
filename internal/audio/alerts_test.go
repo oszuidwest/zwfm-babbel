@@ -27,12 +27,14 @@ func (a *alertRecorder) Resolve(_ context.Context, key, _, _ string) {
 	a.resolved = append(a.resolved, key)
 }
 
-// A missing jingle mixes the messages only and alerts per station, so a
-// readable jingle of another voice resolves the same alert.
+// A jingle the row does not record is missing even when its file is left
+// behind: it mixes the messages only and alerts per station, so a readable
+// jingle of another voice resolves the same alert.
 func TestStationVoiceFilesAlertsAndResolvesPerStation(t *testing.T) {
 	alerts := &alertRecorder{}
 	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}}, alerts)
 	missingVoiceID, availableVoiceID := int64(9), int64(10)
+	writeAudioStub(t, utils.StationVoicePath(service.config, 3, missingVoiceID, models.PartJingle), 1)
 
 	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &missingVoiceID})
 	if _, filters := addJingleMix(nil, nil, bed, 1, bedShape{}); len(filters) != 1 || filters[0] != "[messages]anull[mixed]" {
@@ -43,7 +45,7 @@ func TestStationVoiceFilesAlertsAndResolvesPerStation(t *testing.T) {
 	}
 	writeAudioStub(t, utils.StationVoicePath(service.config, 3, availableVoiceID, models.PartJingle), 1)
 	alerts.resolved = nil
-	service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &availableVoiceID})
+	service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &availableVoiceID, JingleFile: "jingle.wav"})
 
 	if len(alerts.resolved) == 0 || alerts.resolved[0] != alerts.events[0].Key {
 		t.Fatalf("resolved = %v, want the station's jingle alert", alerts.resolved)
@@ -73,7 +75,7 @@ func TestStationVoiceFilesRejectsNonRegularJingle(t *testing.T) {
 		t.Fatalf("create jingle directory: %v", err)
 	}
 
-	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &voiceID})
+	bed, _, _ := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &voiceID, JingleFile: "jingle.wav"})
 
 	if bed != "" {
 		t.Fatalf("bed = %q, want no jingle", bed)

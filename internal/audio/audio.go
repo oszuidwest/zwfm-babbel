@@ -483,9 +483,11 @@ func (s *Service) buildBulletinMix(
 }
 
 // stationVoiceFiles returns the paths of jingle's bed, intro and outro that
-// the bulletin plays, empty for each it plays without. A part the
-// station-voice has but whose file is not a readable regular file raises an
-// alert; a readable file or an unset segment resolves it.
+// the bulletin plays, empty for each it plays without. Only a part the
+// station-voice records plays, so a file left behind by a removal is never
+// mixed. A jingle that is not recorded, or a recorded part whose file is not
+// a readable regular file, raises an alert; a readable file or an unset
+// segment resolves it.
 func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle repository.BulletinMix) (bed, intro, outro string) {
 	if jingle.VoiceID == nil {
 		logger.Debug("No voice ID in jingle context, generating bulletin without bed")
@@ -497,13 +499,17 @@ func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle
 		return "", "", ""
 	}
 	voiceID := *jingle.VoiceID
-	usable := func(part models.StationVoicePart, set bool) string {
+	usable := func(part models.StationVoicePart, file string) string {
 		path := utils.StationVoicePath(s.config, stationID, voiceID, part)
 		alertKey := fmt.Sprintf("bulletin:missing-%s:station:%d", part, stationID)
 		title := strings.ToUpper(string(part[:1])) + string(part[1:])
-		if !set {
-			path = ""
-		} else if err := validateStationVoiceFile(path); err != nil {
+		err := os.ErrNotExist
+		if file != "" {
+			err = validateStationVoiceFile(path)
+		} else if part != models.PartJingle {
+			path, err = "", nil
+		}
+		if err != nil {
 			if part == models.PartJingle && errors.Is(err, os.ErrNotExist) {
 				logger.Debug("Station-voice file not found, generating bulletin without it", "part", part, "path", path)
 			} else {
@@ -521,7 +527,7 @@ func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle
 		return path
 	}
 
-	return usable(models.PartJingle, true), usable(models.PartIntro, jingle.IntroFile != ""), usable(models.PartOutro, jingle.OutroFile != "")
+	return usable(models.PartJingle, jingle.JingleFile), usable(models.PartIntro, jingle.IntroFile), usable(models.PartOutro, jingle.OutroFile)
 }
 
 // bedShape is how a looping or fading jingle plays under the spoken audio.
