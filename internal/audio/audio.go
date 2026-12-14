@@ -503,15 +503,18 @@ func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle
 		path := utils.StationVoicePath(s.config, stationID, voiceID, part)
 		alertKey := fmt.Sprintf("bulletin:missing-%s:station:%d", part, stationID)
 		title := strings.ToUpper(string(part[:1])) + string(part[1:])
-		err := os.ErrNotExist
-		if file != "" {
+		var err error
+		switch {
+		case file != "":
 			err = validateStationVoiceFile(path)
-		} else if part != models.PartJingle {
-			path, err = "", nil
+		case part == models.PartJingle:
+			err = errors.New("no jingle recorded")
+		default:
+			path = ""
 		}
 		if err != nil {
-			if part == models.PartJingle && errors.Is(err, os.ErrNotExist) {
-				logger.Debug("Station-voice file not found, generating bulletin without it", "part", part, "path", path)
+			if file == "" {
+				logger.Debug("Station-voice has no jingle, generating bulletin without it", "path", path)
 			} else {
 				logger.Warn("Station-voice file is not usable", "part", part, "path", path, "error", err)
 			}
