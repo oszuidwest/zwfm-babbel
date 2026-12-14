@@ -211,8 +211,7 @@ func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
 	if _, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &voices[1].ID}); err != nil {
 		t.Fatalf("Update() with the same voice = %v, want success", err)
 	}
-	title := "Changed"
-	_, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: &title, VoiceID: &voices[0].ID})
+	_, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: new("Changed"), VoiceID: &voices[0].ID})
 	assertConflict(t, err, "story.voice_locked")
 	saved, err := service.GetByID(t.Context(), story.ID)
 	if err != nil || *saved.VoiceID != voices[1].ID || saved.Title != story.Title {
