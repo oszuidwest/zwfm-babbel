@@ -194,13 +194,12 @@ func TestServeAudio_UnreadableFileReturnsProblem(t *testing.T) {
 
 func TestServeAudio_RangeResponses(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "story.wav")
-	if err := os.WriteFile(path, []byte("0123456789"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "story.wav"), []byte("0123456789"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h := &Handlers{audioRepo: audioPathRepository{path: "story.wav"}, config: &config.Config{Audio: config.AudioConfig{ProcessedPath: dir}}}
 
-	tests := []struct {
+	for _, tt := range []struct {
 		name       string
 		headers    map[string]string
 		wantStatus int
@@ -210,8 +209,7 @@ func TestServeAudio_RangeResponses(t *testing.T) {
 		{name: "malformed", headers: map[string]string{"Range": "bytes=x"}, wantStatus: http.StatusRequestedRangeNotSatisfiable},
 		{name: "not modified before range", headers: map[string]string{"Range": "bytes=x", "If-None-Match": "*"}, wantStatus: http.StatusNotModified},
 		{name: "precondition failed before range", headers: map[string]string{"Range": "bytes=x", "If-Match": `"other"`}, wantStatus: http.StatusPreconditionFailed},
-	}
-	for _, tt := range tests {
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c, recorder := newProblemContext(t)
 			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/stories/7/audio", nil)
