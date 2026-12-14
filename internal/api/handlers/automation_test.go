@@ -241,13 +241,15 @@ func TestAutomationBulletinDelivery(t *testing.T) {
 	for _, tt := range []struct {
 		name, byteRange, change string
 		status                  int
-		noFlush                 bool
+		noFlush, unresolved     bool
 	}{
-		{name: "no flush support", noFlush: true, status: http.StatusOK},
-		{name: "truncated without flush support", noFlush: true, change: "truncate", status: http.StatusOK},
+		{name: "no flush support", noFlush: true, unresolved: true, status: http.StatusOK},
+		{name: "truncated without flush support", noFlush: true, unresolved: true, change: "truncate", status: http.StatusOK},
 		{name: "complete", status: http.StatusOK},
 		{name: "range", byteRange: "bytes=1-3", status: http.StatusPartialContent},
 		{name: "multipart", byteRange: "bytes=0-0,3-4", status: http.StatusPartialContent},
+		{name: "empty range", byteRange: "bytes=-0", status: http.StatusPartialContent, unresolved: true},
+		{name: "empty multipart", byteRange: "bytes=-0,-0", status: http.StatusPartialContent, unresolved: true},
 		{name: "truncated", change: "truncate", status: http.StatusOK},
 		{name: "truncated range", change: "truncate", byteRange: "bytes=1-3", status: http.StatusPartialContent},
 		{name: "truncated multipart", change: "truncate", byteRange: "bytes=0-0,3-4", status: http.StatusPartialContent},
@@ -288,7 +290,7 @@ func TestAutomationBulletinDelivery(t *testing.T) {
 			} else if len(alerts.events) != 0 {
 				t.Errorf("unexpected alerts: %+v", alerts.events)
 			}
-			wantResolved := !failed && !tt.noFlush
+			wantResolved := !failed && !tt.unresolved
 			if got := slices.Contains(alerts.resolved, "bulletin:delivery:station:7"); got != wantResolved {
 				t.Errorf("resolved = %v, want delivery resolved = %v", alerts.resolved, wantResolved)
 			}
@@ -331,5 +333,20 @@ func TestAutomationBulletinUnavailableFile(t *testing.T) {
 				t.Fatalf("logs = %s; want path, station, bulletin and cause", logs)
 			}
 		})
+	}
+}
+
+// The 416 Problem Details carry no download headers and raise no delivery alert.
+func TestAutomationBulletinRangeProblem(t *testing.T) {
+	alerts := &automationAlertRecorder{}
+	handler := newBulletinFileHandler(t, alerts)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(failingFlushWriter{recorder})
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	c.Request.Header.Set("Range", "bytes=99-")
+	handler.serveBulletinAudio(c, "bulletin.wav", 42, 7, true)
+	decodeProblem(t, recorder)
+	if recorder.Code != http.StatusRequestedRangeNotSatisfiable || recorder.Header().Get("X-Bulletin-Id") != "" || len(alerts.events) != 0 {
+		t.Fatalf("status = %d, headers = %v, alerts = %+v", recorder.Code, recorder.Header(), alerts.events)
 	}
 }

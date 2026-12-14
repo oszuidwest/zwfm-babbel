@@ -144,12 +144,10 @@ var errUnverifiedDelivery = errors.New("audio delivery could not be verified")
 
 // serveAudioFile serves a download with range and conditional request support.
 // It handles the response and returns file access or delivery errors, including
-// errUnverifiedDelivery when the writer does not support flushing.
+// errUnverifiedDelivery when the writer does not support flushing or a partial
+// response carried no audio.
 func serveAudioFile(c *gin.Context, file *os.File, info os.FileInfo, filename string, bulletinID int64, cached bool) error {
-	if !validateAudioRange(c, info.Size()) {
-		return nil
-	}
-
+	w := newRangeProblemWriter(c, info.Size())
 	c.Header("Content-Description", "File Transfer")
 	c.Header("Content-Transfer-Encoding", "binary")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
@@ -157,7 +155,10 @@ func serveAudioFile(c *gin.Context, file *os.File, info os.FileInfo, filename st
 	c.Header("X-Bulletin-Id", strconv.FormatInt(bulletinID, 10))
 	c.Header("X-Bulletin-Cached", strconv.FormatBool(cached))
 	reader := &audioReadTracker{source: file, size: info.Size()}
-	http.ServeContent(c.Writer, c.Request, filename, info.ModTime(), reader)
+	http.ServeContent(w, c.Request, filename, info.ModTime(), reader)
+	if w.Status() == http.StatusRequestedRangeNotSatisfiable {
+		return nil
+	}
 	c.Writer.WriteHeaderNow()
 	// Flush exposes write errors hidden by ServeContent and Gin.
 	var raw http.ResponseWriter = c.Writer
@@ -178,6 +179,9 @@ func serveAudioFile(c *gin.Context, file *os.File, info os.FileInfo, filename st
 				return err
 			}
 			return io.ErrUnexpectedEOF
+		}
+		if w.Status() == http.StatusPartialContent && !reader.readAudio() {
+			return errUnverifiedDelivery // Empty ranges deliver no audio.
 		}
 	}
 	return flushErr

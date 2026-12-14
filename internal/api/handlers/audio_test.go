@@ -209,73 +209,50 @@ func TestServeAudio_OpenedFileSupportsRanges(t *testing.T) {
 	}
 }
 
-func TestValidByteRange(t *testing.T) {
-	t.Parallel()
+// ServeContent decides the status, because it checks the request conditions
+// before the range. Its 416 becomes Problem Details with the headers that were
+// set before serving.
+func TestServeAudio_RangeResponses(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "story.wav")
+	if err := os.WriteFile(path, []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handlers{audioRepo: audioPathRepository{path: "story.wav"}, config: &config.Config{Audio: config.AudioConfig{ProcessedPath: dir}}}
 
 	tests := []struct {
-		name   string
-		header string
-		size   int64
-		want   bool
+		name       string
+		headers    map[string]string
+		wantStatus int
 	}{
-		{name: "omitted", size: 100, want: true},
-		{name: "bounded", header: "bytes=0-9", size: 100, want: true},
-		{name: "open ended", header: "bytes=10-", size: 100, want: true},
-		{name: "suffix", header: "bytes=-10", size: 100, want: true},
-		{name: "multiple", header: "bytes=0-9, 90-99, ", size: 100, want: true},
-		{name: "one overlapping range", header: "bytes=0-9, 200-300", size: 100, want: true},
-		{name: "empty range set", header: "bytes=", size: 100, want: true},
-		{name: "zero length suffix", header: "bytes=-0", size: 100, want: false},
-		{name: "wrong unit", header: "items=0-9", size: 100, want: false},
-		{name: "malformed", header: "bytes=abc", size: 100, want: false},
-		{name: "reversed", header: "bytes=10-5", size: 100, want: false},
-		{name: "spaces around dash", header: "bytes=0 - 9", size: 100, want: true},
-		{name: "non-ASCII space before start", header: "bytes=\u00a00-9", size: 100, want: false},
-		{name: "non-ASCII space before end", header: "bytes=0-\u00a09", size: 100, want: false},
-		{name: "no overlap", header: "bytes=100-200", size: 100, want: false},
-		{name: "empty file ignores no overlap", header: "bytes=1-2", size: 0, want: true},
+		{name: "malformed", headers: map[string]string{"Range": "bytes=x"}, wantStatus: http.StatusRequestedRangeNotSatisfiable},
+		{name: "not modified before range", headers: map[string]string{"Range": "bytes=x", "If-None-Match": "*"}, wantStatus: http.StatusNotModified},
+		{name: "precondition failed before range", headers: map[string]string{"Range": "bytes=x", "If-Match": `"other"`}, wantStatus: http.StatusPreconditionFailed},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := validByteRange(tt.header, tt.size); got != tt.want {
-				t.Fatalf("validByteRange(%q, %d) = %v, want %v", tt.header, tt.size, got, tt.want)
+			c, recorder := newProblemContext(t)
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/stories/7/audio", nil)
+			c.Params = gin.Params{{Key: "id", Value: "7"}}
+			for name, value := range tt.headers {
+				c.Request.Header.Set(name, value)
 			}
-		})
-	}
-}
-
-func TestValidateAudioRange_InvalidRange(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name             string
-		header           string
-		size             int64
-		wantContentRange string
-	}{
-		{name: "zero length file", header: "bytes=invalid", wantContentRange: "bytes */0"},
-		{name: "zero length suffix", header: "bytes=-0", size: 100, wantContentRange: "bytes */100"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			recorder := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(recorder)
-			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/audio", nil)
-			c.Request.Header.Set("Range", tt.header)
-
-			if validateAudioRange(c, tt.size) {
-				t.Fatal("validateAudioRange() = true, want false")
+			c.Header("Cache-Control", "no-store")
+			h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
+			c.Writer.WriteHeaderNow()
+			if recorder.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", recorder.Code, tt.wantStatus)
 			}
-			if recorder.Code != http.StatusRequestedRangeNotSatisfiable {
-				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusRequestedRangeNotSatisfiable)
+			if tt.wantStatus != http.StatusRequestedRangeNotSatisfiable {
+				if recorder.Body.Len() != 0 {
+					t.Fatalf("body = %q, want empty", recorder.Body)
+				}
+				return
 			}
 			decodeProblem(t, recorder)
-			if got := recorder.Header().Get("Content-Range"); got != tt.wantContentRange {
-				t.Fatalf("Content-Range = %q, want %q", got, tt.wantContentRange)
+			header := recorder.Header()
+			if header.Get("Content-Range") != "bytes */10" || header.Get("Cache-Control") != "no-store" || header.Get("Content-Disposition") != "" {
+				t.Fatalf("headers = %v", header)
 			}
 		})
 	}

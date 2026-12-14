@@ -387,6 +387,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '401':
           description: Invalid or missing API key
           headers:
@@ -1431,6 +1433,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -2710,6 +2714,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -2954,6 +2960,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -3053,6 +3061,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -3182,6 +3192,8 @@ paths:
           $ref: '#/components/responses/AudioPartialContent'
         '304':
           $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -3461,9 +3473,12 @@ components:
       schema:
         type: string
       description: |
-        Byte-range request (e.g. `bytes=0-1023`). Audio file responses support
-        byte ranges; a satisfiable range returns 206 Partial Content and an
-        unsatisfiable range returns 416 Range Not Satisfiable.
+        Byte-range request (e.g. `bytes=0-1023`). Request conditions are
+        checked first and can return 304 or 412. An `If-Range` that does not
+        match, or a range the server ignores (by default a list of more than
+        200 ranges), returns the whole file with 200. A served range returns 206
+        Partial Content (empty for `bytes=-0`), and a rejected range returns
+        416 Range Not Satisfiable.
       example: "bytes=0-1023"
     ifModifiedSinceHeader:
       name: If-Modified-Since
@@ -5994,6 +6009,10 @@ components:
       description: |
         Not Modified. Returned for conditional requests (e.g. `If-Modified-Since`)
         when the audio file has not changed. The response has no body.
+    AudioPreconditionFailed:
+      description: |
+        Precondition Failed. Returned when an `If-Match` or
+        `If-Unmodified-Since` condition fails. The response has no body.
     RangeNotSatisfiable:
       description: The requested byte range is invalid or cannot be satisfied.
       headers:
