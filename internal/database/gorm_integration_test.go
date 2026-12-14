@@ -68,7 +68,7 @@ func TestNewSchemaIsUTF8MB4OnALatin1Database(t *testing.T) {
 	if err := Migrate(t.Context(), appConfig(t)); err != nil {
 		t.Fatal(err)
 	}
-	columns, err := queryMap[string, bool](t.Context(), conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME), TRUE FROM information_schema.COLUMNS
+	columns, err := querySet[string](t.Context(), conn, `SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = DATABASE() AND CHARACTER_SET_NAME <> 'utf8mb4'`)
 	if err != nil {
 		t.Fatal(err)

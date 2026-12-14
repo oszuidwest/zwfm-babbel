@@ -241,7 +241,7 @@ A migration cannot be undone. Once a newer version has applied one, an older ver
 
 A second instance waits up to 1 minute for the lock. If the first is still migrating then, the second stops with an error; with a restart policy such as `restart: always` it starts again and waits once more, until the migration has finished.
 
-Babbel 1.1 recorded no migrations. Update a database of Babbel 1.1 with Babbel 1.2 first, which records its schema as migration 1, and then with this version. Babbel refuses, without changing anything, a database that has tables but records no migrations.
+Babbel 1.1 recorded no migrations. Update a database of Babbel 1.1 with Babbel 1.2 first, which records its schema as migration 1, and then with this version. Babbel refuses, without changing anything, a database that has tables other than `schema_migrations` but records no migrations.
 
 ### Audio tools
 

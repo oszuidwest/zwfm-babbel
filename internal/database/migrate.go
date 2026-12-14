@@ -187,29 +187,28 @@ func unlockMigrations(ctx context.Context, conn *sql.Conn) error {
 // counts, such as a MariaDB system-versioned one, so a database that holds
 // data is never taken for empty.
 func databaseTables(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
-	return queryMap[string, bool](ctx, conn, `SELECT TABLE_NAME, TRUE FROM information_schema.TABLES
+	return querySet[string](ctx, conn, `SELECT TABLE_NAME FROM information_schema.TABLES
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE NOT LIKE '%VIEW'`)
 }
 
 func appliedVersions(ctx context.Context, conn *sql.Conn) (map[int]bool, error) {
-	return queryMap[int, bool](ctx, conn, "SELECT version, TRUE FROM schema_migrations")
+	return querySet[int](ctx, conn, "SELECT version FROM schema_migrations")
 }
 
-// queryMap maps the first column of every row to the second.
-func queryMap[K comparable, V any](ctx context.Context, conn *sql.Conn, query string, args ...any) (map[K]V, error) {
-	rows, err := conn.QueryContext(ctx, query, args...)
+// querySet returns the values of the one column query selects.
+func querySet[K comparable](ctx context.Context, conn *sql.Conn, query string) (map[K]bool, error) {
+	rows, err := conn.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("read the schema: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	result := map[K]V{}
+	result := map[K]bool{}
 	for rows.Next() {
 		var key K
-		var value V
-		if err := rows.Scan(&key, &value); err != nil {
+		if err := rows.Scan(&key); err != nil {
 			return nil, fmt.Errorf("read the schema: %w", err)
 		}
-		result[key] = value
+		result[key] = true
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read the schema: %w", err)

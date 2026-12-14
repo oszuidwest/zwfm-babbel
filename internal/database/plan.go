@@ -23,7 +23,7 @@ func planRun(ctx context.Context, conn *sql.Conn, steps []migration) ([]migratio
 	}
 	delete(tables, "schema_migrations")
 	if len(applied) == 0 && len(tables) > 0 {
-		return nil, errors.New("the database has tables but records no migrations. Babbel changes nothing. Update a database of Babbel 1.1 with Babbel 1.2 first, which records its schema, and then with this version")
+		return nil, errors.New("the database has tables other than schema_migrations but records no migrations. Babbel changes nothing. Update a database of Babbel 1.1 with Babbel 1.2 first, which records its schema, and then with this version")
 	}
 	return pendingMigrations(steps, applied)
 }
@@ -36,13 +36,13 @@ func recordedVersions(ctx context.Context, conn *sql.Conn, tables map[string]boo
 	if !tables["schema_migrations"] {
 		return nil, nil
 	}
-	columns, err := queryMap[string, bool](ctx, conn, `SELECT COLUMN_NAME, TRUE FROM information_schema.COLUMNS
+	columns, err := querySet[string](ctx, conn, `SELECT COLUMN_NAME FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'schema_migrations'`)
 	if err != nil {
 		return nil, err
 	}
 	if !maps.Equal(columns, map[string]bool{"version": true, "applied_at": true}) {
-		return nil, fmt.Errorf("the database has a schema_migrations table with the columns %s, which Babbel did not create: another migration tool may use this database. Babbel changes nothing. Rename that table if no other tool needs it, then start Babbel again",
+		return nil, fmt.Errorf("the database has a schema_migrations table with the columns %s, which Babbel did not create: another migration tool may use this database. Babbel changes nothing. Give Babbel a database of its own",
 			strings.Join(slices.Sorted(maps.Keys(columns)), ", "))
 	}
 	return appliedVersions(ctx, conn)

@@ -40,18 +40,20 @@ func TestStationVoiceService_SegmentPublishesSpeechAudio(t *testing.T) {
 
 func TestStationVoiceService_SegmentRejectsSilentUpload(t *testing.T) {
 	t.Parallel()
-	repo := &jingleAudioRepository{}
-	service, stationVoice := newJingleTestService(t, repo)
-	input := lavfiFixture(t, service.config.Audio.FFmpegPath, "anullsrc=r=48000:cl=mono:d=2")
+	for _, segment := range []models.StationVoicePart{models.PartIntro, models.PartOutro} {
+		repo := &jingleAudioRepository{}
+		service, stationVoice := newJingleTestService(t, repo)
+		input := lavfiFixture(t, service.config.Audio.FFmpegPath, "anullsrc=r=48000:cl=mono:d=2")
 
-	err := service.ProcessPart(t.Context(), stationVoice, models.PartOutro, input)
-	validation, ok := errors.AsType[*apperrors.ValidationError](err)
-	if !ok || len(validation.Errors) != 1 ||
-		validation.Errors[0].Field != "outro" || validation.Errors[0].Code != apperrors.CodeSilentAudio {
-		t.Fatalf("error = %#v, want a ValidationError for outro/%s", err, apperrors.CodeSilentAudio)
-	}
-	if repo.updated {
-		t.Fatal("silent outro was recorded")
+		err := service.ProcessPart(t.Context(), stationVoice, segment, input)
+		validation, ok := errors.AsType[*apperrors.ValidationError](err)
+		if !ok || len(validation.Errors) != 1 ||
+			validation.Errors[0].Field != string(segment) || validation.Errors[0].Code != apperrors.CodeSilentAudio {
+			t.Fatalf("error = %#v, want a ValidationError for %s/%s", err, segment, apperrors.CodeSilentAudio)
+		}
+		if repo.updated {
+			t.Fatalf("silent %s was recorded", segment)
+		}
 	}
 }
 

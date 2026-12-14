@@ -198,7 +198,7 @@ func TestMigrateAppliesStepsAndStopsAtAFailure(t *testing.T) {
 	// The next start does not run the half step again.
 	_, err = migrate(t.Context(), conn, steps, false, testLockWait)
 	wantError(t, err, fmt.Sprintf("migration %d started and did not finish", next+1))
-	columns, err := queryMap[string, bool](t.Context(), conn, `SELECT COLUMN_NAME, TRUE FROM information_schema.COLUMNS
+	columns, err := querySet[string](t.Context(), conn, `SELECT COLUMN_NAME FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stations'`)
 	if err != nil {
 		t.Fatal(err)

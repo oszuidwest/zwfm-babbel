@@ -1,6 +1,8 @@
 package database
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +25,21 @@ func TestMigrationsFollowOn(t *testing.T) {
 		}
 		if len(step.statements) == 0 {
 			t.Errorf("migration %d has no statements", step.version)
+		}
+	}
+}
+
+// A step that has shipped never changes, as databases already have it. Add the
+// digest of a step here when it ships.
+func TestShippedMigrationsAreUnchanged(t *testing.T) {
+	shipped := map[int]string{
+		1: "81d15f889d5d14bb9997b554d63d845c96d258f7c4d157219ace0e9ec783599b",
+		2: "2c5bf5ad2d8f51d5e32ddf051215298fd29f0145605ba324edb59f9e4b1348c9",
+	}
+	for _, step := range migrations {
+		got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(step.statements, ";\n"))))
+		if want, ok := shipped[step.version]; ok && got != want {
+			t.Errorf("migration %d has digest %s, want %s: it shipped and must not change", step.version, got, want)
 		}
 	}
 }
