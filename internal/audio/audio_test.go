@@ -217,16 +217,10 @@ func TestService_CreateBulletinNormalizesLoudness(t *testing.T) {
 	}
 }
 
-func TestService_LoudnormParseFailureAlertsImmediately(t *testing.T) {
+func TestService_LoudnormParseFailureFails(t *testing.T) {
 	t.Parallel()
-	svc := newShellService(t)
-	alerts := &alertRecorder{}
-	svc.alerts = alerts
-	if _, err := svc.measureLoudnessWithArgs(t.Context(), "-c", "echo '{not-json}'"); err == nil {
+	if _, err := newShellService(t).measureLoudnessWithArgs(t.Context(), "-c", "echo '{not-json}'"); err == nil {
 		t.Fatal("expected invalid stats to fail")
-	}
-	if len(alerts.events) != 1 || alerts.events[0].Key != "audio:loudnorm-parse" || alerts.events[0].RequiresThreshold || len(alerts.resolved) != 0 {
-		t.Fatalf("alerts = %+v, resolved = %v; want one immediate parse alert", alerts.events, alerts.resolved)
 	}
 }
 
@@ -587,7 +581,7 @@ func TestService_ConvertProcessingFailureIsNotUndecodable(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	withFFprobe := func(path string) *Service {
-		return NewService(&config.Config{Audio: config.AudioConfig{FFmpegPath: ffmpegPath, FFprobePath: path}}, nil)
+		return NewService(&config.Config{Audio: config.AudioConfig{FFmpegPath: ffmpegPath, FFprobePath: path}})
 	}
 	crashingFFprobe := filepath.Join(tempDir, "crashing-ffprobe")
 	// #nosec G306 - the test script must be executable
@@ -685,7 +679,7 @@ func newFFmpegService(t *testing.T) (*Service, string) {
 	}
 	return NewService(&config.Config{
 		Audio: config.AudioConfig{FFmpegPath: ffmpegPath, FFprobePath: ffprobePath},
-	}, nil), ffmpegPath
+	}), ffmpegPath
 }
 
 func runFFmpeg(t *testing.T, ffmpegPath string, args ...string) {

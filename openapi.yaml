@@ -255,7 +255,7 @@ paths:
     get:
       operationId: getHealth
       summary: Health check endpoint
-      description: This endpoint does a check of the API process and the database connection.
+      description: This endpoint does a check of the API process and the database connection. It also counts the active alerts; an active alert does not change the status code.
       tags:
         - System
       security: []
@@ -273,6 +273,10 @@ paths:
                   service:
                     type: string
                     example: babbel-api
+                  alerts:
+                    type: integer
+                    description: The number of active alerts.
+                    example: 1
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '503':

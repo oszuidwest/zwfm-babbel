@@ -18,7 +18,6 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -110,12 +109,11 @@ const bulletinSampleRate = 48000
 // Service runs FFmpeg operations using configured storage paths and binaries.
 type Service struct {
 	config *config.Config
-	alerts notify.Alerter
 }
 
 // NewService returns an audio service using cfg.
-func NewService(cfg *config.Config, alerts notify.Alerter) *Service {
-	return &Service{config: cfg, alerts: notify.OrDiscard(alerts)}
+func NewService(cfg *config.Config) *Service {
+	return &Service{config: cfg}
 }
 
 // ConvertJingleToWAV converts a jingle to stereo WAV without changing its level.
@@ -292,17 +290,7 @@ func (s *Service) measureLoudnessWithArgs(ctx context.Context, args ...string) (
 		return loudnormStats{}, fmt.Errorf("ffmpeg failed to measure loudness: %w. output: %s", commandError(ctx, err), string(output))
 	}
 
-	stats, err := parseLoudnormStats(string(output))
-	if err != nil {
-		s.alerts.Alert(ctx, notify.Event{
-			Key:     "audio:loudnorm-parse",
-			Summary: "FFmpeg loudnorm output could not be parsed",
-			Details: err.Error(),
-		})
-		return loudnormStats{}, err
-	}
-	s.alerts.Resolve(ctx, "audio:loudnorm-parse", "FFmpeg loudnorm parsing recovered", "Loudness measurements can be parsed again.")
-	return stats, nil
+	return parseLoudnormStats(string(output))
 }
 
 // storyNormalizationFilter uses dynamic mode when integrated loudness is unavailable.
@@ -436,7 +424,7 @@ func (s *Service) buildBulletinMix(
 	stories []repository.BulletinStoryData,
 	jingle repository.BulletinMix,
 ) ([]string, []string, error) {
-	bedPath, introPath, outroPath := s.stationVoiceFiles(ctx, station.ID, jingle)
+	bedPath, introPath, outroPath := s.stationVoiceFiles(station.ID, jingle)
 	paths := make([]string, 0, len(stories)+2)
 	if introPath != "" {
 		paths = append(paths, introPath)
@@ -485,44 +473,27 @@ func (s *Service) buildBulletinMix(
 // stationVoiceFiles returns the paths of jingle's bed, intro and outro that
 // the bulletin plays, empty for each it plays without. Only a part the
 // station-voice recorded when the stories were selected plays, so a later
-// bulletin does not mix a file left behind by a removal. A jingle that is not recorded, or a recorded part whose file is not
-// a readable regular file, raises an alert; a readable file or an unset
-// segment resolves it.
-func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle repository.BulletinMix) (bed, intro, outro string) {
+// bulletin does not mix a file left behind by a removal. A jingle that is not
+// recorded, or a recorded part whose file is not a readable regular file,
+// logs a warning: the bulletin is still made.
+func (s *Service) stationVoiceFiles(stationID int64, jingle repository.BulletinMix) (bed, intro, outro string) {
 	if jingle.VoiceID == nil {
-		logger.Debug("No voice ID in jingle context, generating bulletin without bed")
-		s.alerts.Alert(ctx, notify.Event{
-			Key:     fmt.Sprintf("bulletin:missing-jingle:station:%d", stationID),
-			Summary: fmt.Sprintf("Bulletin for station %d has no jingle voice", stationID),
-			Details: "The bulletin was generated without a jingle because its selected story has no voice.",
-		})
+		logger.Warn("No voice for the jingle, generating bulletin without it", "station_id", stationID)
 		return "", "", ""
 	}
 	voiceID := *jingle.VoiceID
 	usable := func(part models.StationVoicePart, file string) string {
-		alertKey := fmt.Sprintf("bulletin:missing-%s:station:%d", part, stationID)
-		title := strings.ToUpper(string(part[:1])) + string(part[1:])
-		var path, reason string
-		if file != "" {
-			path = utils.StationVoicePath(s.config, stationID, voiceID, part)
-			if err := validateStationVoiceFile(path); err != nil {
-				logger.Warn("Station-voice file is not usable", "part", part, "path", path, "error", err)
-				reason = fmt.Sprintf("no readable %s at %s: %v", part, path, err)
+		if file == "" {
+			if part == models.PartJingle {
+				logger.Warn("Station-voice has no jingle, generating bulletin without it", "station_id", stationID, "voice_id", voiceID)
 			}
-		} else if part == models.PartJingle {
-			logger.Debug("Station-voice has no jingle, generating bulletin without it", "station_id", stationID, "voice_id", voiceID)
-			reason = "no jingle recorded"
-		}
-		if reason != "" {
-			s.alerts.Alert(ctx, notify.Event{
-				Key:     alertKey,
-				Summary: fmt.Sprintf("%s missing for station %d", title, stationID),
-				Details: fmt.Sprintf("Voice %d: %s. The bulletin was generated without it.", voiceID, reason),
-			})
 			return ""
 		}
-		s.alerts.Resolve(ctx, alertKey, fmt.Sprintf("%s no longer missing for station %d", title, stationID),
-			fmt.Sprintf("The %s for voice %d is readable again or no longer set.", part, voiceID))
+		path := utils.StationVoicePath(s.config, stationID, voiceID, part)
+		if err := validateStationVoiceFile(path); err != nil {
+			logger.Warn("Station-voice file is not usable, generating bulletin without it", "part", part, "path", path, "error", err)
+			return ""
+		}
 		return path
 	}
 

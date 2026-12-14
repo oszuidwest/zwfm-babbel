@@ -416,7 +416,6 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 	// audit event behind the live file.
 	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
 	defer cancel()
-	alertKey := fmt.Sprintf("story:unrecorded-audio:%d", storyID)
 	published := false
 	err = s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
 		u.AudioFile, u.DurationSeconds = utils.StoryFilename(storyID), duration
@@ -440,23 +439,13 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 		}
 		if published {
 			err = fmt.Errorf("story %d audio published to %s but commit failed: %w", storyID, finalPath, err)
-			// Report the live file now and per story: on a timeout the handler
-			// logs neither this cause nor an alert, and its database alert is
-			// per route and waits for a threshold.
+			// Log the live file now: on a timeout the handler does not log
+			// this cause. Publishing the audio again records it.
 			logger.Error("Story audio is live but its database record may be missing",
 				"story_id", storyID, "path", finalPath, "error", err)
-			s.alerts.Alert(ctx, notify.Event{
-				Key:     alertKey,
-				Summary: fmt.Sprintf("Story %d audio is live but its database record may be missing", storyID),
-				Details: err.Error() + "\n\nPublish this story's audio again to record it.",
-			})
 		}
 		return apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpUpdate, err)
 	}
-	s.alerts.Resolve(ctx, alertKey,
-		fmt.Sprintf("Story %d audio recorded again", storyID),
-		"A later publication saved the story's audio file and history.")
-
 	logger.Info("Processed audio for story", "story_id", storyID, "filename", finalPath, "duration_s", duration)
 	return nil
 }
@@ -541,17 +530,26 @@ func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force boo
 		}
 		return err
 	}
-	s.resolveTTSAlerts(ctx)
+	for _, key := range []string{ttsAlertKey, ttsCredentialsAlertKey} {
+		s.alerts.Resolve(ctx, key, "ElevenLabs TTS recovered", "TTS generation succeeded again.")
+	}
 	return nil
 }
 
-// alertTTSError maps operational TTS failures to stable alert categories.
+// The ElevenLabs alerts: rejected credentials have their own key, so they
+// alert at once even while an alert for other failures is in its cooldown.
+const (
+	ttsAlertKey            = "tts"
+	ttsCredentialsAlertKey = "tts:credentials"
+)
+
+// alertTTSError reports an operational TTS failure.
 func (s *StoryService) alertTTSError(ctx context.Context, storyID int64, err error) {
 	if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 	event := notify.Event{
-		Key:               "tts:upstream",
+		Key:               ttsAlertKey,
 		Summary:           "ElevenLabs TTS is repeatedly unavailable",
 		Details:           fmt.Sprintf("Story %d: %v", storyID, err),
 		RequiresThreshold: true,
@@ -559,24 +557,15 @@ func (s *StoryService) alertTTSError(ctx context.Context, storyID int64, err err
 	if apiErr, ok := errors.AsType[*tts.APIError](err); ok {
 		switch apiErr.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			event.Key = "tts:credentials"
-			event.Summary = "ElevenLabs credentials are invalid or expired"
+			event.Key, event.Summary = ttsCredentialsAlertKey, "ElevenLabs credentials are invalid or expired"
 			event.RequiresThreshold = false
 		case http.StatusTooManyRequests:
-			event.Key = "tts:rate-limit"
 			event.Summary = "ElevenLabs quota or rate limit is repeatedly exceeded"
 		case http.StatusNotFound:
 			return // A missing voice is user-actionable, not an incident.
 		}
 	}
 	s.alerts.Alert(ctx, event)
-}
-
-// resolveTTSAlerts clears all TTS incidents after successful synthesis.
-func (s *StoryService) resolveTTSAlerts(ctx context.Context) {
-	s.alerts.Resolve(ctx, "tts:credentials", "ElevenLabs credentials recovered", "TTS generation succeeded again.")
-	s.alerts.Resolve(ctx, "tts:rate-limit", "ElevenLabs capacity recovered", "TTS generation succeeded again.")
-	s.alerts.Resolve(ctx, "tts:upstream", "ElevenLabs service recovered", "TTS generation succeeded again.")
 }
 
 var errStoryAudioExists = apperrors.Conflict("story.audio_exists", "Story already has audio",

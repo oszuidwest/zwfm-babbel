@@ -16,7 +16,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/audio"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
@@ -388,9 +387,8 @@ func newJingleTestService(t *testing.T, repo stationVoiceRepository) (*StationVo
 	service := &StationVoiceService{
 		txManager:        &jingleTxManager{},
 		stationVoiceRepo: repo,
-		audioSvc:         audio.NewService(cfg, nil),
+		audioSvc:         audio.NewService(cfg),
 		config:           cfg,
-		alerts:           notify.Discard,
 	}
 	stationVoice := &models.StationVoice{ID: 3, StationID: 1, VoiceID: 2}
 	if repo, ok := repo.(*jingleAudioRepository); ok {

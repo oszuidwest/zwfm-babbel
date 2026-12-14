@@ -30,8 +30,8 @@ func (r audioPathRepository) GetFilePath(context.Context, string, int64) (string
 }
 
 // A failed record lookup and a failed stat of the audio file each log one
-// Error record. Only the lookup counts toward the database alert, and a
-// lookup that hits the request deadline returns 504 like other routes.
+// Error record, and a lookup that hits the request deadline returns 504 like
+// other routes.
 func TestServeAudioLogsServerFailures(t *testing.T) {
 	processed := t.TempDir()
 	// A path below a regular file makes stat fail with ENOTDIR, which is not
@@ -46,7 +46,6 @@ func TestServeAudioLogsServerFailures(t *testing.T) {
 		wantStatus int
 		wantField  string
 		wantCause  string
-		wantAlerts int
 	}{
 		{
 			name:       "record lookup fails",
@@ -54,7 +53,6 @@ func TestServeAudioLogsServerFailures(t *testing.T) {
 			wantStatus: http.StatusInternalServerError,
 			wantField:  "cause",
 			wantCause:  "connection lost",
-			wantAlerts: 1,
 		},
 		{
 			name:       "record lookup times out",
@@ -62,7 +60,6 @@ func TestServeAudioLogsServerFailures(t *testing.T) {
 			wantStatus: http.StatusGatewayTimeout,
 			wantField:  "msg",
 			wantCause:  "Request timeout",
-			wantAlerts: 1,
 		},
 		{
 			name:       "file cannot be accessed",
@@ -75,11 +72,9 @@ func TestServeAudioLogsServerFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logs := testutil.CaptureLogs(t, slog.LevelDebug)
-			alerts := &automationAlertRecorder{}
 			h := &Handlers{audioRepo: tt.repo, config: &config.Config{Audio: config.AudioConfig{ProcessedPath: processed}}}
 			router := gin.New()
 			router.GET("/stories/:id/audio", func(c *gin.Context) {
-				c.Set(alertContextKey, alerts)
 				h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
 			})
 			rec := httptest.NewRecorder()
@@ -95,12 +90,6 @@ func TestServeAudioLogsServerFailures(t *testing.T) {
 			}
 			if cause, _ := record[tt.wantField].(string); !strings.Contains(cause, tt.wantCause) {
 				t.Fatalf("record = %v, want %s containing %q", record, tt.wantField, tt.wantCause)
-			}
-			if len(alerts.events) != tt.wantAlerts {
-				t.Fatalf("alerts = %d, want %d", len(alerts.events), tt.wantAlerts)
-			}
-			if tt.wantAlerts > 0 && alerts.events[0].Key != "database:request:GET /stories/:id/audio" {
-				t.Fatalf("alert key = %q, want the route's database alert", alerts.events[0].Key)
 			}
 		})
 	}
@@ -118,9 +107,6 @@ func TestServeAudio_MissingFileLogsWarning(t *testing.T) {
 	c, recorder := newProblemContext(t)
 	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/stories/7/audio", nil)
 	c.Params = gin.Params{{Key: "id", Value: "7"}}
-	alerts := &automationAlertRecorder{}
-	c.Set(alertContextKey, alerts)
-
 	h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
 
 	if recorder.Code != http.StatusNotFound {
@@ -134,9 +120,6 @@ func TestServeAudio_MissingFileLogsWarning(t *testing.T) {
 	wantPath := filepath.Join(dir, "story_7.wav")
 	if record["resource"] != "stories" || record["id"] != float64(7) || record["path"] != wantPath {
 		t.Fatalf("record = %v, want resource stories, id 7 and path %s", record, wantPath)
-	}
-	if len(alerts.events) != 0 {
-		t.Fatalf("alerts = %d, want 0", len(alerts.events))
 	}
 }
 

@@ -32,7 +32,7 @@ func TestCleanOrphanedFilesConcurrentRemoval(t *testing.T) {
 			writeCleanupFile(t, path, time.Now().Add(-2*time.Hour))
 			writeCleanupFile(t, filepath.Join(dir, "b.wav"), time.Now().Add(-2*time.Hour))
 			logs := testutil.CaptureLogs(t, slog.LevelInfo)
-			service := NewBulletinCleanupService(offlineDB(t), &config.Config{Audio: config.AudioConfig{OutputPath: dir}}, nil)
+			service := NewBulletinCleanupService(offlineDB(t), &config.Config{Audio: config.AudioConfig{OutputPath: dir}})
 			t.Cleanup(func() { orphanEntryInfo, orphanRemove = fs.DirEntry.Info, os.Remove })
 			orphanEntryInfo = func(entry fs.DirEntry) (fs.FileInfo, error) {
 				if entry.Name() == "a.tmp.wav" && tt.stage == "stat" {

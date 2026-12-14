@@ -12,7 +12,6 @@ import (
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -51,7 +50,7 @@ func TestMiddlewareEndsSessionOnlyForMissingUser(t *testing.T) {
 			}
 
 			cfg := &Config{Session: SessionConfig{CookieName: "session", CookiePath: "/", MaxAge: 3600}}
-			s := &Service{config: cfg, db: db, store: newSessionStore(cfg.Session), alerts: notify.Discard}
+			s := &Service{config: cfg, db: db, store: newSessionStore(cfg.Session)}
 			handlerRan := false
 			router := gin.New()
 			router.Use(s.SessionMiddleware())

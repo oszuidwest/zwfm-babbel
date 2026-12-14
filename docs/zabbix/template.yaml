@@ -68,26 +68,6 @@ zabbix_export:
                   name: 'Station {#STATION_NAME}: no eligible stories for 10 minutes'
                   priority: WARNING
                   description: 'The next bulletin for this station fails with no stories.'
-            - uuid: bbf2951f27ab47809f8efe3e49934e8e
-              name: 'Station {#STATION_NAME}: Queued jobs'
-              type: DEPENDENT
-              key: 'babbel.station.queued_jobs[{#STATION_ID}]'
-              delay: '0'
-              preprocessing:
-                - type: JSONPATH
-                  parameters:
-                    - '$.stations[?(@.id=={#STATION_ID})].queued_jobs.first()'
-              master_item:
-                key: babbel.status
-              tags:
-                - tag: station
-                  value: '{#STATION_NAME}'
-              trigger_prototypes:
-                - uuid: c04d3a8dd1f644c0ad88b1f241af1a9b
-                  expression: 'min(/Babbel by Zabbix trapper/babbel.station.queued_jobs[{#STATION_ID}],10m)>{$BABBEL_MAX_QUEUED_JOBS} and count(/Babbel by Zabbix trapper/babbel.station.queued_jobs[{#STATION_ID}],#1:now-10m)>0'
-                  name: 'Station {#STATION_NAME}: more than {$BABBEL_MAX_QUEUED_JOBS} bulletin jobs queued for 10 minutes'
-                  priority: WARNING
-                  description: 'The bulletin worker is not keeping up or not running.'
             - uuid: 3c0a58c9bcf447c8bae4218710d9335f
               name: 'Station {#STATION_NAME}: Last bulletin age'
               type: DEPENDENT
@@ -107,10 +87,10 @@ zabbix_export:
                   value: '{#STATION_NAME}'
               trigger_prototypes:
                 - uuid: 9c8eba53aa934f34b3532ace60725bd0
-                  expression: '{$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"}>0 and last(/Babbel by Zabbix trapper/babbel.station.last_bulletin_age[{#STATION_ID}])>{$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"}'
+                  expression: '{$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"}>0 and dayofweek()<={$BABBEL_BULLETIN_LAST_DAY:"{#STATION_ID}"} and time()>={$BABBEL_BULLETIN_FROM:"{#STATION_ID}"} and time()<{$BABBEL_BULLETIN_UNTIL:"{#STATION_ID}"} and (last(/Babbel by Zabbix trapper/babbel.station.last_bulletin_age[{#STATION_ID}])=-1 or last(/Babbel by Zabbix trapper/babbel.station.last_bulletin_age[{#STATION_ID}])>{$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"})'
                   name: 'Station {#STATION_NAME}: no bulletin for more than {$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"} seconds'
                   priority: AVERAGE
-                  description: 'Off until {$BABBEL_MAX_BULLETIN_AGE} is set above 0, on the host or per station as {$BABBEL_MAX_BULLETIN_AGE:"<station id>"}. A station without any bulletin reports -1 and never fires.'
+                  description: 'Only between {$BABBEL_BULLETIN_FROM} and {$BABBEL_BULLETIN_UNTIL} (HHMMSS, Zabbix server time) on day 1 (Monday) up to {$BABBEL_BULLETIN_LAST_DAY}. A station without any bulletin reports -1 and fires too. Set the macros per station with the context {$BABBEL_MAX_BULLETIN_AGE:"<station id>"}; 0 turns the trigger off for that station.'
           master_item:
             key: babbel.status
           lld_macro_paths:
@@ -131,9 +111,10 @@ zabbix_export:
           lifetime: 7d
           enabled_lifetime_type: DISABLE_NEVER
           description: |
-            The conditions Babbel also sends alert e-mails for, while they are
-            active. A condition that leaves the snapshot turns its item to 0,
-            which resolves its problem, also after a Babbel restart.
+            Babbel's active alerts: the ones it sends alert e-mails for, and
+            "mail" while those e-mails cannot be sent. A condition that leaves
+            the snapshot turns its item to 0, which resolves its problem, also
+            after a Babbel restart.
           item_prototypes:
             - uuid: 2e9ab4a875aa40bc9b9c23b1949cdccc
               name: 'Alert {#KEY}'
@@ -172,9 +153,15 @@ zabbix_export:
               parameters:
                 - $.alerts
       macros:
+        - macro: '{$BABBEL_BULLETIN_FROM}'
+          value: '080000'
+          description: 'Time (HHMMSS) from which a station must have a recent bulletin. Leave one bulletin interval after the first bulletin of the day.'
+        - macro: '{$BABBEL_BULLETIN_LAST_DAY}'
+          value: '7'
+          description: 'Last weekday that is checked: 5 checks Monday to Friday, 7 every day.'
+        - macro: '{$BABBEL_BULLETIN_UNTIL}'
+          value: '200000'
+          description: 'Time (HHMMSS) until which the age is checked, later than FROM. 240000 with a FROM of 000000 checks all day.'
         - macro: '{$BABBEL_MAX_BULLETIN_AGE}'
-          value: '0'
+          value: '5400'
           description: 'Seconds after which a missing bulletin is a problem. 0 turns the trigger off.'
-        - macro: '{$BABBEL_MAX_QUEUED_JOBS}'
-          value: '3'
-          description: 'Queued bulletin jobs above which a station has a problem.'

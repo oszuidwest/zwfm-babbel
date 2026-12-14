@@ -18,7 +18,6 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
@@ -133,7 +132,7 @@ func TestOAuthSessionEndsOnPasswordChangeIntegration(t *testing.T) {
 
 	cfg := &Config{Method: config.AuthMethodOIDC, OIDC: OIDCConfig{ProviderURL: f.issuer}, Session: SessionConfig{CookieName: "session", MaxAge: 3600}}
 	s := &Service{
-		config: cfg, db: f.svc.db, store: newSessionStore(cfg.Session), alerts: notify.Discard,
+		config: cfg, db: f.svc.db, store: newSessionStore(cfg.Session),
 		oauth:    &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{AuthURL: provider.URL, TokenURL: provider.URL}},
 		verifier: oidc.NewVerifier(f.issuer, unsignedKeySet{}, &oidc.Config{ClientID: "client"}),
 	}

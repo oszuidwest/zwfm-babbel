@@ -18,6 +18,11 @@ import (
 // finish migrating.
 const migrationLockWait = time.Minute
 
+// startupWait is how long Babbel waits at startup for a database that does
+// not answer yet, such as MySQL that starts after a host reboot. Without it
+// every restart attempt would send a startup alert.
+const startupWait = 2 * time.Minute
+
 // createLedger creates the table that records the versions a database has.
 // Every step runs it first, so it is there before the first record.
 const createLedger = `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -49,6 +54,14 @@ func runMigrations(ctx context.Context, cfg *config.Config, planOnly bool) ([]st
 
 	report, err := func() ([]string, error) {
 		conn, err := db.Conn(ctx)
+		for deadline := time.Now().Add(startupWait); err != nil && !planOnly && ctx.Err() == nil && time.Now().Before(deadline); {
+			logger.Warn("Database not reachable yet, retrying", "error", err)
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+			conn, err = db.Conn(ctx)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("connect to database for migrations: %w", err)
 		}

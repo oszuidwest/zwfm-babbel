@@ -3,6 +3,9 @@ package notify
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -185,6 +188,7 @@ func TestServicePreservesActiveAlertUntilRecovery(t *testing.T) {
 
 	svc.Alert(t.Context(), active)
 	mailer.waitForCount(t, 1)
+	svc.work.Wait()
 
 	// Trigger pruning well beyond the normal retention period with an unrelated,
 	// below-threshold incident. Active state must survive until Resolve observes it.
@@ -203,8 +207,8 @@ func TestServiceImmediateAlertsAreIsolatedByKey(t *testing.T) {
 	svc, mailer := newTestService(&now)
 	defer svc.Close()
 
-	svc.Alert(t.Context(), Event{Key: "bulletin:no-stories:station:1", Summary: "No stories 1"})
-	svc.Alert(t.Context(), Event{Key: "bulletin:no-stories:station:2", Summary: "No stories 2"})
+	svc.Alert(t.Context(), Event{Key: "bulletin:station:1", Summary: "No stories 1"})
+	svc.Alert(t.Context(), Event{Key: "bulletin:station:2", Summary: "No stories 2"})
 	mailer.waitForCount(t, 2)
 }
 
@@ -244,6 +248,9 @@ func TestServiceFailedDeliveryDoesNotStartCooldown(t *testing.T) {
 	if got := recorder.count(); got != 0 {
 		t.Fatalf("messages after failed delivery = %d, want 0", got)
 	}
+	if got, want := activeKeys(svc), []string{"mail", event.Key}; !slices.Equal(got, want) {
+		t.Fatalf("after a failed e-mail: active = %q, want %q", got, want)
+	}
 
 	// The failure must not have started a cooldown:
 	// the next occurrence retries immediately.
@@ -254,6 +261,9 @@ func TestServiceFailedDeliveryDoesNotStartCooldown(t *testing.T) {
 	}
 
 	svc.work.Wait()
+	if got, want := activeKeys(svc), []string{event.Key}; !slices.Equal(got, want) {
+		t.Fatalf("after a sent e-mail: active = %q, want %q", got, want)
+	}
 	svc.Resolve(t.Context(), event.Key, "Storage recovered", "")
 	recorder.waitForCount(t, 2)
 	if got := recorder.messages[1].subject; got != "[RESOLVED] Storage recovered - Babbel" {
@@ -297,11 +307,14 @@ func TestServiceRecoveryIsDeliveredAfterInFlightAlert(t *testing.T) {
 		t.Fatal("alert delivery never started")
 	}
 
-	// The recovery arrives while the alert e-mail is still in flight.
+	// The recovery arrives while the alert e-mail is still in flight, and
+	// pruning after the failure window must not drop it.
 	svc.Resolve(t.Context(), event.Key, "Database recovered", "")
 	if got := recorder.count(); got != 0 {
 		t.Fatalf("messages while alert in flight = %d, want 0", got)
 	}
+	now = now.Add(2 * failureWindow)
+	svc.Alert(t.Context(), Event{Key: "other", Summary: "Other", RequiresThreshold: true})
 
 	close(gate.release)
 	recorder.waitForCount(t, 2)
@@ -319,6 +332,7 @@ func TestServiceFlappingAlertCancelsQueuedRecovery(t *testing.T) {
 	defer svc.Close()
 	gate := &gatedMailer{inner: recorder, started: make(chan struct{}, 2), release: make(chan struct{})}
 	svc.mailer = gate
+	svc.logPath = filepath.Join(t.TempDir(), "alerts.jsonl")
 	event := Event{Key: "database:connection", Summary: "Database down"}
 
 	svc.Alert(t.Context(), event)
@@ -344,6 +358,16 @@ func TestServiceFlappingAlertCancelsQueuedRecovery(t *testing.T) {
 	recorder.waitForCount(t, 2)
 	if got := recorder.messages[1].subject; got != "[RESOLVED] Database recovered - Babbel" {
 		t.Fatalf("recovery subject = %q, want recovery", got)
+	}
+
+	// The alert log records every transition, also the flap the e-mail hides.
+	svc.Close()
+	data, err := os.ReadFile(svc.logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alerts, recoveries := strings.Count(string(data), `"type":"alert"`), strings.Count(string(data), `"type":"resolved"`); alerts != 2 || recoveries != 2 {
+		t.Fatalf("alert log = %s, want 2 alerts and 2 recoveries", data)
 	}
 }
 

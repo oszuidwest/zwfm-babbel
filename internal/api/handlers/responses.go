@@ -15,6 +15,8 @@ type AuthConfigResponse struct {
 type HealthResponse struct {
 	Status  string `json:"status"`
 	Service string `json:"service"`
+	// Alerts counts the active alerts.
+	Alerts int `json:"alerts"`
 }
 
 // CurrentSessionResponse augments the authenticated user with server-derived permissions.

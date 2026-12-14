@@ -14,7 +14,6 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -42,20 +41,17 @@ type BulletinCleanupService struct {
 	jobs   *repository.BulletinJobRepository
 	config *config.Config
 	runner *runner
-	alerts notify.Alerter
 }
 
 // NewBulletinCleanupService returns a stopped cleanup service.
 // Call [BulletinCleanupService.Start] to begin daily purges.
-func NewBulletinCleanupService(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) *BulletinCleanupService {
-	alerts = notify.OrDiscard(alerts)
+func NewBulletinCleanupService(db *gorm.DB, cfg *config.Config) *BulletinCleanupService {
 	s := &BulletinCleanupService{
 		repo:   repository.NewBulletinRepository(db),
 		jobs:   repository.NewBulletinJobRepository(db),
 		config: cfg,
-		alerts: alerts,
 	}
-	s.runner = newRunner("bulletin cleanup service", 24*time.Hour, 5*time.Minute, s.cleanup, alerts)
+	s.runner = newRunner("bulletin cleanup service", 24*time.Hour, 5*time.Minute, s.cleanup)
 	return s
 }
 
@@ -79,8 +75,7 @@ func (s *BulletinCleanupService) cleanup(ctx context.Context) error {
 	cutoff := now.Add(-s.config.Audio.BulletinRetention)
 	bulletins, err := s.repo.GetExpiredBulletins(ctx, cutoff)
 	if err != nil {
-		logger.Error("Failed to query expired bulletins", "error", err)
-		return errors.Join(processingErr, err)
+		return errors.Join(processingErr, fmt.Errorf("query expired bulletins: %w", err))
 	}
 	stats, purgeErr := s.purgeExpiredBulletins(ctx, bulletins)
 	orphansRemoved, orphanBytes, orphanErr := s.cleanOrphanedFiles(ctx)
@@ -173,16 +168,8 @@ func (s *BulletinCleanupService) cleanOrphanedFiles(ctx context.Context) (int, i
 
 	entries, err := os.ReadDir(outputDir)
 	if err != nil {
-		logger.Error("Failed to read output directory", "path", outputDir, "error", err)
-		s.alerts.Alert(ctx, notify.Event{
-			Key: "storage:bulletin-output", Summary: "Bulletin output directory is unreadable",
-			Details: fmt.Sprintf("%s: %v", outputDir, err),
-		})
-		// The storage-specific alert owns this failure and its recovery. Returning
-		// it would also activate the runner's generic cleanup alert.
-		return 0, 0, nil
+		return 0, 0, fmt.Errorf("read output directory %s: %w", outputDir, err)
 	}
-	s.alerts.Resolve(ctx, "storage:bulletin-output", "Bulletin output directory recovered", "The output directory is readable again.")
 
 	if len(entries) == 0 {
 		return 0, 0, nil

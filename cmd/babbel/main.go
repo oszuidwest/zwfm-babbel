@@ -112,10 +112,10 @@ func run() error {
 
 	bulletinWorker.Start()
 
-	expirationService := scheduler.NewStoryExpirationService(db, alerts)
+	expirationService := scheduler.NewStoryExpirationService(db)
 	expirationService.Start()
 
-	cleanupService := scheduler.NewBulletinCleanupService(db, cfg, alerts)
+	cleanupService := scheduler.NewBulletinCleanupService(db, cfg)
 	cleanupService.Start()
 
 	databaseHealthService := scheduler.NewDatabaseHealthService(db, alerts)

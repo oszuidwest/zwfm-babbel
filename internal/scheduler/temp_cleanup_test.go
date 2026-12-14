@@ -69,7 +69,7 @@ func TestCleanupSweepsInputsEvenWhenDatabaseFails(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tts_story_42_old.opus")
 	writeCleanupFile(t, path, time.Now().Add(-25*time.Hour))
-	s := NewBulletinCleanupService(db, &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir(), TempPath: dir}}, nil)
+	s := NewBulletinCleanupService(db, &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir(), TempPath: dir}})
 	if err := s.cleanup(t.Context()); !errors.Is(err, cause) {
 		t.Fatalf("cleanup = %v", err)
 	}

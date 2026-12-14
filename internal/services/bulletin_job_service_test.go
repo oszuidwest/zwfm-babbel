@@ -18,7 +18,7 @@ func newTestJobService(t *testing.T) *BulletinJobService {
 	t.Helper()
 	return NewBulletinJobService(nil, NewBulletinService(BulletinServiceDeps{}), config.BulletinJobConfig{
 		GenerationTimeout: time.Second,
-	}, nil)
+	})
 }
 
 func TestResolveJobOutcome(t *testing.T) {

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -44,12 +43,10 @@ func openReadTimeoutDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-func TestDatabaseReadTimeoutIsLoggedAndAlerted(t *testing.T) {
+func TestDatabaseReadTimeoutIsLogged(t *testing.T) {
 	db := openReadTimeoutDB(t)
 	logs := testutil.CaptureLogs(t, slog.LevelInfo)
-	alerts := &automationAlertRecorder{}
 	router := gin.New()
-	router.Use(NotificationMiddleware(alerts))
 	router.GET("/slow-query", func(c *gin.Context) {
 		queryErr := db.WithContext(c.Request.Context()).Exec("DO SLEEP(2)").Error
 		if queryErr == nil {
@@ -72,9 +69,5 @@ func TestDatabaseReadTimeoutIsLoggedAndAlerted(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError || json.Unmarshal(logs.Bytes(), &record) != nil || record["level"] != "ERROR" ||
 		record["error_type"] != "database_error" || record["cause"] == nil {
 		t.Fatalf("status = %d, logs = %s", rec.Code, logs)
-	}
-	if len(alerts.events) != 1 || alerts.events[0].Key != "database:request:GET /slow-query" || !alerts.events[0].RequiresThreshold ||
-		!strings.Contains(alerts.events[0].Details, record["cause"].(string)) {
-		t.Fatalf("alerts = %+v; want driver failure details", alerts.events)
 	}
 }

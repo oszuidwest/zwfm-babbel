@@ -238,7 +238,7 @@ func newJingleDeleteFixture(t *testing.T) jingleDeleteFixture {
 		StationVoiceRepo: repository.NewStationVoiceRepository(db),
 		StationRepo:      repository.NewStationRepository(db),
 		VoiceRepo:        repository.NewVoiceRepository(db),
-		AudioSvc:         audio.NewService(cfg, nil),
+		AudioSvc:         audio.NewService(cfg),
 		Config:           cfg,
 	})
 	stationVoice := &models.StationVoice{StationID: station.ID, VoiceID: voice.ID, MixPoint: 1}

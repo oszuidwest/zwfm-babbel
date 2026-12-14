@@ -10,7 +10,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
@@ -26,8 +25,6 @@ const (
 
 	jobDetailGenerationFailed = "Bulletin generation failed"
 	jobDetailRetriesExhausted = "Bulletin generation was interrupted repeatedly and will not be retried"
-
-	claimAlertKey = "bulletin-jobs:claim"
 )
 
 // BulletinJobService queues, processes, and exposes durable generation jobs.
@@ -37,7 +34,6 @@ const (
 type BulletinJobService struct {
 	repo      *repository.BulletinJobRepository
 	bulletins *BulletinService
-	alerts    notify.Alerter
 	cfg       config.BulletinJobConfig
 	wake      chan struct{}
 	done      chan struct{}
@@ -57,12 +53,10 @@ func NewBulletinJobService(
 	repo *repository.BulletinJobRepository,
 	bulletins *BulletinService,
 	cfg config.BulletinJobConfig,
-	alerts notify.Alerter,
 ) *BulletinJobService {
 	return &BulletinJobService{
 		repo:             repo,
 		bulletins:        bulletins,
-		alerts:           notify.OrDiscard(alerts),
 		cfg:              cfg,
 		wake:             make(chan struct{}, 1),
 		done:             make(chan struct{}),
@@ -127,18 +121,8 @@ func (s *BulletinJobService) run(ctx context.Context) {
 
 	for {
 		err := s.processQueued(ctx)
-		switch {
-		case err == nil:
-			s.alerts.Resolve(ctx, claimAlertKey, "Bulletin job worker recovered",
-				"The worker is claiming and processing jobs again.")
-		case !errors.Is(err, context.Canceled):
+		if err != nil && !errors.Is(err, context.Canceled) {
 			logger.Error("Bulletin job worker cycle failed", "error", err)
-			s.alerts.Alert(ctx, notify.Event{
-				Key:               claimAlertKey,
-				Summary:           "Bulletin job worker cannot process jobs",
-				Details:           err.Error(),
-				RequiresThreshold: true,
-			})
 		}
 
 		select {

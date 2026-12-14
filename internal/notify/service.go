@@ -1,5 +1,6 @@
-// Package notify tracks operational alert conditions and sends deduplicated
-// alert e-mails through Microsoft Graph when delivery is configured.
+// Package notify tracks operational alert conditions, records each alert and
+// recovery in the log and the alert log, and sends deduplicated alert e-mails
+// through Microsoft Graph when delivery is configured.
 package notify
 
 import (
@@ -7,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	graphmail "github.com/oszuidwest/zw-graphmail"
@@ -89,14 +91,22 @@ const (
 	failureWindow    = 10 * time.Minute
 )
 
+// mailAlertKey is active while alert e-mails cannot be sent. It never sends
+// an e-mail itself: Zabbix, /health and the alert log show it.
+const mailAlertKey = "mail"
+
 // Service applies occurrence thresholds and cooldowns before sending mail.
 type Service struct {
+	logPath    string
 	recipients []string
 	mailer     mailer
 	now        func() time.Time
 
 	stateMu sync.Mutex
 	states  map[string]*alertState
+	logged  [][]byte // alert log lines not yet written, guarded by stateMu
+	logMu   sync.Mutex
+	logNew  atomic.Bool // logged has lines no writer has been started for
 
 	workMu   sync.Mutex
 	work     sync.WaitGroup
@@ -111,7 +121,11 @@ func New(cfg *config.NotificationConfig) *Service {
 		states: make(map[string]*alertState),
 		chains: make(map[string]chan struct{}),
 	}
-	if cfg == nil || !cfg.Email.IsComplete() {
+	if cfg == nil {
+		return s
+	}
+	s.logPath = cfg.LogPath
+	if !cfg.Email.IsComplete() {
 		return s
 	}
 	client, err := graphmail.New(graphmail.Config{
@@ -129,6 +143,15 @@ func New(cfg *config.NotificationConfig) *Service {
 	return s
 }
 
+// threshold is the number of occurrences in failureWindow that activates
+// the condition.
+func (e Event) threshold() int {
+	if e.RequiresThreshold {
+		return failureThreshold
+	}
+	return 1
+}
+
 // IsConfigured reports whether all Microsoft Graph delivery settings exist.
 func (s *Service) IsConfigured() bool { return s != nil && s.mailer != nil }
 
@@ -140,6 +163,7 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 	}
 
 	now := s.now()
+	defer s.writeLogLater() // after the unlock
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	s.pruneStates(now)
@@ -156,11 +180,13 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 		state.count = 0
 	}
 	state.count++
-	threshold := 1
-	if event.RequiresThreshold {
-		threshold = failureThreshold
-	}
-	if state.count >= threshold || state.summary != "" {
+	threshold := event.threshold()
+	// Only an occurrence that meets its own policy renames an active alert:
+	// one ElevenLabs 429 must not rename an active credentials alert.
+	if state.count >= threshold {
+		if state.summary == "" {
+			s.record(now, "alert", event.Key, event.Summary)
+		}
 		state.summary = event.Summary
 	}
 	if !s.IsConfigured() {
@@ -186,6 +212,7 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 // untouched so the next occurrence retries immediately. A recovery queued
 // while the alert was in flight is sent only when the alert was delivered.
 func (s *Service) finishAlertSend(key string, sentAt time.Time, sendErr error) {
+	defer s.writeLogLater() // after the unlock
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	state := s.states[key]
@@ -224,13 +251,19 @@ func (s *Service) Resolve(ctx context.Context, key, summary, details string) {
 		return
 	}
 
+	defer s.writeLogLater() // after the unlock
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	state := s.states[key]
 	if state == nil {
 		return
 	}
+	if state.summary != "" {
+		s.record(s.now(), "resolved", key, summary)
+		state.summary = ""
+	}
 	if state.sendPending {
+		// Only the recovery e-mail waits for the alert e-mail in flight.
 		state.queuedResolve = &queuedResolve{ctx: ctx, summary: summary, details: details, at: s.now()}
 		return
 	}
@@ -254,6 +287,7 @@ func (s *Service) Close() {
 	s.isClosed = true
 	s.workMu.Unlock()
 	s.work.Wait()
+	s.writeLog()
 }
 
 // sendAsync queues a bounded background delivery that survives request
@@ -295,6 +329,7 @@ func (s *Service) sendAsync(parent context.Context, key, subject, body string, o
 		} else {
 			logger.Info("Notification e-mail sent", "subject", subject)
 		}
+		s.trackDelivery(err)
 		if onDone != nil {
 			onDone(err)
 		}
@@ -303,12 +338,31 @@ func (s *Service) sendAsync(parent context.Context, key, subject, body string, o
 	return true
 }
 
+// trackDelivery keeps mailAlertKey active from a failed alert e-mail until
+// the next one that is sent.
+func (s *Service) trackDelivery(err error) {
+	defer s.writeLogLater() // after the unlock
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	now := s.now()
+	switch state := s.states[mailAlertKey]; {
+	case err != nil && state == nil:
+		const summary = "Alert e-mails cannot be sent"
+		s.states[mailAlertKey] = &alertState{windowStarted: now, count: 1, summary: summary}
+		s.record(now, "alert", mailAlertKey, summary)
+	case err == nil && state != nil:
+		delete(s.states, mailAlertKey)
+		s.record(now, "resolved", mailAlertKey, "Alert e-mails are sent again")
+	}
+}
+
 // pruneStates removes conditions that never became active once their failure
 // window has passed; such a state has no e-mail in flight or delivered. An
 // active condition stays until its recovery.
 func (s *Service) pruneStates(now time.Time) {
 	for key, state := range s.states {
-		if state.summary == "" && now.Sub(state.windowStarted) > failureWindow {
+		// A state with an e-mail in flight may still owe a recovery.
+		if state.summary == "" && !state.sendPending && now.Sub(state.windowStarted) > failureWindow {
 			delete(s.states, key)
 		}
 	}

@@ -21,17 +21,13 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
 
 const (
-	oidcDiscoveryTimeout      = 30 * time.Second
-	maxFrontendURLBytes       = 2048
-	oauthInvalidStateAlertKey = "security:oauth:invalid-state"
-	oauthMissingIDAlertKey    = "security:oauth:missing-id-token"
-	oauthInvalidTokenAlertKey = "security:oauth:invalid-id-token"
+	oidcDiscoveryTimeout = 30 * time.Second
+	maxFrontendURLBytes  = 2048
 )
 
 // Service manages login sessions and role-based permissions.
@@ -41,7 +37,6 @@ type Service struct {
 	db           *gorm.DB
 	enforcer     *casbin.Enforcer
 	store        sessions.Store
-	alerts       notify.Alerter
 	oauth        *oauth2.Config
 	verifier     *oidc.IDTokenVerifier
 }
@@ -57,11 +52,10 @@ func (s *Service) IsOAuthEnabled() bool {
 }
 
 // NewService initializes sessions, permissions, and the configured login methods.
-func NewService(cfg *Config, db *gorm.DB, alerts notify.Alerter) (*Service, error) {
+func NewService(cfg *Config, db *gorm.DB) (*Service, error) {
 	s := &Service{
 		config: cfg,
 		db:     db,
-		alerts: notify.OrDiscard(alerts),
 		store:  newSessionStore(cfg.Session),
 	}
 
@@ -317,11 +311,7 @@ func (s *Service) LocalLogin(c *gin.Context, username, password string) error {
 			return fmt.Errorf("failed to update login failure stats: %w", updateErr)
 		}
 		if locked {
-			s.alerts.Alert(ctx, notify.Event{
-				Key:     accountLockoutAlertKey(user.ID),
-				Summary: "Account locked after repeated failed logins",
-				Details: fmt.Sprintf("User ID %d reached the configured failed-login threshold.", user.ID),
-			})
+			logger.Warn("Account locked after repeated failed logins", "user_id", user.ID)
 		}
 		return fmt.Errorf("%w: invalid credentials", ErrLocalLoginRejected)
 	}
@@ -329,9 +319,6 @@ func (s *Service) LocalLogin(c *gin.Context, username, password string) error {
 	if err := s.updateLoginSuccess(ctx, user.ID); err != nil {
 		return fmt.Errorf("failed to update login stats: %w", err)
 	}
-	s.alerts.Resolve(ctx, accountLockoutAlertKey(user.ID),
-		"Account lockout cleared", fmt.Sprintf("User ID %d successfully logged in again.", user.ID))
-
 	return s.CreateSession(c, user.ID, user.PasswordHash)
 }
 
@@ -375,17 +362,8 @@ func (s *Service) StartOAuthFlow(c *gin.Context) {
 // FinishOAuthFlow validates the OIDC callback and creates a session.
 func (s *Service) FinishOAuthFlow(c *gin.Context) error {
 	if err := s.consumeOAuthState(c); err != nil {
-		if errors.Is(err, ErrLoginRejected) {
-			s.alerts.Alert(c.Request.Context(), notify.Event{
-				Key:     oauthInvalidStateAlertKey,
-				Summary: "OAuth callback has an invalid CSRF state",
-				Details: "The OAuth callback state was missing or did not match the server-side session.",
-			})
-		}
 		return err
 	}
-	s.alerts.Resolve(c.Request.Context(), oauthInvalidStateAlertKey,
-		"OAuth callback state validation recovered", "The OAuth callback state matches the server-side session again.")
 
 	// access_denied means the user cancelled or the provider denied the user. Any
 	// other error code points to the provider or the client configuration (RFC
@@ -416,25 +394,13 @@ func (s *Service) FinishOAuthFlow(c *gin.Context) error {
 
 	rawIDToken, ok := token.Extra("id_token").(string)
 	if !ok {
-		s.alerts.Alert(c.Request.Context(), notify.Event{
-			Key: oauthMissingIDAlertKey, Summary: "OAuth response is missing an ID token",
-			Details: "The identity provider returned no usable id_token.",
-		})
 		return fmt.Errorf("no id_token in response")
 	}
-	s.alerts.Resolve(c.Request.Context(), oauthMissingIDAlertKey,
-		"OAuth ID token restored", "The identity provider returned an ID token again.")
 
 	idToken, err := s.verifier.Verify(ctx, rawIDToken)
 	if err != nil {
-		s.alerts.Alert(c.Request.Context(), notify.Event{
-			Key: oauthInvalidTokenAlertKey, Summary: "OAuth ID token verification failed",
-			Details: err.Error(),
-		})
 		return fmt.Errorf("failed to verify ID token: %w", err)
 	}
-	s.alerts.Resolve(c.Request.Context(), oauthInvalidTokenAlertKey,
-		"OAuth ID token verification recovered", "The identity provider returned a verifiable ID token again.")
 
 	var claims oauthClaims
 	if err := idToken.Claims(&claims); err != nil {
@@ -559,10 +525,6 @@ func (s *Service) updateLoginSuccess(ctx context.Context, userID int64) error {
 		logger.Error("Failed to update login stats", "error", err)
 	}
 	return err
-}
-
-func accountLockoutAlertKey(userID int64) string {
-	return fmt.Sprintf("security:account-lockout:user:%d", userID)
 }
 
 // updateLoginFailure records a failure and reports whether the account is locked.

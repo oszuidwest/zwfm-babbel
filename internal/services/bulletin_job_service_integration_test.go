@@ -52,7 +52,7 @@ func TestBulletinJobService_FailureLogLevel(t *testing.T) {
 			station := createTestStation(t, db)
 			repo := repository.NewBulletinJobRepository(db)
 			service := NewBulletinJobService(repo, NewBulletinService(BulletinServiceDeps{}),
-				config.BulletinJobConfig{GenerationTimeout: time.Minute}, nil)
+				config.BulletinJobConfig{GenerationTimeout: time.Minute})
 			service.generateBulletin = func(context.Context, int64, func(context.Context, int64) error) (int64, error) {
 				return 0, tt.err
 			}

@@ -40,19 +40,21 @@ func TestBulletinGenerationAlertsOnlyRealFailures(t *testing.T) {
 		{"commit failure after the budget expired", expired, apperrors.Database("Bulletin", "create", errors.New("invalid connection")), true},
 		{"shutdown", canceled, apperrors.Database("Bulletin", "create", errors.New("connection closed during shutdown")), false},
 		{"job state conflict", t.Context(), apperrors.Database("Bulletin", "create", repository.ErrBulletinJobStateConflict), false},
+		{"unknown station", t.Context(), apperrors.NotFoundWithID("Station", 7), false},
+		{"no stories", t.Context(), apperrors.NoStories(7), true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			alerts := &capturingAlerter{}
-			(&BulletinService{alerts: alerts}).reportGeneration(tt.ctx, 7, tt.err)
+			(&BulletinService{alerts: alerts}).ReportOutcome(tt.ctx, 7, tt.err)
 			if !tt.wantAlert {
 				if len(alerts.events) != 0 {
 					t.Fatalf("events = %+v; want none", alerts.events)
 				}
 				return
 			}
-			if len(alerts.events) != 1 || alerts.events[0].RequiresThreshold || alerts.events[0].Key != "bulletin:generation:station:7" ||
-				!strings.Contains(alerts.events[0].Details, errors.Unwrap(tt.err).Error()) {
+			if len(alerts.events) != 1 || alerts.events[0].RequiresThreshold || alerts.events[0].Key != "bulletin:station:7" ||
+				errors.Unwrap(tt.err) != nil && !strings.Contains(alerts.events[0].Details, errors.Unwrap(tt.err).Error()) {
 				t.Fatalf("events = %+v; want one immediate alert naming the cause", alerts.events)
 			}
 		})
@@ -67,13 +69,15 @@ func TestBulletinJobSaveFailureLogsCauseAlertsAndRecovers(t *testing.T) {
 	}
 	cause := errors.New("driver connection lost during COMMIT")
 	bulletins := NewBulletinService(BulletinServiceDeps{BulletinRepo: repository.NewBulletinRepository(db), TxManager: failingTxManager{err: cause}, Alerts: alerts})
-	jobs := NewBulletinJobService(repository.NewBulletinJobRepository(db), bulletins, config.BulletinJobConfig{GenerationTimeout: time.Minute}, alerts)
+	jobs := NewBulletinJobService(repository.NewBulletinJobRepository(db), bulletins, config.BulletinJobConfig{GenerationTimeout: time.Minute})
 	path := filepath.Join(t.TempDir(), "kept-bulletin.wav")
 	if err := os.WriteFile(path, []byte("RIFF"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	jobs.generateBulletin = func(ctx context.Context, stationID int64, finalize func(context.Context, int64) error) (int64, error) {
-		return bulletins.saveBulletinToDatabase(ctx, saveBulletinParams{StationID: stationID, BulletinPath: path}, finalize)
+		id, err := bulletins.saveBulletinToDatabase(ctx, saveBulletinParams{StationID: stationID, BulletinPath: path}, finalize)
+		bulletins.ReportOutcome(ctx, stationID, err) // as create does
+		return id, err
 	}
 	logs := testutil.CaptureLogs(t, slog.LevelInfo)
 	job := &models.BulletinJob{ID: 42, StationID: 7, Attempt: 1}
@@ -86,14 +90,29 @@ func TestBulletinJobSaveFailureLogsCauseAlertsAndRecovers(t *testing.T) {
 		t.Fatalf("logs = %s; want driver cause and kept WAV path", logs)
 	}
 	if len(alerts.events) != 1 || alerts.events[0].RequiresThreshold || !strings.Contains(alerts.events[0].Details, cause.Error()) ||
-		!strings.Contains(alerts.events[0].Details, path) || slices.Contains(alerts.resolved, "bulletin:generation:station:7") {
+		!strings.Contains(alerts.events[0].Details, path) || slices.Contains(alerts.resolved, "bulletin:station:7") {
 		t.Fatalf("events = %+v, resolved = %v", alerts.events, alerts.resolved)
 	}
 	bulletins.txManager = failingTxManager{}
 	if err := jobs.processJob(t.Context(), job); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(alerts.resolved, "bulletin:generation:station:7") {
+	if !slices.Contains(alerts.resolved, "bulletin:station:7") {
 		t.Fatalf("successful save did not resolve generation alert: %v", alerts.resolved)
+	}
+}
+
+// create reports every outcome, also a failed query before rendering.
+func TestBulletinCreateAlertsOnQueryFailure(t *testing.T) {
+	db := insertFailingDB(t, nil)
+	if err := db.Callback().Query().Before("gorm:query").Register("test:fail_query", func(tx *gorm.DB) {
+		_ = tx.AddError(errors.New("lock wait timeout"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	alerts := &capturingAlerter{}
+	svc := NewBulletinService(BulletinServiceDeps{StationRepo: repository.NewStationRepository(db), Alerts: alerts})
+	if _, err := svc.Create(t.Context(), 7); err == nil || len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:station:7" {
+		t.Fatalf("err = %v, events = %+v; want the station's bulletin alert", err, alerts.events)
 	}
 }

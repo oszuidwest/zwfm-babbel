@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -69,7 +68,7 @@ func TestStoryService_RejectsSilenceAndKeepsExistingAudio(t *testing.T) {
 			// The fake's nil repository makes any database update panic.
 			service := newGenerateTTSTestService(story, &models.TTSSettings{}, nil, &fakeSpeechGenerator{data: silentAudio})
 			service.config = cfg
-			service.audioSvc = audio.NewService(cfg, nil)
+			service.audioSvc = audio.NewService(cfg)
 			alerts := &capturingAlerter{}
 			service.alerts = alerts
 
@@ -127,7 +126,7 @@ func TestUploadsRejectUndecodableAudioAndKeepExistingFiles(t *testing.T) {
 			upload: func(ctx context.Context, cfg *config.Config, inputPath string) error {
 				service := newGenerateTTSTestService(story, &models.TTSSettings{}, nil, nil)
 				service.config = cfg
-				service.audioSvc = audio.NewService(cfg, nil)
+				service.audioSvc = audio.NewService(cfg)
 				return service.ProcessAudio(ctx, story.ID, inputPath, nil, nil)
 			},
 		},
@@ -137,7 +136,7 @@ func TestUploadsRejectUndecodableAudioAndKeepExistingFiles(t *testing.T) {
 				return utils.StationVoicePath(cfg, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle)
 			},
 			upload: func(ctx context.Context, cfg *config.Config, inputPath string) error {
-				service := &StationVoiceService{config: cfg, audioSvc: audio.NewService(cfg, nil)}
+				service := &StationVoiceService{config: cfg, audioSvc: audio.NewService(cfg)}
 				return service.ProcessPart(ctx, stationVoice, models.PartJingle, inputPath)
 			},
 		},
@@ -290,8 +289,6 @@ func TestStoryService_PublishAudioReportsTransactionFailuresAsDatabaseErrors(t *
 			input := lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=440:duration=1")
 			cause := errors.New("connection refused")
 			service.txManager = failingTxManager{beginFails: tt.beginFails, err: cause}
-			alerts := &capturingAlerter{}
-			service.alerts = alerts
 			const storyID = 99
 
 			err := service.ProcessAudio(t.Context(), storyID, input, nil, nil)
@@ -305,13 +302,6 @@ func TestStoryService_PublishAudioReportsTransactionFailuresAsDatabaseErrors(t *
 			}
 			if tt.wantPublished && !strings.Contains(errors.Unwrap(err).Error(), finalPath) {
 				t.Fatalf("commit failure cause %q does not name %s", errors.Unwrap(err), finalPath)
-			}
-			wantAlerts := 0
-			if tt.wantPublished {
-				wantAlerts = 1
-			}
-			if len(alerts.events) != wantAlerts || len(alerts.resolved) != 0 {
-				t.Fatalf("alerts = %+v, resolved = %v; want %d alerts and no recovery", alerts.events, alerts.resolved, wantAlerts)
 			}
 		})
 	}
@@ -332,24 +322,18 @@ func assertSilentUploadRejected(t *testing.T, err error) {
 }
 
 // A deadline error from the commit after the rename is reported with the live
-// path, in an Error log and an immediate alert.
+// path in an Error log.
 func TestStoryService_PublishAudioTimeoutAfterRenameReportsLiveFile(t *testing.T) {
 	service := newPublishAudioTestService(t)
 	input := lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=440:duration=1")
 	cause := fmt.Errorf("commit: %w", context.DeadlineExceeded)
 	service.txManager = failingTxManager{err: cause}
-	alerts := &capturingAlerter{}
-	service.alerts = alerts
 	logs := testutil.CaptureLogs(t, slog.LevelInfo)
 	const storyID = 99
 	finalPath := utils.StoryPath(service.config, storyID)
 
 	if err := service.ProcessAudio(t.Context(), storyID, input, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("ProcessAudio = %v, want a deadline error", err)
-	}
-	if len(alerts.events) != 1 || alerts.events[0].Key != "story:unrecorded-audio:99" ||
-		alerts.events[0].RequiresThreshold || !strings.Contains(alerts.events[0].Details, finalPath) {
-		t.Fatalf("alerts = %+v, want one immediate alert naming %s", alerts.events, finalPath)
 	}
 	for line := range bytes.Lines(logs.Bytes()) {
 		var record map[string]any
@@ -402,8 +386,6 @@ func (contextTxManager) WithTransaction(ctx context.Context, fn func(context.Con
 func TestStoryService_PublishAudioCommitsAfterRequestCancel(t *testing.T) {
 	t.Parallel()
 	service := newPublishAudioTestService(t)
-	alerts := &capturingAlerter{}
-	service.alerts = alerts
 	const storyID = 99
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -415,9 +397,6 @@ func TestStoryService_PublishAudioCommitsAfterRequestCancel(t *testing.T) {
 	}
 	if ctx.Err() == nil {
 		t.Fatal("request was not cancelled during the publication")
-	}
-	if len(alerts.events) != 0 || !slices.Equal(alerts.resolved, []string{"story:unrecorded-audio:99"}) {
-		t.Fatalf("alerts = %+v, resolved = %v; want only the unrecorded-audio recovery", alerts.events, alerts.resolved)
 	}
 }
 
@@ -457,7 +436,7 @@ func newPublishAudioTestService(t *testing.T) *StoryService {
 		FFmpegPath: ffmpegPath, FFprobePath: ffprobePath, ProcessedPath: t.TempDir(), TempPath: t.TempDir(),
 	}}
 	return &StoryService{
-		storyRepo: acceptingAudioRepository{}, audioSvc: audio.NewService(cfg, nil), config: cfg, alerts: notify.Discard,
+		storyRepo: acceptingAudioRepository{}, audioSvc: audio.NewService(cfg), config: cfg, alerts: notify.Discard,
 	}
 }
 
@@ -474,7 +453,7 @@ func TestGenerateTTS_UndecodableOutputIsUpstreamFailure(t *testing.T) {
 	story := storyForTTSTest("news")
 	service := newGenerateTTSTestService(story, &models.TTSSettings{}, nil, &fakeSpeechGenerator{data: []byte("not audio")})
 	service.config = &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir(), TempPath: t.TempDir(), FFmpegPath: ffmpeg, FFprobePath: ffprobe}}
-	service.audioSvc = audio.NewService(service.config, nil)
+	service.audioSvc = audio.NewService(service.config)
 	alerts := &capturingAlerter{}
 	service.alerts = alerts
 	path := utils.StoryPath(service.config, story.ID)
@@ -489,7 +468,7 @@ func TestGenerateTTS_UndecodableOutputIsUpstreamFailure(t *testing.T) {
 	if cause := upstream.Unwrap(); !errors.Is(cause, audio.ErrUndecodable) || !strings.Contains(cause.Error(), "Invalid data") {
 		t.Fatalf("upstream cause = %v, want ffprobe's diagnostic", cause)
 	}
-	if len(alerts.events) != 1 || alerts.events[0].Key != "tts:upstream" || !alerts.events[0].RequiresThreshold || len(alerts.resolved) != 0 {
+	if len(alerts.events) != 1 || alerts.events[0].Key != ttsAlertKey || !alerts.events[0].RequiresThreshold || len(alerts.resolved) != 0 {
 		t.Fatalf("alerts = %+v, resolved = %v; want one thresholded upstream alert", alerts.events, alerts.resolved)
 	}
 	// #nosec G304 - canonical fixture in t.TempDir.
@@ -508,7 +487,7 @@ func assertSilentTTSFailure(t *testing.T, err error, alerts *capturingAlerter) {
 	if cause := upstream.Unwrap(); cause == nil || !strings.Contains(cause.Error(), "input_tp") {
 		t.Fatalf("upstream cause = %v, want the loudness measurements", cause)
 	}
-	if len(alerts.events) != 1 || alerts.events[0].Key != "tts:upstream" || !alerts.events[0].RequiresThreshold {
+	if len(alerts.events) != 1 || alerts.events[0].Key != ttsAlertKey || !alerts.events[0].RequiresThreshold {
 		t.Fatalf("alerts = %+v, want tts:upstream requiring a threshold", alerts.events)
 	}
 	if len(alerts.resolved) != 0 {

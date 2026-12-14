@@ -43,9 +43,12 @@ type Config struct {
 	FrontendURL string `env:"FRONTEND_URL"`
 }
 
-// NotificationConfig defines alert e-mail delivery.
+// NotificationConfig defines alert e-mail delivery and the alert log.
 type NotificationConfig struct {
 	Email GraphConfig `envPrefix:"EMAIL_"`
+	// LogPath is the JSON Lines file that records each alert and recovery.
+	// It lives in the audio volume, so it survives a new container.
+	LogPath string
 }
 
 // GraphConfig defines Microsoft Graph client-credentials mail settings.
@@ -198,9 +201,10 @@ func fixedConfig() Config {
 			OutputPath:    "./audio/output",
 			TempPath:      "./audio/temp",
 		},
-		Automation:   AutomationConfig{GenerationTimeout: generationTimeout},
-		BulletinJobs: BulletinJobConfig{GenerationTimeout: generationTimeout},
-		TTS:          TTSConfig{RequestTimeout: ttsRequestTimeout},
+		Notifications: NotificationConfig{LogPath: "./audio/alerts.jsonl"},
+		Automation:    AutomationConfig{GenerationTimeout: generationTimeout},
+		BulletinJobs:  BulletinJobConfig{GenerationTimeout: generationTimeout},
+		TTS:           TTSConfig{RequestTimeout: ttsRequestTimeout},
 		Database: DatabaseConfig{
 			ConnMaxLifetime: time.Hour,
 			// Transport deadlines also bound queries and COMMIT when the peer

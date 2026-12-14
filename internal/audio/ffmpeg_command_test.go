@@ -20,14 +20,14 @@ func newShellService(t *testing.T) *Service {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell scripts are not executable on windows")
 	}
-	return NewService(&config.Config{Audio: config.AudioConfig{FFmpegPath: "/bin/sh"}}, nil)
+	return NewService(&config.Config{Audio: config.AudioConfig{FFmpegPath: "/bin/sh"}})
 }
 
 func TestExecuteFFmpegCommandMissingExecutable(t *testing.T) {
 	t.Parallel()
 	svc := NewService(&config.Config{
 		Audio: config.AudioConfig{FFmpegPath: filepath.Join(t.TempDir(), "missing-ffmpeg")},
-	}, nil)
+	})
 
 	err := svc.executeFFmpegCommand(t.Context(), nil)
 	if err == nil || !strings.HasPrefix(err.Error(), "failed to start ffmpeg:") {
@@ -82,7 +82,7 @@ func TestConversionTimeoutStopsHungFFmpeg(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := NewService(&config.Config{Audio: config.AudioConfig{FFmpegPath: ffmpeg, FFprobePath: ffprobe}}, nil)
+	svc := NewService(&config.Config{Audio: config.AudioConfig{FFmpegPath: ffmpeg, FFprobePath: ffprobe}})
 
 	for name, convert := range map[string]func() error{
 		"story": func() error {

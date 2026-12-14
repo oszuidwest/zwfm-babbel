@@ -12,7 +12,7 @@ import (
 
 func TestPushSendsOneSnapshot(t *testing.T) {
 	alerts := func() []notify.ActiveAlert {
-		return []notify.ActiveAlert{{Key: "bulletin:no-stories:station:2", Summary: "No stories available for station 2"}}
+		return []notify.ActiveAlert{{Key: "bulletin:station:2", Summary: "No stories available for station 2"}}
 	}
 	for _, tc := range []struct {
 		name     string
@@ -22,20 +22,20 @@ func TestPushSendsOneSnapshot(t *testing.T) {
 	}{
 		{
 			name:     "stations",
-			stations: []Station{{ID: 2, Name: "Radio Two", Eligible: 0, QueuedJobs: 2, LastBulletinAge: -1}},
-			want:     `{"stations":[{"id":2,"name":"Radio Two","eligible":0,"queued_jobs":2,"last_bulletin_age":-1}],"alerts":[{"key":"bulletin:no-stories:station:2","summary":"No stories available for station 2"}]}`,
+			stations: []Station{{ID: 2, Name: "Radio Two", Eligible: 0, LastBulletinAge: -1}},
+			want:     `{"stations":[{"id":2,"name":"Radio Two","eligible":0,"last_bulletin_age":-1}],"alerts":[{"key":"bulletin:station:2","summary":"No stories available for station 2"}]}`,
 		},
 		{
 			name:     "no stations",
 			stations: []Station{},
-			want:     `{"stations":[],"alerts":[{"key":"bulletin:no-stories:station:2","summary":"No stories available for station 2"}]}`,
+			want:     `{"stations":[],"alerts":[{"key":"bulletin:station:2","summary":"No stories available for station 2"}]}`,
 		},
 		{
 			// A database error must not look like stations without stories.
 			name:     "database error",
 			stations: []Station{{ID: 2, Name: "Radio Two"}},
 			err:      errors.New("database down"),
-			want:     `{"alerts":[{"key":"bulletin:no-stories:station:2","summary":"No stories available for station 2"}]}`,
+			want:     `{"alerts":[{"key":"bulletin:station:2","summary":"No stories available for station 2"}]}`,
 		},
 	} {
 		var sent []string
@@ -60,7 +60,10 @@ func TestTemplateReadsTheSnapshot(t *testing.T) {
 	}
 	for _, want := range []string{
 		"type: TRAP\n          key: " + StatusKey, "$.stations", "$.alerts", "$.id", "$.name", "$.key", "$.summary",
-		".eligible.first()", ".queued_jobs.first()", ".last_bulletin_age.first()",
+		".eligible.first()", ".last_bulletin_age.first()",
+		// The age trigger's window, weekday and -1 clauses.
+		`time()>={$BABBEL_BULLETIN_FROM:"{#STATION_ID}"} and time()<{$BABBEL_BULLETIN_UNTIL:"{#STATION_ID}"}`,
+		`dayofweek()<={$BABBEL_BULLETIN_LAST_DAY:"{#STATION_ID}"}`, `[{#STATION_ID}])=-1 or`,
 		// Both steps: the filter alone reports 0 for an active key.
 		"- $.alerts\n                - type: JSONPATH\n                  parameters:\n                    - '$[?(@.key==\"{#KEY}\")].length()'",
 	} {

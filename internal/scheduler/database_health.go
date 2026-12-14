@@ -10,11 +10,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// CheckDatabase pings the database and maintains the shared
-// "database:connection" alert state. Both the periodic health service and the
-// /health endpoint use it, so one connection loss produces one alert/recovery
-// pair regardless of which path observes it first. A ping abandoned because
-// the caller cancelled ctx says nothing about the database and is not counted.
+// DatabaseAlertKey is the alert of a database that does not answer a ping.
+const DatabaseAlertKey = "database"
+
+// CheckDatabase pings the database and maintains the DatabaseAlertKey alert.
+// The /health endpoint passes notify.Discard, so only the periodic health
+// service counts toward the alert. A ping abandoned because the caller
+// cancelled ctx says nothing about the database and is not counted.
 func CheckDatabase(ctx context.Context, db *gorm.DB, alerts notify.Alerter) error {
 	alerts = notify.OrDiscard(alerts)
 	sqlDB, err := db.DB()
@@ -27,12 +29,12 @@ func CheckDatabase(ctx context.Context, db *gorm.DB, alerts notify.Alerter) erro
 		}
 		logger.Error("Database health check failed", "error", err)
 		alerts.Alert(ctx, notify.Event{
-			Key: "database:connection", Summary: "Database connection repeatedly fails", Details: err.Error(),
+			Key: DatabaseAlertKey, Summary: "Database connection repeatedly fails", Details: err.Error(),
 			RequiresThreshold: true,
 		})
 		return err
 	}
-	alerts.Resolve(ctx, "database:connection", "Database connection recovered", "Database ping succeeds again.")
+	alerts.Resolve(ctx, DatabaseAlertKey, "Database connection recovered", "Database ping succeeds again.")
 	return nil
 }
 
@@ -47,7 +49,7 @@ type DatabaseHealthService struct {
 func NewDatabaseHealthService(db *gorm.DB, alerts notify.Alerter) *DatabaseHealthService {
 	alerts = notify.OrDiscard(alerts)
 	s := &DatabaseHealthService{db: db, alerts: alerts}
-	s.runner = newRunner("database health service", time.Minute, 10*time.Second, s.check, alerts)
+	s.runner = newRunner("database health service", time.Minute, 10*time.Second, s.check)
 	return s
 }
 
@@ -59,8 +61,8 @@ func (s *DatabaseHealthService) Stop() { s.runner.Stop() }
 
 // check delegates database-specific alerting without raising a duplicate runner alert.
 func (s *DatabaseHealthService) check(ctx context.Context) error {
-	// CheckDatabase alerts under the shared "database:connection" key; always
-	// return nil so the runner does not raise a duplicate generic alert.
+	// CheckDatabase logs and alerts itself; return nil so the runner does not
+	// log the failure again.
 	_ = CheckDatabase(ctx, s.db, s.alerts)
 	return nil
 }

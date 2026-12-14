@@ -23,7 +23,7 @@ func TestPurgeExpiredBulletinsStopsAtDeadline(t *testing.T) {
 	if err := db.Callback().Update().Before("gorm:update").Register("count", func(*gorm.DB) { updates++ }); err != nil {
 		t.Fatal(err)
 	}
-	s := NewBulletinCleanupService(db, &config.Config{}, nil)
+	s := NewBulletinCleanupService(db, &config.Config{})
 	stats, err := s.purgeExpiredBulletins(ctx, make([]models.Bulletin, 1000))
 	if updates != 0 || stats.count != 0 || !errors.Is(err, context.DeadlineExceeded) ||
 		strings.Count(err.Error(), "context deadline exceeded") != 1 || !strings.Contains(err.Error(), "1000 bulletin records remaining") {
@@ -46,7 +46,7 @@ func TestPurgeExpiredBulletinsStopsDuringUpdateWithoutErrorSpam(t *testing.T) {
 		t.Fatal(err)
 	}
 	logs := testutil.CaptureLogs(t, slog.LevelInfo)
-	s := NewBulletinCleanupService(db, &config.Config{}, nil)
+	s := NewBulletinCleanupService(db, &config.Config{})
 	_, err := s.purgeExpiredBulletins(ctx, make([]models.Bulletin, 10))
 	if updates != 2 || !errors.Is(err, context.Canceled) || strings.Count(err.Error(), "context canceled") != 1 ||
 		!strings.Contains(err.Error(), "9 bulletin records remaining") || logs.Len() != 0 {

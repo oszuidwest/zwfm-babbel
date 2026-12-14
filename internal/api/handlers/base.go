@@ -15,7 +15,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/auth"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
@@ -166,7 +165,6 @@ func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 
 	if dbError, ok := errors.AsType[*apperrors.DatabaseError](err); ok {
 		logErrorWithCause(dbError.Resource, "database_error", err, dbError.Unwrap())
-		alertDatabaseFailure(c, dbError)
 		utils.ProblemExtended(c, http.StatusInternalServerError,
 			"An internal error occurred",
 			"internal.database_error",
@@ -176,37 +174,11 @@ func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 	}
 
 	logger.Error("Unhandled error", "resource", fallbackResource, "error", err)
-	alertRequestFailure(c, notify.Event{
-		Key:               internalAlertKeyPrefix + utils.RouteKey(c),
-		Summary:           "Unhandled API errors repeatedly occur",
-		Details:           fmt.Sprintf("Route %s, resource %s: %v", utils.RouteKey(c), fallbackResource, err),
-		RequiresThreshold: true,
-	})
 	utils.ProblemExtended(c, http.StatusInternalServerError,
 		fmt.Sprintf("Failed to process %s", fallbackResource),
 		"internal.unknown_error",
 		"Please try again later or contact support",
 	)
-}
-
-// alertAudioFailure counts a server-side upload processing failure toward the
-// route's audio incident. Bulletin generation (bulletin:generation:*) and TTS
-// synthesis (tts:*) alert in their services.
-func alertAudioFailure(c *gin.Context, audioError *apperrors.AudioError) {
-	if audioError.Resource == "Bulletin" || audioError.Operation == "tts_generate" {
-		return
-	}
-	alertRequestFailure(c, notify.Event{
-		Key:               audioAlertKeyPrefix + utils.RouteKey(c),
-		Summary:           "Audio processing requests repeatedly fail",
-		Details:           fmt.Sprintf("Route %s, resource %s: %v", utils.RouteKey(c), audioError.Resource, audioError.Unwrap()),
-		RequiresThreshold: true,
-	})
-}
-
-func alertDatabaseFailure(c *gin.Context, dbError *apperrors.DatabaseError) {
-	alertRequestFailure(c, databaseRequestEvent(c,
-		fmt.Sprintf("Route %s, resource %s: %v", utils.RouteKey(c), dbError.Resource, dbError.Unwrap())))
 }
 
 func logRequestTimeout(c *gin.Context, err error, resource string) {
@@ -216,12 +188,6 @@ func logRequestTimeout(c *gin.Context, err error, resource string) {
 	}
 	if dbError, ok := errors.AsType[*apperrors.DatabaseError](err); ok {
 		resource, cause = dbError.Resource, dbError.Unwrap()
-		alertDatabaseFailure(c, dbError)
-	}
-	// An upload's audio timeout, such as a hung ffprobe, also counts toward
-	// the route's audio incident.
-	if audioError, ok := errors.AsType[*apperrors.AudioError](err); ok {
-		alertAudioFailure(c, audioError)
 	}
 	logger.Error("Request timeout", "resource", resource, "error_type", "timeout",
 		"route", utils.RouteKey(c), "error", err, "cause", cause)
@@ -231,7 +197,6 @@ func logRequestTimeout(c *gin.Context, err error, resource string) {
 func handleAudioError(c *gin.Context, err error) bool {
 	if audioError, ok := errors.AsType[*apperrors.AudioError](err); ok {
 		logErrorWithCause(audioError.Resource, "audio_failed", err, audioError.Unwrap())
-		alertAudioFailure(c, audioError)
 		utils.ProblemExtended(c, http.StatusInternalServerError,
 			"Audio processing failed",
 			apperrors.CodeAudioProcessingFailed,
@@ -240,60 +205,6 @@ func handleAudioError(c *gin.Context, err error) bool {
 		return true
 	}
 	return false
-}
-
-const (
-	alertContextKey = "babbel.operational-alerts"
-
-	// Alert key prefixes shared between failure events and the per-route
-	// Resolve calls in NotificationMiddleware.
-	databaseAlertKeyPrefix = "database:request:"
-	internalAlertKeyPrefix = "http:internal:"
-	audioAlertKeyPrefix    = "audio:request:"
-)
-
-// databaseRequestEvent builds the shared alert for failing database-backed
-// requests; NotificationMiddleware resolves it on the route's next success.
-func databaseRequestEvent(c *gin.Context, details string) notify.Event {
-	return notify.Event{
-		Key:               databaseAlertKeyPrefix + utils.RouteKey(c),
-		Summary:           "Database requests repeatedly fail",
-		Details:           details,
-		RequiresThreshold: true,
-	}
-}
-
-// NotificationMiddleware provides request alerts and resolves them on successful responses.
-// A nil alerter disables notifications.
-func NotificationMiddleware(alerts notify.Alerter) gin.HandlerFunc {
-	alerts = notify.OrDiscard(alerts)
-	return func(c *gin.Context) {
-		c.Set(alertContextKey, alerts)
-		c.Next()
-		if c.Writer.Status() >= http.StatusBadRequest {
-			return
-		}
-		route := utils.RouteKey(c)
-		alerts.Resolve(c.Request.Context(), databaseAlertKeyPrefix+route,
-			"Database request path recovered", "Requests to "+route+" succeed again.")
-		alerts.Resolve(c.Request.Context(), internalAlertKeyPrefix+route,
-			"API request path recovered", "Requests to "+route+" succeed again.")
-		alerts.Resolve(c.Request.Context(), audioAlertKeyPrefix+route,
-			"Audio request path recovered", "Audio processing requests to "+route+" succeed again.")
-	}
-}
-
-// alertRequestFailure reports an operational request failure when middleware
-// installed an alerter in the Gin context.
-func alertRequestFailure(c *gin.Context, event notify.Event) {
-	value, ok := c.Get(alertContextKey)
-	if !ok {
-		return
-	}
-	alerts, ok := value.(notify.Alerter)
-	if ok && alerts != nil {
-		alerts.Alert(c.Request.Context(), event)
-	}
 }
 
 func handleQueryShapeError(c *gin.Context, err error) bool {
@@ -346,7 +257,7 @@ func handleAvailabilityError(c *gin.Context, err error) bool {
 		return true
 	}
 
-	// ER_LOCK_DEADLOCK (1213) and ER_LOCK_WAIT_TIMEOUT (1205) skip route alerts.
+	// ER_LOCK_DEADLOCK (1213) and ER_LOCK_WAIT_TIMEOUT (1205): the database is busy.
 	if mysqlErr, ok := errors.AsType[*mysql.MySQLError](err); ok && (mysqlErr.Number == 1213 || mysqlErr.Number == 1205) {
 		logErrorWithCause("database", "database_busy", err, mysqlErr)
 		utils.ProblemExtended(c, http.StatusServiceUnavailable,

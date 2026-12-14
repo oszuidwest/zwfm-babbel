@@ -34,12 +34,23 @@ func (a *automationAlertRecorder) Alert(_ context.Context, event notify.Event) {
 	a.events = append(a.events, event)
 }
 
+func (a *automationAlertRecorder) keys() []string {
+	keys := []string{}
+	for _, event := range a.events {
+		keys = append(keys, event.Key)
+	}
+	return keys
+}
+
 func (a *automationAlertRecorder) Resolve(_ context.Context, key, _, _ string) {
 	a.resolved = append(a.resolved, key)
 }
 
-func TestAutomationHandlerInvalidKeyRaisesThresholdedSecurityAlert(t *testing.T) {
+// An invalid key only logs: a radio automation with a wrong key shows up as
+// a station without fresh bulletins.
+func TestAutomationHandlerInvalidKeyLogsWarning(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	logs := testutil.CaptureLogs(t, slog.LevelDebug)
 	alerts := &automationAlertRecorder{}
 	handler := NewAutomationHandler(nil, nil, &config.Config{
 		Automation: config.AutomationConfig{Key: "expected"},
@@ -51,35 +62,10 @@ func TestAutomationHandlerInvalidKeyRaisesThresholdedSecurityAlert(t *testing.T)
 	if request := handler.validateBulletinRequest(c); request != nil {
 		t.Fatalf("request = %+v, want nil", request)
 	}
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", recorder.Code)
-	}
-	if len(alerts.events) != 1 {
-		t.Fatalf("event count = %d, want 1", len(alerts.events))
-	}
-	event := alerts.events[0]
-	if event.Key != "security:automation-key" || !event.RequiresThreshold {
-		t.Fatalf("event = %+v", event)
-	}
-}
-
-func TestAutomationHandlerValidKeyResolvesSecurityAlert(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	alerts := &automationAlertRecorder{}
-	handler := NewAutomationHandler(nil, nil, &config.Config{
-		Automation: config.AutomationConfig{Key: "expected"},
-	}, alerts)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Params = gin.Params{{Key: "id", Value: "1"}}
-	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/public/stations/1/bulletin.wav?key=expected&max_age=0", nil)
-
-	if request := handler.validateBulletinRequest(c); request == nil {
-		t.Fatal("request = nil, want validated request")
-	}
-	if len(alerts.resolved) != 1 || alerts.resolved[0] != "security:automation-key" {
-		t.Fatalf("resolved = %v, want [security:automation-key]", alerts.resolved)
+	var record map[string]any
+	if recorder.Code != http.StatusUnauthorized || len(alerts.events) != 0 ||
+		json.Unmarshal(logs.Bytes(), &record) != nil || record["level"] != "WARN" || strings.Contains(logs.String(), "wrong") {
+		t.Fatalf("status = %d, alerts = %+v, logs = %s; want 401, no alert and one WARN record without the key", recorder.Code, alerts.events, logs)
 	}
 }
 
@@ -97,25 +83,16 @@ func newBulletinFileHandler(t *testing.T, alerts notify.Alerter) *AutomationHand
 	return NewAutomationHandler(nil, nil, &config.Config{Audio: config.AudioConfig{OutputPath: dir}}, alerts)
 }
 
-// deliveryAlert returns the only alert if it is station 7's delivery failure.
-func deliveryAlert(alerts *automationAlertRecorder) (notify.Event, bool) {
-	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:delivery:station:7" {
-		return notify.Event{}, false
-	}
-	return alerts.events[0], true
-}
-
-func TestAutomationBulletinDeliveryFailureAlerts(t *testing.T) {
+// A broken transfer logs an error, raises no alert and resolves nothing.
+func TestAutomationBulletinDeliveryFailureLogs(t *testing.T) {
 	alerts := &automationAlertRecorder{}
 	handler := newBulletinFileHandler(t, alerts)
+	logs := testutil.CaptureLogs(t, slog.LevelError)
 	c, _ := gin.CreateTestContext(failingFlushWriter{httptest.NewRecorder()})
 	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	handler.serveBulletinAudio(c, "bulletin.wav", 42, 7, false)
-	if _, ok := deliveryAlert(alerts); !ok {
-		t.Fatalf("alerts = %+v, want delivery failure", alerts.events)
-	}
-	if slices.Contains(alerts.resolved, "bulletin:delivery:station:7") {
-		t.Fatal("failed delivery resolved alert")
+	if len(alerts.events) != 0 || len(alerts.resolved) != 0 || !strings.Contains(logs.String(), "broken pipe") {
+		t.Fatalf("alerts = %+v, resolved = %v, logs = %s; want only an error log", alerts.events, alerts.resolved, logs)
 	}
 }
 
@@ -241,7 +218,8 @@ func TestAutomationBulletinDelivery(t *testing.T) {
 	for _, tt := range []struct {
 		name, byteRange, change string
 		status                  int
-		noFlush, wantResolved   bool
+		noFlush, failFlush      bool
+		wantResolved            bool
 	}{
 		{name: "no flush support", noFlush: true, status: http.StatusOK},
 		{name: "truncated without flush support", noFlush: true, change: "truncate", status: http.StatusOK},
@@ -251,6 +229,7 @@ func TestAutomationBulletinDelivery(t *testing.T) {
 		{name: "empty range", byteRange: "bytes=-0", status: http.StatusPartialContent},
 		{name: "empty multipart", byteRange: "bytes=-0,-0", status: http.StatusPartialContent},
 		{name: "truncated", change: "truncate", status: http.StatusOK},
+		{name: "truncated with failing flush", failFlush: true, change: "truncate", status: http.StatusOK},
 		{name: "truncated range", change: "truncate", byteRange: "bytes=1-3", status: http.StatusPartialContent},
 		{name: "truncated multipart", change: "truncate", byteRange: "bytes=0-0,3-4", status: http.StatusPartialContent},
 		{name: "unlinked", change: "remove", status: http.StatusOK, wantResolved: true},
@@ -260,8 +239,12 @@ func TestAutomationBulletinDelivery(t *testing.T) {
 			handler := newBulletinFileHandler(t, alerts)
 			c, recorder := newProblemContext(t)
 			c.Request.Method = http.MethodGet
-			if tt.noFlush {
-				c, _ = gin.CreateTestContext(nonFlushingWriter{recorder})
+			if tt.noFlush || tt.failFlush {
+				var w http.ResponseWriter = nonFlushingWriter{recorder}
+				if tt.failFlush {
+					w = failingFlushWriter{recorder}
+				}
+				c, _ = gin.CreateTestContext(w)
 				c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			}
 			c.Writer = audioFileChangingWriter{c.Writer, func() {
@@ -282,16 +265,13 @@ func TestAutomationBulletinDelivery(t *testing.T) {
 			if recorder.Code != tt.status {
 				t.Fatalf("status = %d, want %d", recorder.Code, tt.status)
 			}
+			// A file that ends early is a storage failure, so it alerts.
 			failed := tt.change == "truncate"
-			if failed {
-				if event, ok := deliveryAlert(alerts); !ok || !strings.Contains(event.Details, "audio ended at byte") {
-					t.Errorf("alerts = %+v, want delivery failure naming the truncated read", alerts.events)
-				}
-			} else if len(alerts.events) != 0 {
-				t.Errorf("unexpected alerts: %+v", alerts.events)
+			if alerted := len(alerts.events) == 1 && strings.Contains(alerts.events[0].Details, "audio ended at byte"); alerted != failed || len(alerts.events) > 1 {
+				t.Errorf("alerts = %+v, want the station alert = %v", alerts.events, failed)
 			}
-			if got := slices.Contains(alerts.resolved, "bulletin:delivery:station:7"); got != tt.wantResolved {
-				t.Errorf("resolved = %v, want delivery resolved = %v", alerts.resolved, tt.wantResolved)
+			if got := slices.Contains(alerts.resolved, "bulletin:station:7"); got != tt.wantResolved {
+				t.Errorf("resolved = %v, want the bulletin alert resolved = %v", alerts.resolved, tt.wantResolved)
 			}
 			if !failed && strconv.Itoa(recorder.Body.Len()) != recorder.Header().Get("Content-Length") {
 				t.Errorf("body length = %d, declared = %s", recorder.Body.Len(), recorder.Header().Get("Content-Length"))
@@ -322,7 +302,7 @@ func TestAutomationBulletinUnavailableFile(t *testing.T) {
 			c, rec := newProblemContext(t)
 			c.Request.Method = http.MethodGet
 			handler.serveBulletinAudio(c, "bulletin.wav", 42, 7, false)
-			if rec.Code != tt.status || len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:served-audio:station:7" {
+			if rec.Code != tt.status || len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:station:7" {
 				t.Fatalf("response = %d, alerts = %+v; want %d and an unavailable-file alert", rec.Code, alerts.events, tt.status)
 			}
 			var record map[string]any

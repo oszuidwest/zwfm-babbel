@@ -93,10 +93,21 @@ func (s *BulletinService) Create(ctx context.Context, stationID int64) (*models.
 	return s.GetByID(ctx, bulletinID)
 }
 
-// create renders and stores a bulletin; finalize joins the persistence
-// transaction. Callers must hold the station lock (LockStation) so story
-// selection and fair-rotation updates never interleave per station.
+// create renders and stores a bulletin and reports the outcome to the
+// station's bulletin alert; finalize joins the persistence transaction.
+// Callers must hold the station lock (LockStation) so story selection and
+// fair-rotation updates never interleave per station.
 func (s *BulletinService) create(
+	ctx context.Context,
+	stationID int64,
+	finalize func(context.Context, int64) error,
+) (int64, error) {
+	id, err := s.build(ctx, stationID, finalize)
+	s.ReportOutcome(ctx, stationID, err)
+	return id, err
+}
+
+func (s *BulletinService) build(
 	ctx context.Context,
 	stationID int64,
 	finalize func(context.Context, int64) error,
@@ -111,25 +122,16 @@ func (s *BulletinService) create(
 		return 0, err
 	}
 
-	noStoriesKey := fmt.Sprintf("bulletin:no-stories:station:%d", stationID)
 	if len(stories) == 0 {
-		s.alerts.Alert(ctx, notify.Event{
-			Key:     noStoriesKey,
-			Summary: fmt.Sprintf("No stories available for station %d", stationID),
-			Details: "No eligible stories are available, so no on-air bulletin can be generated for this station.",
-		})
 		return 0, apperrors.NoStories(stationID)
 	}
-	s.alerts.Resolve(ctx, noStoriesKey,
-		fmt.Sprintf("Stories available again for station %d", stationID), "Bulletin generation can continue.")
 
-	s.reportVoiceConsistency(ctx, stationID, stories)
+	logMixedVoices(stationID, stories)
 
 	jingle := prepareStoriesForPlayback(stories, rand.Shuffle)
 
 	bulletinPath, totalDuration, err := s.generateBulletinAudio(ctx, station, stories, jingle)
 	if err != nil {
-		s.reportGeneration(ctx, stationID, err)
 		return 0, err
 	}
 
@@ -258,22 +260,43 @@ func (s *BulletinService) saveBulletinToDatabase(
 		if errors.Is(err, repository.ErrForeignKeyViolation) {
 			return 0, apperrors.TranslateRepoError("Bulletin", apperrors.OpCreate, err)
 		}
-		dbErr := apperrors.Database("Bulletin", apperrors.OpCreate.String(), err)
-		s.reportGeneration(ctx, params.StationID, dbErr)
-		return 0, dbErr
+		return 0, apperrors.Database("Bulletin", apperrors.OpCreate.String(), err)
 	}
-
-	s.reportGeneration(ctx, params.StationID, nil)
 	return bulletinID, nil
 }
 
-// reportGeneration alerts on a failed generation and resolves the incident
-// once a bulletin is stored.
-func (s *BulletinService) reportGeneration(ctx context.Context, stationID int64, err error) {
-	key := fmt.Sprintf("bulletin:generation:station:%d", stationID)
+// BulletinAlertKey is the alert of a station whose bulletin request ended
+// without a bulletin: no stories, a failed database or audio step, or a
+// bulletin file that cannot be served. A stored or served bulletin resolves it.
+func BulletinAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin:station:%d", stationID)
+}
+
+// ResolveBulletinAlert ends the station's bulletin alert.
+func ResolveBulletinAlert(ctx context.Context, alerts notify.Alerter, stationID int64) {
+	alerts.Resolve(ctx, BulletinAlertKey(stationID), fmt.Sprintf("Bulletins recovered for station %d", stationID),
+		"A bulletin was stored or served successfully again.")
+}
+
+// ReportOutcome reports how a request for a station's bulletin ended: a
+// stored bulletin resolves the station's bulletin alert, a database or audio
+// failure raises it. A client error such as an unknown station does neither.
+func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, err error) {
 	if err == nil {
-		s.alerts.Resolve(ctx, key, fmt.Sprintf("Bulletin generation recovered for station %d", stationID),
-			"Bulletin audio was generated and stored successfully again.")
+		ResolveBulletinAlert(ctx, s.alerts, stationID)
+		return
+	}
+	if _, ok := errors.AsType[*apperrors.NoStoriesError](err); ok {
+		s.alerts.Alert(ctx, notify.Event{
+			Key:     BulletinAlertKey(stationID),
+			Summary: fmt.Sprintf("No stories available for station %d", stationID),
+			Details: "No eligible stories are available, so no on-air bulletin can be generated for this station.",
+		})
+		return
+	}
+	_, dbErr := errors.AsType[*apperrors.DatabaseError](err)
+	_, audioErr := errors.AsType[*apperrors.AudioError](err)
+	if !dbErr && !audioErr {
 		return
 	}
 	// Shutdown or a client cancel is no generation failure, an expired budget
@@ -287,7 +310,7 @@ func (s *BulletinService) reportGeneration(ctx context.Context, stationID int64,
 		details += ": " + cause.Error()
 	}
 	s.alerts.Alert(ctx, notify.Event{
-		Key:     key,
+		Key:     BulletinAlertKey(stationID),
 		Summary: fmt.Sprintf("Bulletin generation failed for station %d", stationID), Details: details,
 	}) // Immediate: an hourly station cannot reach a short-window threshold.
 }
@@ -314,7 +337,7 @@ func (s *BulletinService) selectStories(
 		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 	}
 
-	stories = s.filterStoriesWithMissingAudio(ctx, stories, stationID)
+	stories = s.filterStoriesWithMissingAudio(stories, stationID)
 
 	if len(stories) > 0 && len(stories) == limit {
 		breakingCount := 0
@@ -344,35 +367,23 @@ func (s *BulletinService) selectStories(
 // entire FFmpeg mix. Database eligibility alone does not guarantee a file exists.
 // If none remain, generation returns NoStories.
 func (s *BulletinService) filterStoriesWithMissingAudio(
-	ctx context.Context, stories []repository.BulletinStoryData, stationID int64,
+	stories []repository.BulletinStoryData, stationID int64,
 ) []repository.BulletinStoryData {
 	kept := make([]repository.BulletinStoryData, 0, len(stories))
 	for _, story := range stories {
 		path := utils.StoryPath(s.config, story.ID)
-		key := fmt.Sprintf("bulletin:missing-story-audio:station:%d:story:%d", stationID, story.ID)
 		if _, err := os.Stat(path); err != nil {
 			logger.Error("Skipping story with missing audio file during bulletin generation",
 				"story_id", story.ID, "station_id", stationID, "path", path, "error", err)
-			s.alerts.Alert(ctx, notify.Event{
-				Key:     key,
-				Summary: fmt.Sprintf("Story audio missing for station %d", stationID),
-				Details: fmt.Sprintf("Story %d exists in the database but its processed audio file is unavailable at %s: %v", story.ID, path, err),
-			})
 			continue
 		}
-		s.alerts.Resolve(ctx, key,
-			fmt.Sprintf("Story audio recovered for station %d", stationID),
-			fmt.Sprintf("Processed audio for story %d is readable again.", story.ID))
 		kept = append(kept, story)
 	}
 	return kept
 }
 
-// reportVoiceConsistency maintains one multi-voice alert per station.
-func (s *BulletinService) reportVoiceConsistency(
-	ctx context.Context, stationID int64, stories []repository.BulletinStoryData,
-) {
-	key := fmt.Sprintf("bulletin:multiple-voices:station:%d", stationID)
+// logMixedVoices warns when the selected stories use more than one voice.
+func logMixedVoices(stationID int64, stories []repository.BulletinStoryData) {
 	seen := make(map[int64]struct{})
 	voiceIDs := make([]int64, 0)
 	for _, story := range stories {
@@ -385,19 +396,10 @@ func (s *BulletinService) reportVoiceConsistency(
 		seen[*story.VoiceID] = struct{}{}
 		voiceIDs = append(voiceIDs, *story.VoiceID)
 	}
-
-	if len(voiceIDs) <= 1 {
-		s.alerts.Resolve(ctx, key, fmt.Sprintf("Bulletin voices aligned for station %d", stationID),
-			"All selected stories use the same voice again.")
-		return
+	if len(voiceIDs) > 1 {
+		logger.Warn("Bulletin uses stories with different voices; the highest-priority story selects the jingle, intro and outro",
+			"station_id", stationID, "voice_ids", voiceIDs)
 	}
-
-	logger.Debug("Bulletin uses stories with different voices", "station_id", stationID, "voice_ids", voiceIDs)
-	s.alerts.Alert(ctx, notify.Event{
-		Key:     key,
-		Summary: fmt.Sprintf("Multiple voices selected for station %d", stationID),
-		Details: fmt.Sprintf("Selected stories use voice IDs %v; the highest-priority story selects the jingle, intro and outro before playback is shuffled.", voiceIDs),
-	})
 }
 
 // List retrieves bulletins with pagination, filtering, and sorting.
