@@ -36,7 +36,7 @@ func TestBuildBulletinMix(t *testing.T) {
 		// Without intro, outro, loop or fade-out no file is probed.
 		name:       "no segments",
 		stories:    []repository.BulletinStoryData{{ID: 11}, {ID: 12}},
-		jingle:     repository.BulletinMix{VoiceID: &voiceID, MixPoint: 2.5},
+		jingle:     repository.BulletinMix{VoiceID: &voiceID, MixPoint: 2.5, JingleFile: "jingle.wav"},
 		files:      map[string]float64{"station_3_voice_4_jingle.wav": 1},
 		wantInputs: []string{"story_11.wav", "story_12.wav", "station_3_voice_4_jingle.wav"},
 		wantFilters: []string{
@@ -54,7 +54,7 @@ func TestBuildBulletinMix(t *testing.T) {
 			{ID: 11},
 			{ID: 12},
 		},
-		jingle: repository.BulletinMix{VoiceID: &voiceID, MixPoint: 2.5, IntroFile: "intro.wav", OutroFile: "outro.wav", BedLoop: true, BedFadeOut: 4},
+		jingle: repository.BulletinMix{VoiceID: &voiceID, MixPoint: 2.5, JingleFile: "jingle.wav", IntroFile: "intro.wav", OutroFile: "outro.wav", BedLoop: true, BedFadeOut: 4},
 		files: map[string]float64{"station_3_voice_4_intro.wav": 1, "story_11.wav": 1, "story_12.wav": 2,
 			"station_3_voice_4_outro.wav": 1, "station_3_voice_4_jingle.wav": 4},
 		wantInputs: []string{"station_3_voice_4_intro.wav", "story_11.wav", "story_12.wav",
@@ -109,10 +109,10 @@ func TestStationVoiceFilesDropUnreadableSegments(t *testing.T) {
 	writeAudioStub(t, utils.StationVoicePath(service.config, 3, voiceID, models.PartJingle), 1)
 
 	// Each flag selects only its own segment, and an unset one resolves its alert.
-	if _, intro, outro := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &voiceID, OutroFile: "outro.wav"}); intro != "" || outro != "" {
+	if _, intro, outro := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &voiceID, JingleFile: "jingle.wav", OutroFile: "outro.wav"}); intro != "" || outro != "" {
 		t.Fatalf("intro, outro = %q, %q; want the unset intro and the missing outro dropped", intro, outro)
 	}
-	if _, intro, _ := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &voiceID, IntroFile: "intro.wav"}); intro != introPath {
+	if _, intro, _ := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &voiceID, JingleFile: "jingle.wav", IntroFile: "intro.wav"}); intro != introPath {
 		t.Fatalf("intro = %q, want the readable intro", intro)
 	}
 	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-outro:station:3" {
@@ -133,7 +133,7 @@ func renderBulletin(t *testing.T, storySeconds float64, jingle repository.Bullet
 	svc, ffmpegPath := newFFmpegService(t)
 	svc.config.Audio.ProcessedPath = t.TempDir()
 	voiceID := int64(1)
-	jingle.VoiceID = &voiceID
+	jingle.VoiceID, jingle.JingleFile = &voiceID, "jingle.wav"
 	station := &models.Station{ID: 1}
 	stories := []repository.BulletinStoryData{{ID: 1}}
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=3000:duration=%g", storySeconds),

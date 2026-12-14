@@ -181,7 +181,7 @@ func TestService_CreateBulletinNormalizesLoudness(t *testing.T) {
 		jingle     repository.BulletinMix
 		wantSilent bool
 	}{
-		{name: "voice over jingle", source: "sine=frequency=1000:duration=2", jingle: repository.BulletinMix{VoiceID: &voiceID, MixPoint: 1}},
+		{name: "voice over jingle", source: "sine=frequency=1000:duration=2", jingle: repository.BulletinMix{VoiceID: &voiceID, MixPoint: 1, JingleFile: "jingle.wav"}},
 		{name: "silence without jingle", source: "anullsrc=r=48000:cl=mono:d=2", wantSilent: true},
 	}
 	for _, tt := range tests {

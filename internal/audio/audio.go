@@ -483,9 +483,11 @@ func (s *Service) buildBulletinMix(
 }
 
 // stationVoiceFiles returns the paths of jingle's bed, intro and outro that
-// the bulletin plays, empty for each it plays without. A part the
-// station-voice has but whose file is not a readable regular file raises an
-// alert; a readable file or an unset segment resolves it.
+// the bulletin plays, empty for each it plays without. Only a part the
+// station-voice recorded when the stories were selected plays, so a later
+// bulletin does not mix a file left behind by a removal. A jingle that is not recorded, or a recorded part whose file is not
+// a readable regular file, raises an alert; a readable file or an unset
+// segment resolves it.
 func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle repository.BulletinMix) (bed, intro, outro string) {
 	if jingle.VoiceID == nil {
 		logger.Debug("No voice ID in jingle context, generating bulletin without bed")
@@ -497,22 +499,25 @@ func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle
 		return "", "", ""
 	}
 	voiceID := *jingle.VoiceID
-	usable := func(part models.StationVoicePart, set bool) string {
-		path := utils.StationVoicePath(s.config, stationID, voiceID, part)
+	usable := func(part models.StationVoicePart, file string) string {
 		alertKey := fmt.Sprintf("bulletin:missing-%s:station:%d", part, stationID)
 		title := strings.ToUpper(string(part[:1])) + string(part[1:])
-		if !set {
-			path = ""
-		} else if err := validateStationVoiceFile(path); err != nil {
-			if part == models.PartJingle && errors.Is(err, os.ErrNotExist) {
-				logger.Debug("Station-voice file not found, generating bulletin without it", "part", part, "path", path)
-			} else {
+		var path, reason string
+		if file != "" {
+			path = utils.StationVoicePath(s.config, stationID, voiceID, part)
+			if err := validateStationVoiceFile(path); err != nil {
 				logger.Warn("Station-voice file is not usable", "part", part, "path", path, "error", err)
+				reason = fmt.Sprintf("no readable %s at %s: %v", part, path, err)
 			}
+		} else if part == models.PartJingle {
+			logger.Debug("Station-voice has no jingle, generating bulletin without it", "station_id", stationID, "voice_id", voiceID)
+			reason = "no jingle recorded"
+		}
+		if reason != "" {
 			s.alerts.Alert(ctx, notify.Event{
 				Key:     alertKey,
 				Summary: fmt.Sprintf("%s missing for station %d", title, stationID),
-				Details: fmt.Sprintf("Voice %d has no readable %s at %s: %v. The bulletin was generated without it.", voiceID, part, path, err),
+				Details: fmt.Sprintf("Voice %d: %s. The bulletin was generated without it.", voiceID, reason),
 			})
 			return ""
 		}
@@ -521,7 +526,7 @@ func (s *Service) stationVoiceFiles(ctx context.Context, stationID int64, jingle
 		return path
 	}
 
-	return usable(models.PartJingle, true), usable(models.PartIntro, jingle.IntroFile != ""), usable(models.PartOutro, jingle.OutroFile != "")
+	return usable(models.PartJingle, jingle.JingleFile), usable(models.PartIntro, jingle.IntroFile), usable(models.PartOutro, jingle.OutroFile)
 }
 
 // bedShape is how a looping or fading jingle plays under the spoken audio.

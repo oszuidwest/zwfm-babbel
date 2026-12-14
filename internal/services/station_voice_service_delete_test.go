@@ -2,14 +2,15 @@ package services
 
 import (
 	"errors"
+	"io/fs"
 	"os"
-	"path/filepath"
+	"slices"
 	"testing"
+	"testing/fstest"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
 
 func newDeleteTestService(t *testing.T, row models.StationVoice) (*StationVoiceService, *jingleAudioRepository, *jingleTxManager) {
@@ -23,32 +24,33 @@ func newDeleteTestService(t *testing.T, row models.StationVoice) (*StationVoiceS
 	}, repo, txManager
 }
 
-// An upload whose commit failed leaves its file published while the row
-// records none, so Delete removes every file of the pair and nothing else.
+// A failed upload commit can leave canonical audio that the row never recorded,
+// so Delete removes every file of the pair. A file that cannot be removed, here
+// a non-empty directory, rolls the delete back until a file is removed.
 func TestStationVoiceService_DeleteRemovesUnrecordedFiles(t *testing.T) {
 	t.Parallel()
-	service, repo, _ := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
-	for _, path := range []string{
-		utils.StationVoicePath(service.config, 1, 2, models.PartJingle),
-		utils.StationVoicePath(service.config, 1, 2, models.PartIntro),
-		utils.StationVoicePath(service.config, 1, 2, models.PartOutro),
-		utils.StationVoicePath(service.config, 4, 2, models.PartJingle),
+	jingle, intro := models.PartJingle.Filename(1, 2), models.PartIntro.Filename(1, 2)
+	outro, other := models.PartOutro.Filename(1, 2), models.PartJingle.Filename(4, 2)
+	for stuck, want := range map[string][]string{
+		jingle: {intro, jingle, outro, other},
+		intro:  {intro, other},
 	} {
-		// #nosec G703 - storage root and numeric IDs are controlled by the test.
-		if err := os.WriteFile(path, []byte("audio"), 0o600); err != nil {
+		service, repo, tx := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
+		dir := service.config.Audio.ProcessedPath
+		files := fstest.MapFS{jingle: {}, intro: {}, outro: {}, other: {}, stuck + "/keep": {}}
+		delete(files, stuck)
+		if err := os.CopyFS(dir, files); err != nil {
 			t.Fatal(err)
 		}
-	}
-
-	if err := service.Delete(t.Context(), 3); err != nil {
-		t.Fatalf("Delete() = %v", err)
-	}
-	if !repo.deleted {
-		t.Fatal("row was not deleted")
-	}
-	entries, err := os.ReadDir(service.config.Audio.ProcessedPath)
-	if err != nil || len(entries) != 1 || entries[0].Name() != models.PartJingle.Filename(4, 2) {
-		t.Fatalf("processed directory = %v, %v; want only the other station's jingle", entries, err)
+		wantRollback := stuck == jingle
+		err := service.Delete(t.Context(), 3)
+		if !repo.deleted || tx.rolledBack != wantRollback || (err != nil) != wantRollback {
+			t.Fatalf("stuck %s: Delete = %v, delete called = %v, rollback = %v; want rollback %v",
+				stuck, err, repo.deleted, tx.rolledBack, wantRollback)
+		}
+		if got, err := fs.Glob(os.DirFS(dir), "*"); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("stuck %s: files = %v, %v; want %v", stuck, got, err, want)
+		}
 	}
 }
 
@@ -72,22 +74,5 @@ func TestStationVoiceService_DeleteCommitFailureIsDatabaseError(t *testing.T) {
 	dbErr, ok := errors.AsType[*apperrors.DatabaseError](err)
 	if !ok || dbErr.Resource != "StationVoice" || dbErr.Operation != apperrors.OpDelete.String() || !errors.Is(err, cause) {
 		t.Fatalf("Delete() = %v, want a StationVoice delete database error caused by %v", err, cause)
-	}
-}
-
-func TestStationVoiceService_DeleteRollsBackWhenRemovalFails(t *testing.T) {
-	t.Parallel()
-	service, _, txManager := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
-	// A non-empty directory under the outro's name cannot be removed.
-	outro := utils.StationVoicePath(service.config, 1, 2, models.PartOutro)
-	if err := os.MkdirAll(filepath.Join(outro, "keep"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := service.Delete(t.Context(), 3); err == nil {
-		t.Fatal("Delete() = nil, want the removal failure")
-	}
-	if !txManager.rolledBack {
-		t.Fatal("transaction was not rolled back")
 	}
 }
