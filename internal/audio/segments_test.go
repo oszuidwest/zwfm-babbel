@@ -226,7 +226,7 @@ func TestService_CreateBulletinFadesAfterRealSpeech(t *testing.T) {
 func TestService_CreateBulletinLoopsFromMixPoint(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, path, seconds := renderBulletin(t, []float64{5}, repository.BulletinMix{MixPoint: 1, BedLoop: true},
-		// A 1 s sting at 1 kHz, then 1 s of 200 Hz bed.
+		// Equal-level tones: a 1 s sting at 1 kHz, then 1 s of 200 Hz bed.
 		"sine=frequency=1000:duration=1[sting];sine=frequency=200:duration=1[bed];[sting][bed]concat=n=2:v=0:a=1")
 	assertFrames(t, seconds, frames(6))
 	head := tonePeak(t, ffmpegPath, path, 1000, 0.1, 0.9)
@@ -238,10 +238,9 @@ func TestService_CreateBulletinLoopsFromMixPoint(t *testing.T) {
 		t.Fatalf("sting peaks %.1f dBTP under the speech against %.1f dBTP before it, want it played once",
 			later.TruePeak, head.TruePeak)
 	}
-	early := bedPeak(t, ffmpegPath, path, 1.2, 1.8)
-	if late := bedPeak(t, ffmpegPath, path, 4.5, 5.5); late.TruePeak < early.TruePeak-6 {
-		t.Fatalf("bed peaks %.1f dBTP at the end against %.1f dBTP early, want the loop to carry it under the whole story",
-			late.TruePeak, early.TruePeak)
+	if late := bedPeak(t, ffmpegPath, path, 4.5, 5.5); late.TruePeak < head.TruePeak-6 {
+		t.Fatalf("bed peaks %.1f dBTP at the end against %.1f dBTP for the sting, want the loop to carry it under the whole story",
+			late.TruePeak, head.TruePeak)
 	}
 }
 
