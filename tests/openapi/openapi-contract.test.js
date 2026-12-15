@@ -145,9 +145,9 @@ describe('OpenAPI Contract', () => {
           expect(response.data.code).toBe('station.duplicate');
           return response;
         }, 'POST /api/v1/stations duplicate name'),
-      trackedApiScenario('POST', '/api/v1/stations', '/stations', () => stationBody('Contract Created Station'), 'stations'),
+      trackedApiScenario('POST', '/api/v1/stations', '/stations', () => ({ name: uniqueName('Contract Created Station') }), 'stations'),
       apiScenario('GET', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`),
-      apiScenario('PUT', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`, () => stationBody('Contract Updated Station')),
+      apiScenario('PUT', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`, () => ({ name: uniqueName('Contract Updated Station') })),
       apiScenario('GET', '/api/v1/stations/{id}/format', () => `/stations/${ctx.station.id}/format`),
       scenario('PUT', '/api/v1/stations/{id}/format', async () => {
           const station = await global.helpers.createStation(global.resources, 'Contract Format Station');
@@ -176,9 +176,9 @@ describe('OpenAPI Contract', () => {
           return response;
         }),
       sparseListScenario('GET', '/api/v1/voices', '/voices', ['id', 'name']),
-      trackedApiScenario('POST', '/api/v1/voices', '/voices', () => voiceBody('Contract Created Voice'), 'voices'),
+      trackedApiScenario('POST', '/api/v1/voices', '/voices', () => ({ name: uniqueName('Contract Created Voice') }), 'voices'),
       apiScenario('GET', '/api/v1/voices/{id}', () => `/voices/${ctx.voice.id}`),
-      apiScenario('PUT', '/api/v1/voices/{id}', () => `/voices/${ctx.voice.id}`, () => voiceBody('Contract Updated Voice')),
+      apiScenario('PUT', '/api/v1/voices/{id}', () => `/voices/${ctx.voice.id}`, () => ({ name: uniqueName('Contract Updated Voice') })),
       scenario('DELETE', '/api/v1/voices/{id}', async () => {
           const voice = await global.helpers.createVoice(global.resources, 'Contract Delete Voice');
           const response = await apiCall('DELETE', '/api/v1/voices/{id}', `/voices/${voice.id}`);
@@ -674,18 +674,6 @@ async function uploadFixture(endpoint, fileFieldName) {
   } finally {
     cleanupFile(audioPath);
   }
-}
-
-function stationBody(prefix) {
-  return {
-    name: uniqueName(prefix)
-  };
-}
-
-function voiceBody(prefix) {
-  return {
-    name: uniqueName(prefix)
-  };
 }
 
 function storyBody(prefix, voiceId = null) {
