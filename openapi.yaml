@@ -210,7 +210,7 @@ info:
     - Credentials (cookies) are supported when origin is allowed
     - Cross-origin writes from a browser on an unlisted origin get a 403. Requests
       without `Origin` and `Sec-Fetch-Site`, such as those from curl, are not affected
-  version: 1.2.0
+  version: 1.3.0
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
