@@ -101,7 +101,7 @@ All 13 stories air 3 or 4 times in 12 bulletins (48 slots). The `RAND()` functio
 
 ## Bulletin File Cleanup
 
-Each bulletin WAV file uses approximately 15 MB. A background service deletes the old files automatically. The database records stay as an audit trail.
+Each bulletin WAV file uses approximately 15 MB. A background service deletes the old files automatically. The same retention period applies to finished job records. Bulletin records stay as an audit trail.
 
 - The service runs at startup and then once each day. It deletes the bulletin audio files that are older than the retention period.
 - The service always keeps the latest bulletin of each station.
