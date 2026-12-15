@@ -170,6 +170,8 @@ func TestValidateRejectsUnsafeSettings(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty database password", mutate: func(cfg *Config) { cfg.Database.Password = "" }, wantErr: "BABBEL_DB_PASSWORD is required"},
+		{name: "Zabbix server without host", mutate: func(cfg *Config) { cfg.Zabbix.Server = "zabbix.example" }, wantErr: "set both BABBEL_ZABBIX_SERVER and BABBEL_ZABBIX_HOST"},
+		{name: "Zabbix host without server", mutate: func(cfg *Config) { cfg.Zabbix.Host = "babbel" }, wantErr: "set both BABBEL_ZABBIX_SERVER and BABBEL_ZABBIX_HOST"},
 		{name: "frontend URL without scheme", mutate: func(cfg *Config) { cfg.FrontendURL = "your-frontend.com" }, wantErr: "invalid BABBEL_FRONTEND_URL"},
 		{name: "zero retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = 0 }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "negative retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = -time.Hour }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
@@ -478,23 +480,6 @@ func TestLoadDatabaseSettings(t *testing.T) {
 	}
 	if d.MigrationTimeout != 30*time.Minute {
 		t.Fatalf("migration timeout = %v, want 30m", d.MigrationTimeout)
-	}
-}
-
-func TestValidateZabbix(t *testing.T) {
-	for name, tc := range map[string]struct {
-		cfg     ZabbixConfig
-		wantErr bool
-	}{
-		"off":                 {ZabbixConfig{}, false},
-		"complete":            {ZabbixConfig{Server: "zabbix.example", Host: "babbel"}, false},
-		"server without host": {ZabbixConfig{Server: "zabbix.example"}, true},
-		"host without server": {ZabbixConfig{Host: "babbel"}, true},
-	} {
-		cfg := &Config{Zabbix: tc.cfg}
-		if err := cfg.validateZabbix(); (err != nil) != tc.wantErr {
-			t.Errorf("%s: err = %v, wantErr %v", name, err, tc.wantErr)
-		}
 	}
 }
 
