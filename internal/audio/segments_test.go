@@ -170,9 +170,9 @@ func TestLayout(t *testing.T) {
 }
 
 // renderStories renders mono 3 kHz stories of storySeconds, 0.5 s apart,
-// under a stereo bed made from the FFmpeg filter graph bedSource and placed
-// by bed, which anchors on all stories, and returns the FFmpeg path, the
-// bulletin path and its length.
+// under a stereo bed from the FFmpeg filter graph bedSource, placed by bed,
+// which anchors on all stories. It returns the FFmpeg path, the bulletin path
+// and the bulletin's length.
 func renderStories(t *testing.T, storySeconds []float64, bed Bed, bedSource string) (string, string, float64) {
 	t.Helper()
 	svc, ffmpegPath := newFFmpegService(t)
@@ -180,8 +180,8 @@ func renderStories(t *testing.T, storySeconds []float64, bed Bed, bedSource stri
 	var plan Plan
 	for i, seconds := range storySeconds {
 		path := filepath.Join(dir, fmt.Sprintf("story_%d.wav", i))
-		runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=3000:duration=%g", seconds),
-			"-ar", "48000", "-ac", "1", "-y", path)
+		runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=3000:sample_rate=48000:duration=%g", seconds),
+			"-ac", "1", "-y", path)
 		plan.Blocks = append(plan.Blocks, Block{Path: path, Offset: min(float64(i), 1) * 0.5})
 	}
 	bed.Path, bed.Last = filepath.Join(dir, "bed.wav"), len(storySeconds)-1
@@ -201,17 +201,15 @@ func renderStories(t *testing.T, storySeconds []float64, bed Bed, bedSource stri
 	if err != nil {
 		t.Fatalf("Duration: %v", err)
 	}
-	// ffprobe prints six decimals, so they agree to within one sample.
-	if math.Abs(seconds-probed) > 1.0/bulletinSampleRate {
-		t.Fatalf("CreateBulletin returned %.6f s, the file is %.6f s", seconds, probed)
-	}
+	// ffprobe prints six decimals, enough to tell 48 kHz frames apart.
+	assertFrames(t, seconds, frames(probed))
 	return ffmpegPath, outputPath, seconds
 }
 
-func assertSeconds(t *testing.T, got, want float64) {
+func assertFrames(t *testing.T, seconds float64, want int64) {
 	t.Helper()
-	if math.Abs(got-want) > 0.05 {
-		t.Fatalf("bulletin is %.3f s, want %.3f s", got, want)
+	if got := frames(seconds); got != want {
+		t.Fatalf("bulletin is %d frames, want %d", got, want)
 	}
 }
 
@@ -238,14 +236,18 @@ func assertQuiet(t *testing.T, ffmpegPath, path string, frequency int, start, en
 	}
 }
 
-// Without a loop, the fade is shortened to the bed that is left.
+// Without a loop, the fade is shortened to the bed that is left. The
+// full-scale bed needs the halved mix or dynamic loudnorm, and its
+// opposite-polarity channels cancel if the bed is downmixed.
 func TestService_CreateBulletinFadeWithoutLoopUsesTheRestOfTheBed(t *testing.T) {
 	t.Parallel()
-	ffmpegPath, path, seconds := renderStories(t, []float64{4},
-		Bed{LeadIn: 1, End: models.BedEndFade, FadeSeconds: 5}, "sine=frequency=200:duration=8")
-	assertSeconds(t, seconds, 8)
-	if peak := bedPeak(t, ffmpegPath, path, 5.5, 6.5); peak.silent() {
-		t.Fatal("bed is silent in the tail, want it to fade out over the rest of the bed")
+	ffmpegPath, path, seconds := renderStories(t, []float64{4}, Bed{LeadIn: 1, End: models.BedEndFade, FadeSeconds: 5},
+		"sine=frequency=3400:duration=8,volume=18dB,pan=stereo|c0=c0|c1=-1*c0")
+	assertFrames(t, seconds, frames(8))
+	tail := tonePeak(t, ffmpegPath, path, 3400, 5.5, 6.5)
+	end := tonePeak(t, ffmpegPath, path, 3400, 7.8, 8)
+	if tail.silent() || end.TruePeak > tail.TruePeak-15 {
+		t.Fatalf("bed peaks %.1f dBTP in the tail and %.1f dBTP at the end, want it faded", tail.TruePeak, end.TruePeak)
 	}
 }
 
@@ -256,11 +258,12 @@ func TestService_CreateBulletinFadesAfterRealSpeech(t *testing.T) {
 	ffmpegPath, path, seconds := renderStories(t, []float64{2},
 		Bed{LeadIn: 1, End: models.BedEndFade, FadeSeconds: 2, Loop: true, LoopStart: new(1.0), LoopEnd: new(1.5)},
 		"sine=frequency=200:duration=1.5")
-	assertSeconds(t, seconds, 5)
+	assertFrames(t, seconds, frames(5))
 	during := bedPeak(t, ffmpegPath, path, 2, 2.9)
 	tail := bedPeak(t, ffmpegPath, path, 3.1, 3.5)
-	if during.silent() || tail.silent() {
-		t.Fatalf("bed peaks %.1f dBTP under the story and %.1f dBTP in the tail, want it audible in both",
+	// At 3.1 s the two-second linear fade is only 0.1 s in.
+	if during.silent() || tail.TruePeak < during.TruePeak-3 {
+		t.Fatalf("bed peaks %.1f dBTP under the story and %.1f dBTP at the start of the fade",
 			during.TruePeak, tail.TruePeak)
 	}
 	assertQuiet(t, ffmpegPath, path, 200, 4.95, 5, tail)
@@ -272,18 +275,17 @@ func TestService_CreateBulletinCutLoopsFromLoopStart(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, path, seconds := renderStories(t, []float64{5},
 		Bed{LeadIn: 1, End: models.BedEndCut, Loop: true, LoopStart: new(1.0), LoopEnd: new(2.0)},
-		// A 1 s sting at 1 kHz, then 1 s of 200 Hz bed.
+		// Equal-level tones: a 1 s sting at 1 kHz, then 1 s of 200 Hz bed.
 		"sine=frequency=1000:duration=1[sting];sine=frequency=200:duration=1[bed];[sting][bed]concat=n=2:v=0:a=1")
-	assertSeconds(t, seconds, 6)
+	assertFrames(t, seconds, frames(6))
 	head := tonePeak(t, ffmpegPath, path, 1000, 0.1, 0.9)
 	if head.silent() {
 		t.Fatal("sting is silent before the loop start")
 	}
 	assertQuiet(t, ffmpegPath, path, 1000, 2, 5.5, head)
-	early := bedPeak(t, ffmpegPath, path, 1.2, 1.8)
-	if late := bedPeak(t, ffmpegPath, path, 4.5, 5.5); late.TruePeak < early.TruePeak-6 {
-		t.Fatalf("bed peaks %.1f dBTP at the end against %.1f dBTP early, want the loop to carry it under the whole story",
-			late.TruePeak, early.TruePeak)
+	if late := bedPeak(t, ffmpegPath, path, 4.5, 5.5); late.TruePeak < head.TruePeak-6 {
+		t.Fatalf("bed peaks %.1f dBTP at the end against %.1f dBTP for the sting, want the loop to carry it under the whole story",
+			late.TruePeak, head.TruePeak)
 	}
 }
 
@@ -295,7 +297,7 @@ func TestService_CreateBulletinBacktimesTheEnding(t *testing.T) {
 		Bed{LeadIn: 1, End: models.BedEndBacktime, Loop: true, LoopStart: new(1.0), LoopEnd: new(2.0)},
 		// A 1 s 1 kHz head, a 1 s 200 Hz loop and a 1 s 600 Hz ending.
 		"sine=f=1000:d=1[head];sine=f=200:d=1[loop];sine=f=600:d=1[end];[head][loop][end]concat=n=3:v=0:a=1")
-	assertSeconds(t, seconds, 5)
+	assertFrames(t, seconds, frames(5))
 	head := tonePeak(t, ffmpegPath, path, 1000, 0.1, 0.9)
 	ending := tonePeak(t, ffmpegPath, path, 600, 4.1, 4.9)
 	loop := bedPeak(t, ffmpegPath, path, 2.1, 3.9)
@@ -310,32 +312,33 @@ func TestService_CreateBulletinBacktimesTheEnding(t *testing.T) {
 // keeps its level when a one-shot bed ends under it.
 func TestService_CreateBulletinPlacesSpeech(t *testing.T) {
 	t.Parallel()
-	ffmpegPath, path, seconds := renderStories(t, []float64{2, 2}, Bed{LeadIn: 1, End: models.BedEndCut}, "sine=frequency=200:duration=2.5")
-	assertSeconds(t, seconds, 5.5)
-	under := tonePeak(t, ffmpegPath, path, 3000, 1.5, 2.3).TruePeak
-	after := tonePeak(t, ffmpegPath, path, 3000, 3.7, 5.3).TruePeak
-	if math.IsInf(under, -1) {
+	ffmpegPath, path, seconds := renderStories(t, []float64{2.0005, 2}, Bed{LeadIn: 1, End: models.BedEndCut}, "sine=frequency=200:duration=2.5")
+	assertFrames(t, seconds, frames(5.5005))
+	under := tonePeak(t, ffmpegPath, path, 3000, 1.5, 2.3)
+	after := tonePeak(t, ffmpegPath, path, 3000, 3.7, 5.3)
+	if under.silent() {
 		t.Fatal("speech is silent under the bed")
 	}
 	for _, quiet := range [][2]float64{{0.1, 0.9}, {3.1, 3.4}} {
-		if peak := tonePeak(t, ffmpegPath, path, 3000, quiet[0], quiet[1]).TruePeak; peak > under-30 {
+		if peak := tonePeak(t, ffmpegPath, path, 3000, quiet[0], quiet[1]).TruePeak; peak > under.TruePeak-30 {
 			t.Errorf("speech peaks %.1f dBTP between %g s and %g s, want silence before the lead-in ends and in the pause", peak, quiet[0], quiet[1])
 		}
 	}
-	if math.Abs(after-under) > 0.5 {
-		t.Fatalf("speech peaks %.1f dBTP under the bed and %.1f dBTP after it, want the same level", under, after)
+	if math.Abs(after.TruePeak-under.TruePeak) > 0.5 {
+		t.Fatalf("speech peaks %.1f dBTP under the bed and %.1f dBTP after it, want the same level", under.TruePeak, after.TruePeak)
 	}
 }
 
 // A bulletin plays the files pinned before measuring, even when an upload
-// replaces a story or a removal deletes the bed before it renders.
+// replaces a story or a removal deletes the bed after pinning.
 func TestService_CreateBulletinPlaysPinnedFiles(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
 	storage, dir := t.TempDir(), t.TempDir()
 	storyPath, bedPath := filepath.Join(storage, "story.wav"), filepath.Join(storage, "bed.wav")
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=2", "-ar", "48000", "-ac", "1", "-y", storyPath)
-	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=4", "-ar", "48000", "-ac", "2", "-y", bedPath)
+	// The bed's silent tail isolates the story tone and must stop with the story.
+	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=1,apad=pad_dur=3", "-ar", "48000", "-ac", "2", "-y", bedPath)
 	pinnedStory, err := Pin(dir, storyPath)
 	if err != nil {
 		t.Fatal(err)
@@ -362,7 +365,10 @@ func TestService_CreateBulletinPlaysPinnedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateBulletin: %v", err)
 	}
-	assertSeconds(t, seconds, 3)
+	assertFrames(t, seconds, frames(3))
+	if level := measureLoudness(t, ffmpegPath, outputPath).Integrated; math.Abs(level+16) > 0.5 {
+		t.Errorf("pinned bulletin measures %.2f LUFS, want -16 LUFS from both passes on the pinned files", level)
+	}
 	pinned := tonePeak(t, ffmpegPath, outputPath, 1000, 1.1, 2.9)
 	if pinned.silent() {
 		t.Fatal("the pinned story is silent")
@@ -373,15 +379,8 @@ func TestService_CreateBulletinPlaysPinnedFiles(t *testing.T) {
 	}
 }
 
-// A full-scale bed still leaves loudnorm a mix below 0 LUFS to measure.
-func TestService_CreateBulletinTakesFullScaleBed(t *testing.T) {
-	t.Parallel()
-	_, _, seconds := renderStories(t, []float64{3}, Bed{LeadIn: 1, End: models.BedEndCut}, "sine=frequency=3400:duration=6,volume=18dB")
-	assertSeconds(t, seconds, 4)
-}
-
-// A stereo sound block overlapping speech plays only from its start to its
-// end, and both keep their solo levels where they overlap.
+// Speech and an overlapping stereo sound block are silent before their start
+// and after their file ends, and keep their solo levels where they overlap.
 func TestService_CreateBulletinOverlapsASoundBlock(t *testing.T) {
 	t.Parallel()
 	svc, ffmpeg := newFFmpegService(t)
@@ -396,7 +395,7 @@ func TestService_CreateBulletinOverlapsASoundBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSeconds(t, seconds, 3)
+	assertFrames(t, seconds, frames(3))
 	for _, marker := range []struct {
 		hz                  int
 		soloStart, offStart float64
