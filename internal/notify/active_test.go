@@ -45,15 +45,12 @@ func TestActiveAlertsWithoutEmail(t *testing.T) {
 		t.Fatalf("after recovery: active = %q, want %q", got, want)
 	}
 
-	// Below the threshold of a new window an occurrence keeps the active
-	// summary; meeting the threshold again takes the latest.
-	old := threshold.Summary
+	// An active condition takes the latest summary, also below the threshold
+	// of a new window.
 	threshold.Summary = "Invalid radio automation keys again"
-	for _, want := range []string{old, old, threshold.Summary} {
-		svc.Alert(t.Context(), threshold)
-		if got := svc.ActiveAlerts()[1].Summary; got != want {
-			t.Fatalf("summary = %q, want %q", got, want)
-		}
+	svc.Alert(t.Context(), threshold)
+	if got := svc.ActiveAlerts()[1].Summary; got != threshold.Summary {
+		t.Fatalf("summary = %q, want the latest", got)
 	}
 }
 

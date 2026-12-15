@@ -15,7 +15,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
-	"github.com/oszuidwest/zwfm-babbel/internal/scheduler"
 	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/tts"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
@@ -131,7 +130,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		PronunciationRulesSvc: pronunciationRulesSvc,
 		TTSEnabled:            ttsSvc != nil,
 	})
-	automationHandler := handlers.NewAutomationHandler(bulletinSvc, stationSvc, cfg, alerts)
+	automationHandler := handlers.NewAutomationHandler(bulletinSvc, stationSvc, cfg)
 
 	authService, err := auth.NewService(buildAuthConfig(cfg), db)
 	if err != nil {
@@ -381,13 +380,17 @@ func registerPronunciationRulesRoutes(protected *gin.RouterGroup, deps *routerDe
 	)
 }
 
-// registerHealthRoute serves the database check and the number of active
-// alerts. Only the periodic health service counts a failed ping as an alert.
+// registerHealthRoute serves a database ping and the number of active alerts.
+// Only the periodic health service counts a failed ping as an alert.
 func registerHealthRoute(r *gin.Engine, db *gorm.DB, alerts *notify.Service) {
 	r.GET("/health", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 		defer cancel()
-		if err := scheduler.CheckDatabase(ctx, db, notify.Discard); err != nil {
+		sqlDB, err := db.DB()
+		if err == nil {
+			err = sqlDB.PingContext(ctx)
+		}
+		if err != nil {
 			utils.ProblemExtended(
 				c,
 				http.StatusServiceUnavailable,

@@ -34,7 +34,7 @@ func TestAutomationQueryFailuresUseSharedErrorHandling(t *testing.T) {
 				db := failingAutomationQueryDB(t, cause)
 				alerts := &automationAlertRecorder{}
 				h := NewAutomationHandler(services.NewBulletinService(services.BulletinServiceDeps{BulletinRepo: repository.NewBulletinRepository(db), Alerts: alerts}),
-					services.NewStationService(repository.NewStationRepository(db)), &config.Config{Automation: config.AutomationConfig{Key: "expected"}}, nil)
+					services.NewStationService(repository.NewStationRepository(db)), &config.Config{Automation: config.AutomationConfig{Key: "expected"}})
 				c, rec := newProblemContext(t)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
@@ -104,7 +104,7 @@ func TestAutomationCanceledLockWaitIsNotServerFailure(t *testing.T) {
 	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	h := NewAutomationHandler(svc, nil, &config.Config{Automation: config.AutomationConfig{GenerationTimeout: time.Minute}}, nil)
+	h := NewAutomationHandler(svc, nil, &config.Config{Automation: config.AutomationConfig{GenerationTimeout: time.Minute}})
 	c, rec := newProblemContext(t)
 	c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/public/stations/7/bulletin.wav", nil)
 	h.getOrGenerateBulletin(c, &bulletinRequest{stationID: 7}, 0)

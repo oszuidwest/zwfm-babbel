@@ -51,10 +51,9 @@ func (a *automationAlertRecorder) Resolve(_ context.Context, key, _, _ string) {
 func TestAutomationHandlerInvalidKeyLogsWarning(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logs := testutil.CaptureLogs(t, slog.LevelDebug)
-	alerts := &automationAlertRecorder{}
 	handler := NewAutomationHandler(nil, nil, &config.Config{
 		Automation: config.AutomationConfig{Key: "expected"},
-	}, alerts)
+	})
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/public/stations/1/bulletin.wav?key=wrong&max_age=0", nil)
@@ -63,9 +62,9 @@ func TestAutomationHandlerInvalidKeyLogsWarning(t *testing.T) {
 		t.Fatalf("request = %+v, want nil", request)
 	}
 	var record map[string]any
-	if recorder.Code != http.StatusUnauthorized || len(alerts.events) != 0 ||
+	if recorder.Code != http.StatusUnauthorized ||
 		json.Unmarshal(logs.Bytes(), &record) != nil || record["level"] != "WARN" || strings.Contains(logs.String(), "wrong") {
-		t.Fatalf("status = %d, alerts = %+v, logs = %s; want 401, no alert and one WARN record without the key", recorder.Code, alerts.events, logs)
+		t.Fatalf("status = %d, logs = %s; want 401 and one WARN record without the key", recorder.Code, logs)
 	}
 }
 
@@ -80,7 +79,8 @@ func newBulletinFileHandler(t *testing.T, alerts notify.Alerter) *AutomationHand
 	if err := os.WriteFile(filepath.Join(dir, "bulletin.wav"), []byte("audio"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return NewAutomationHandler(nil, nil, &config.Config{Audio: config.AudioConfig{OutputPath: dir}}, alerts)
+	return NewAutomationHandler(services.NewBulletinService(services.BulletinServiceDeps{Alerts: alerts}), nil,
+		&config.Config{Audio: config.AudioConfig{OutputPath: dir}})
 }
 
 // A broken transfer logs an error, raises no alert and resolves nothing.
@@ -105,7 +105,7 @@ func TestAutomationLockWaitTimeout(t *testing.T) {
 	defer release()
 	handler := NewAutomationHandler(svc, nil, &config.Config{
 		Automation: config.AutomationConfig{GenerationTimeout: 20 * time.Millisecond},
-	}, nil)
+	})
 	c, rec := newProblemContext(t)
 	if _, _, ok := handler.getOrGenerateBulletin(c, &bulletinRequest{stationID: 7}, 0); ok {
 		t.Fatal("generation succeeded while lock was held")

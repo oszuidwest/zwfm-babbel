@@ -9,22 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 )
-
-type schedulerAlertRecorder struct {
-	events   []notify.Event
-	resolved []string
-}
-
-func (a *schedulerAlertRecorder) Alert(_ context.Context, event notify.Event) {
-	a.events = append(a.events, event)
-}
-
-func (a *schedulerAlertRecorder) Resolve(_ context.Context, key, _, _ string) {
-	a.resolved = append(a.resolved, key)
-}
 
 // errorRecords counts the ERROR records in logs.
 func errorRecords(logs *bytes.Buffer) int {

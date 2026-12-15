@@ -24,7 +24,6 @@ func TestAlertLogRecordsTransitions(t *testing.T) {
 	svc.Alert(t.Context(), Event{Key: "tts", Summary: "ElevenLabs credentials are invalid or expired"})
 	svc.Alert(t.Context(), Event{Key: "tts", Summary: "ElevenLabs credentials are invalid or expired"})
 	svc.Resolve(t.Context(), "tts", "ElevenLabs TTS recovered", "")
-	svc.Close() // writes what is still queued
 
 	data, err := os.ReadFile(path) //nolint:gosec // Test temp file.
 	if err != nil {

@@ -127,7 +127,7 @@ func TestEngineRejectsMalformedQuery(t *testing.T) {
 	}
 	gin.SetMode(gin.TestMode)
 	router := setupEngine(cfg, authService)
-	registerPublicRoutes(router, &routerDeps{automationHandler: handlers.NewAutomationHandler(nil, nil, cfg, nil)})
+	registerPublicRoutes(router, &routerDeps{automationHandler: handlers.NewAutomationHandler(nil, nil, cfg)})
 	router.Any("/probe", func(c *gin.Context) {
 		c.String(http.StatusOK, "reached")
 	})

@@ -361,7 +361,6 @@ func TestServiceFlappingAlertCancelsQueuedRecovery(t *testing.T) {
 	}
 
 	// The alert log records every transition, also the flap the e-mail hides.
-	svc.Close()
 	data, err := os.ReadFile(svc.logPath)
 	if err != nil {
 		t.Fatal(err)

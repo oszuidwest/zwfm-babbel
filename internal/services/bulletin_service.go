@@ -101,17 +101,8 @@ func (s *BulletinService) create(
 	ctx context.Context,
 	stationID int64,
 	finalize func(context.Context, int64) error,
-) (int64, error) {
-	id, err := s.build(ctx, stationID, finalize)
-	s.ReportOutcome(ctx, stationID, err)
-	return id, err
-}
-
-func (s *BulletinService) build(
-	ctx context.Context,
-	stationID int64,
-	finalize func(context.Context, int64) error,
-) (int64, error) {
+) (id int64, err error) {
+	defer func() { s.ReportOutcome(ctx, stationID, err) }()
 	station, err := s.stationRepo.GetByID(ctx, stationID)
 	if err != nil {
 		return 0, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
@@ -265,30 +256,35 @@ func (s *BulletinService) saveBulletinToDatabase(
 	return bulletinID, nil
 }
 
-// BulletinAlertKey is the alert of a station whose bulletin request ended
+// bulletinAlertKey is the alert of a station whose bulletin request ended
 // without a bulletin: no stories, a failed database or audio step, or a
 // bulletin file that cannot be served. A stored or served bulletin resolves it.
-func BulletinAlertKey(stationID int64) string {
+func bulletinAlertKey(stationID int64) string {
 	return fmt.Sprintf("bulletin:station:%d", stationID)
 }
 
-// ResolveBulletinAlert ends the station's bulletin alert.
-func ResolveBulletinAlert(ctx context.Context, alerts notify.Alerter, stationID int64) {
-	alerts.Resolve(ctx, BulletinAlertKey(stationID), fmt.Sprintf("Bulletins recovered for station %d", stationID),
-		"A bulletin was stored or served successfully again.")
+// ReportUnservable raises the station's bulletin alert for a bulletin file
+// that cannot be opened or read.
+func (s *BulletinService) ReportUnservable(ctx context.Context, stationID, bulletinID int64, path string, err error) {
+	s.alerts.Alert(ctx, notify.Event{
+		Key: bulletinAlertKey(stationID), Summary: fmt.Sprintf("Bulletin file is unavailable for station %d", stationID),
+		Details: fmt.Sprintf("Bulletin %d for station %d could not be served from %s: %v", bulletinID, stationID, path, err),
+	})
 }
 
 // ReportOutcome reports how a request for a station's bulletin ended: a
-// stored bulletin resolves the station's bulletin alert, a database or audio
-// failure raises it. A client error such as an unknown station does neither.
+// stored or served bulletin resolves the station's bulletin alert, a database
+// or audio failure raises it. A client error such as an unknown station does
+// neither.
 func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, err error) {
 	if err == nil {
-		ResolveBulletinAlert(ctx, s.alerts, stationID)
+		s.alerts.Resolve(ctx, bulletinAlertKey(stationID), fmt.Sprintf("Bulletins recovered for station %d", stationID),
+			"A bulletin was stored or served successfully again.")
 		return
 	}
 	if _, ok := errors.AsType[*apperrors.NoStoriesError](err); ok {
 		s.alerts.Alert(ctx, notify.Event{
-			Key:     BulletinAlertKey(stationID),
+			Key:     bulletinAlertKey(stationID),
 			Summary: fmt.Sprintf("No stories available for station %d", stationID),
 			Details: "No eligible stories are available, so no on-air bulletin can be generated for this station.",
 		})
@@ -310,7 +306,7 @@ func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, er
 		details += ": " + cause.Error()
 	}
 	s.alerts.Alert(ctx, notify.Event{
-		Key:     BulletinAlertKey(stationID),
+		Key:     bulletinAlertKey(stationID),
 		Summary: fmt.Sprintf("Bulletin generation failed for station %d", stationID), Details: details,
 	}) // Immediate: an hourly station cannot reach a short-window threshold.
 }

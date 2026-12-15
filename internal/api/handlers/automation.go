@@ -15,7 +15,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -26,16 +25,14 @@ type AutomationHandler struct {
 	bulletinSvc *services.BulletinService
 	stationSvc  *services.StationService
 	config      *config.Config
-	alerts      notify.Alerter
 }
 
 // NewAutomationHandler creates a public automation endpoint handler.
-func NewAutomationHandler(bulletinSvc *services.BulletinService, stationSvc *services.StationService, cfg *config.Config, alerts notify.Alerter) *AutomationHandler {
+func NewAutomationHandler(bulletinSvc *services.BulletinService, stationSvc *services.StationService, cfg *config.Config) *AutomationHandler {
 	return &AutomationHandler{
 		bulletinSvc: bulletinSvc,
 		stationSvc:  stationSvc,
 		config:      cfg,
-		alerts:      notify.OrDiscard(alerts),
 	}
 }
 
@@ -216,25 +213,18 @@ func (h *AutomationHandler) serveBulletinAudio(c *gin.Context, audioFile string,
 			return
 		}
 		if errors.Is(err, errAudioRead) {
-			h.alertUnavailable(c, filePath, bulletinID, stationID, err)
+			h.bulletinSvc.ReportUnservable(c.Request.Context(), stationID, bulletinID, filePath, err)
 		}
 		logger.Error("Automation: failed to deliver bulletin audio", "station_id", stationID, "bulletin_id", bulletinID, "error", err)
 		return
 	}
 	if c.Writer.Status() == http.StatusOK || c.Writer.Status() == http.StatusPartialContent {
-		services.ResolveBulletinAlert(c.Request.Context(), h.alerts, stationID)
+		h.bulletinSvc.ReportOutcome(c.Request.Context(), stationID, nil)
 	}
 }
 
-func (h *AutomationHandler) alertUnavailable(c *gin.Context, path string, bulletinID, stationID int64, err error) {
-	h.alerts.Alert(c.Request.Context(), notify.Event{
-		Key: services.BulletinAlertKey(stationID), Summary: fmt.Sprintf("Bulletin file is unavailable for station %d", stationID),
-		Details: fmt.Sprintf("Bulletin %d for station %d could not be served from %s: %v", bulletinID, stationID, path, err),
-	})
-}
-
 func (h *AutomationHandler) audioAccessFailure(c *gin.Context, path string, bulletinID, stationID int64, err error) {
-	h.alertUnavailable(c, path, bulletinID, stationID, err)
+	h.bulletinSvc.ReportUnservable(c.Request.Context(), stationID, bulletinID, path, err)
 	logger.Error("Automation: failed to access audio file", "path", path, "bulletin_id", bulletinID, "station_id", stationID, "error", err)
 	if errors.Is(err, os.ErrNotExist) {
 		utils.ProblemNotFound(c, "Audio file")

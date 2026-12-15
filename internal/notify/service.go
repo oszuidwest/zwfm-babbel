@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	graphmail "github.com/oszuidwest/zw-graphmail"
@@ -104,9 +103,6 @@ type Service struct {
 
 	stateMu sync.Mutex
 	states  map[string]*alertState
-	logged  [][]byte // alert log lines not yet written, guarded by stateMu
-	logMu   sync.Mutex
-	logNew  atomic.Bool // logged has lines no writer has been started for
 
 	workMu   sync.Mutex
 	work     sync.WaitGroup
@@ -163,7 +159,6 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 	}
 
 	now := s.now()
-	defer s.writeLogLater() // after the unlock
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	s.pruneStates(now)
@@ -181,9 +176,7 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 	}
 	state.count++
 	threshold := event.threshold()
-	// Only an occurrence that meets its own policy renames an active alert:
-	// one ElevenLabs 429 must not rename an active credentials alert.
-	if state.count >= threshold {
+	if state.count >= threshold || state.summary != "" {
 		if state.summary == "" {
 			s.record(now, "alert", event.Key, event.Summary)
 		}
@@ -212,7 +205,6 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 // untouched so the next occurrence retries immediately. A recovery queued
 // while the alert was in flight is sent only when the alert was delivered.
 func (s *Service) finishAlertSend(key string, sentAt time.Time, sendErr error) {
-	defer s.writeLogLater() // after the unlock
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	state := s.states[key]
@@ -251,7 +243,6 @@ func (s *Service) Resolve(ctx context.Context, key, summary, details string) {
 		return
 	}
 
-	defer s.writeLogLater() // after the unlock
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	state := s.states[key]
@@ -287,7 +278,6 @@ func (s *Service) Close() {
 	s.isClosed = true
 	s.workMu.Unlock()
 	s.work.Wait()
-	s.writeLog()
 }
 
 // sendAsync queues a bounded background delivery that survives request
@@ -341,14 +331,13 @@ func (s *Service) sendAsync(parent context.Context, key, subject, body string, o
 // trackDelivery keeps mailAlertKey active from a failed alert e-mail until
 // the next one that is sent.
 func (s *Service) trackDelivery(err error) {
-	defer s.writeLogLater() // after the unlock
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	now := s.now()
 	switch state := s.states[mailAlertKey]; {
 	case err != nil && state == nil:
 		const summary = "Alert e-mails cannot be sent"
-		s.states[mailAlertKey] = &alertState{windowStarted: now, count: 1, summary: summary}
+		s.states[mailAlertKey] = &alertState{summary: summary}
 		s.record(now, "alert", mailAlertKey, summary)
 	case err == nil && state != nil:
 		delete(s.states, mailAlertKey)

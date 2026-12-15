@@ -10,33 +10,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// DatabaseAlertKey is the alert of a database that does not answer a ping.
-const DatabaseAlertKey = "database"
-
-// CheckDatabase pings the database and maintains the DatabaseAlertKey alert.
-// The /health endpoint passes notify.Discard, so only the periodic health
-// service counts toward the alert. A ping abandoned because the caller
-// cancelled ctx says nothing about the database and is not counted.
-func CheckDatabase(ctx context.Context, db *gorm.DB, alerts notify.Alerter) error {
-	alerts = notify.OrDiscard(alerts)
-	sqlDB, err := db.DB()
-	if err == nil {
-		err = sqlDB.PingContext(ctx)
-	}
-	if err != nil {
-		if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
-			return err
-		}
-		logger.Error("Database health check failed", "error", err)
-		alerts.Alert(ctx, notify.Event{
-			Key: DatabaseAlertKey, Summary: "Database connection repeatedly fails", Details: err.Error(),
-			RequiresThreshold: true,
-		})
-		return err
-	}
-	alerts.Resolve(ctx, DatabaseAlertKey, "Database connection recovered", "Database ping succeeds again.")
-	return nil
-}
+// databaseAlertKey is the alert of a database that does not answer a ping.
+const databaseAlertKey = "database"
 
 // DatabaseHealthService detects connection loss independently of HTTP traffic.
 type DatabaseHealthService struct {
@@ -59,10 +34,26 @@ func (s *DatabaseHealthService) Start() { s.runner.Start() }
 // Stop gracefully shuts down the health monitor.
 func (s *DatabaseHealthService) Stop() { s.runner.Stop() }
 
-// check delegates database-specific alerting without raising a duplicate runner alert.
+// check pings the database and maintains the databaseAlertKey alert. It logs
+// a failure itself and returns nil, so the runner does not log it again. A
+// ping abandoned because ctx was cancelled says nothing about the database
+// and is not counted.
 func (s *DatabaseHealthService) check(ctx context.Context) error {
-	// CheckDatabase logs and alerts itself; return nil so the runner does not
-	// log the failure again.
-	_ = CheckDatabase(ctx, s.db, s.alerts)
+	sqlDB, err := s.db.DB()
+	if err == nil {
+		err = sqlDB.PingContext(ctx)
+	}
+	if err != nil {
+		if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
+			return nil
+		}
+		logger.Error("Database health check failed", "error", err)
+		s.alerts.Alert(ctx, notify.Event{
+			Key: databaseAlertKey, Summary: "Database connection repeatedly fails", Details: err.Error(),
+			RequiresThreshold: true,
+		})
+		return nil
+	}
+	s.alerts.Resolve(ctx, databaseAlertKey, "Database connection recovered", "Database ping succeeds again.")
 	return nil
 }
