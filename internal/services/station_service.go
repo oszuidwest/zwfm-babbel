@@ -174,8 +174,8 @@ func (s *StationService) SetFormat(ctx context.Context, id int64, format *models
 // must be of the kind the reference plays.
 func checkFormatAssets(
 	format *models.Format, prefix string, station map[string]models.AssetKind, voices []repository.StationVoiceSlots,
-) []models.FieldIssue {
-	var issues []models.FieldIssue
+) []apperrors.FieldError {
+	var issues []apperrors.FieldError
 	check := func(field string, scope models.AssetScope, slot string, kind models.AssetKind, required bool) {
 		owners := []repository.StationVoiceSlots{{VoiceName: "", Kinds: station}}
 		if scope == models.AssetScopeStationVoice {
@@ -189,10 +189,10 @@ func checkFormatAssets(
 			got, ok := owner.Kinds[slot]
 			switch {
 			case !ok && required:
-				issues = append(issues, models.FieldIssue{Field: prefix + field, Code: apperrors.CodeNotFound,
+				issues = append(issues, apperrors.FieldError{Field: prefix + field, Code: apperrors.CodeNotFound,
 					Message: fmt.Sprintf("%s has no %q asset", name, slot)})
 			case ok && got != kind:
-				issues = append(issues, models.FieldIssue{Field: prefix + field, Code: apperrors.CodeInvalidChoice,
+				issues = append(issues, apperrors.FieldError{Field: prefix + field, Code: apperrors.CodeInvalidChoice,
 					Message: fmt.Sprintf("%s has %s audio in %q, this reference plays %s", name, got, slot, kind)})
 			}
 		}
@@ -213,7 +213,7 @@ func checkFormatAssets(
 func checkFormat(
 	format *models.Format, prefix string, station map[string]models.AssetKind, voices []repository.StationVoiceSlots,
 ) error {
-	issues := format.Validate(prefix)
+	issues := validateFormat(format, prefix)
 	if len(issues) == 0 {
 		issues = checkFormatAssets(format, prefix, station, voices)
 	}

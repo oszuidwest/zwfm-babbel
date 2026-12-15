@@ -1,10 +1,12 @@
-package models
+package services
 
 import (
 	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 )
 
 // validFormat is the example format of the contract: opener, intro, two
@@ -24,69 +26,69 @@ const validFormat = `{
     "lead_in": {"cue": "mix_point"}, "gain": 0, "loop": true, "end": "fade", "fade_seconds": null}
 }`
 
-func TestFormatValidate(t *testing.T) {
+func TestValidateFormat(t *testing.T) {
 	tests := []struct {
 		name   string
-		edit   func(f *Format)
+		edit   func(f *models.Format)
 		prefix string
 		want   []string // field:code
 	}{
 		{name: "valid"},
-		{name: "dry with only stories", edit: func(f *Format) {
-			f.Elements, f.Bed = []FormatElement{{ID: "s1", Type: ElementStory}}, nil
+		{name: "dry with only stories", edit: func(f *models.Format) {
+			f.Elements, f.Bed = []models.FormatElement{{ID: "s1", Type: models.ElementStory}}, nil
 		}},
-		{name: "version", edit: func(f *Format) { f.Version = 2 }, want: []string{"version:invalid_choice"}},
-		{name: "no story block", edit: func(f *Format) {
-			f.Elements, f.Bed = []FormatElement{{ID: "g", Type: ElementGap, Duration: new(1.0)}}, nil
+		{name: "version", edit: func(f *models.Format) { f.Version = 2 }, want: []string{"version:invalid_choice"}},
+		{name: "no story block", edit: func(f *models.Format) {
+			f.Elements, f.Bed = []models.FormatElement{{ID: "g", Type: models.ElementGap, Duration: new(1.0)}}, nil
 		}, want: []string{"elements:required"}},
-		{name: "too many elements", edit: func(f *Format) {
-			for range MaxFormatElements {
-				f.Elements = append(f.Elements, FormatElement{ID: "g", Type: ElementGap, Duration: new(1.0)})
+		{name: "too many elements", edit: func(f *models.Format) {
+			for range models.MaxFormatElements {
+				f.Elements = append(f.Elements, models.FormatElement{ID: "g", Type: models.ElementGap, Duration: new(1.0)})
 			}
 		}, want: []string{"elements:too_long"}},
-		{name: "too many story blocks", edit: func(f *Format) {
-			for i := range MaxFormatStoryBlocks {
-				f.Elements = append(f.Elements, FormatElement{ID: fmt.Sprintf("x%d", i), Type: ElementStory})
+		{name: "too many story blocks", edit: func(f *models.Format) {
+			for i := range models.MaxFormatStoryBlocks {
+				f.Elements = append(f.Elements, models.FormatElement{ID: fmt.Sprintf("x%d", i), Type: models.ElementStory})
 			}
 		}, want: []string{"elements:too_long"}},
-		{name: "id pattern and duplicate", edit: func(f *Format) {
+		{name: "id pattern and duplicate", edit: func(f *models.Format) {
 			f.Elements[2].ID, f.Elements[4].ID = "S1", "opener"
 		}, want: []string{"elements[2].id:invalid_format", "elements[4].id:duplicate"}},
-		{name: "type", edit: func(f *Format) { f.Elements[5].Type = "weather" },
+		{name: "type", edit: func(f *models.Format) { f.Elements[5].Type = "weather" },
 			want: []string{"elements[5].type:invalid_choice", "elements[5].duration:unsupported"}},
-		{name: "reference scope and slot", edit: func(f *Format) {
+		{name: "reference scope and slot", edit: func(f *models.Format) {
 			f.Elements[0].Scope, f.Elements[0].Slot = "voice", "Opener"
 		}, want: []string{"elements[0].scope:invalid_choice", "elements[0].slot:invalid_format"}},
-		{name: "story with a slot", edit: func(f *Format) { f.Elements[2].Slot = "x" },
+		{name: "story with a slot", edit: func(f *models.Format) { f.Elements[2].Slot = "x" },
 			want: []string{"elements[2].slot:unsupported"}},
-		{name: "gap duration", edit: func(f *Format) { f.Elements[5].Duration = new(0.0) },
+		{name: "gap duration", edit: func(f *models.Format) { f.Elements[5].Duration = new(0.0) },
 			want: []string{"elements[5].duration:out_of_range"}},
-		{name: "times past the cap", edit: func(f *Format) {
+		{name: "times past the cap", edit: func(f *models.Format) {
 			f.Elements[1].Offset, f.Elements[5].Duration = new(-3600.5), new(3600.5)
-			f.Bed.LeadIn, f.Bed.FadeSeconds = LeadIn{Seconds: new(3600.5)}, new(3600.5)
+			f.Bed.LeadIn, f.Bed.FadeSeconds = models.LeadIn{Seconds: new(3600.5)}, new(3600.5)
 		}, want: []string{"elements[1].offset:out_of_range", "elements[5].duration:out_of_range",
 			"bed.lead_in.seconds:out_of_range", "bed.fade_seconds:out_of_range"}},
-		{name: "unknown anchors", edit: func(f *Format) { f.Bed.First, f.Bed.Last = "nope", "" },
+		{name: "unknown anchors", edit: func(f *models.Format) { f.Bed.First, f.Bed.Last = "nope", "" },
 			want: []string{"bed.first:not_found", "bed.last:not_found"}},
-		{name: "anchor order", edit: func(f *Format) { f.Bed.First, f.Bed.Last = "outro", "intro" },
+		{name: "anchor order", edit: func(f *models.Format) { f.Bed.First, f.Bed.Last = "outro", "intro" },
 			want: []string{"bed.last:out_of_range"}},
-		{name: "lead-in both", edit: func(f *Format) { f.Bed.LeadIn.Seconds = new(1.0) },
+		{name: "lead-in both", edit: func(f *models.Format) { f.Bed.LeadIn.Seconds = new(1.0) },
 			want: []string{"bed.lead_in:required"}},
-		{name: "lead-in neither", edit: func(f *Format) { f.Bed.LeadIn.Cue = "" },
+		{name: "lead-in neither", edit: func(f *models.Format) { f.Bed.LeadIn.Cue = "" },
 			want: []string{"bed.lead_in:required"}},
-		{name: "lead-in values", edit: func(f *Format) { f.Bed.LeadIn = LeadIn{Seconds: new(-1.0)} },
+		{name: "lead-in values", edit: func(f *models.Format) { f.Bed.LeadIn = models.LeadIn{Seconds: new(-1.0)} },
 			want: []string{"bed.lead_in.seconds:out_of_range"}},
-		{name: "lead-in cue", edit: func(f *Format) { f.Bed.LeadIn.Cue = "loop_start" },
+		{name: "lead-in cue", edit: func(f *models.Format) { f.Bed.LeadIn.Cue = "loop_start" },
 			want: []string{"bed.lead_in.cue:invalid_choice"}},
-		{name: "gain end fade", edit: func(f *Format) {
+		{name: "gain end fade", edit: func(f *models.Format) {
 			f.Bed.Gain, f.Bed.End, f.Bed.FadeSeconds = 12.5, "stop", new(-0.1)
 		}, want: []string{"bed.gain:out_of_range", "bed.end:invalid_choice", "bed.fade_seconds:out_of_range"}},
-		{name: "prefix on station create", prefix: "format.", edit: func(f *Format) { f.Bed.Gain = -61 },
+		{name: "prefix on station create", prefix: "format.", edit: func(f *models.Format) { f.Bed.Gain = -61 },
 			want: []string{"format.bed.gain:out_of_range"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var f Format
+			var f models.Format
 			if err := json.Unmarshal([]byte(validFormat), &f); err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +96,7 @@ func TestFormatValidate(t *testing.T) {
 				tt.edit(&f)
 			}
 			var got []string
-			for _, issue := range f.Validate(tt.prefix) {
+			for _, issue := range validateFormat(&f, tt.prefix) {
 				got = append(got, issue.Field+":"+issue.Code)
 			}
 			if !slices.Equal(got, tt.want) {

@@ -4,8 +4,6 @@ package apperrors
 import (
 	"fmt"
 	"strings"
-
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 )
 
 // NotFoundError indicates the requested resource does not exist.
@@ -121,7 +119,11 @@ const FieldRequest = "request"
 // FieldError identifies one rejected request value by its public name: a JSON
 // path such as "rules[0].ipa", a query parameter key, the path parameter "id",
 // a multipart field name, or FieldRequest.
-type FieldError = models.FieldIssue
+type FieldError struct {
+	Field   string `json:"field"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
 
 // ValidationError reports well-formed request content that the API rejects.
 type ValidationError struct {

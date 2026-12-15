@@ -80,7 +80,7 @@ var migrations = []migration{
 
 // dropOldStationVoiceColumns is migration 5. It drops the columns that held
 // the station-voice audio and the story count, and waits until
-// importStationVoiceAudio has imported and verified every recording.
+// importStationVoiceAudio has imported every recording.
 var dropOldStationVoiceColumns = migration{5, []string{
 	`ALTER TABLE station_voices
     DROP COLUMN audio_file,

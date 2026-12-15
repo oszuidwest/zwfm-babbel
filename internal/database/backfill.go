@@ -2,9 +2,7 @@ package database
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,12 +37,11 @@ type recording struct {
 
 // importStationVoiceAudio is the gate of migration 5. It links every
 // configured station-voice jingle, intro and outro that has no asset of its
-// slot yet into the assets directory and records it in station_voice_assets,
-// then verifies the asset of every configured recording. It reports each
-// recording it could not import or verify, and is ready only when there is
-// none. Running it again continues where it stopped: an existing asset counts
-// as imported, and a link without a row, left by an interrupted run, is
-// replaced by the next link of the same recording.
+// slot yet into the assets directory and records it in station_voice_assets.
+// It reports each recording it could not import, and is ready only when there
+// is none. Running it again continues where it stopped: an existing asset
+// counts as imported, and the cleanup sweeps a link that an interrupted run
+// left without a row.
 func importStationVoiceAudio(ctx context.Context, conn *sql.Conn, cfg *config.Config) (bool, error) {
 	recordings, err := stationVoiceRecordings(ctx, conn, cfg)
 	if err != nil {
@@ -52,25 +49,22 @@ func importStationVoiceAudio(ctx context.Context, conn *sql.Conn, cfg *config.Co
 	}
 	problems := 0
 	for _, rec := range recordings {
-		asset, err := importedAsset(ctx, conn, rec)
+		imported, err := hasAsset(ctx, conn, rec)
 		if err != nil {
 			return false, err
 		}
-		if asset == nil {
-			asset, err = linkRecording(cfg, rec)
-			if err == nil {
-				if err := insertAsset(ctx, conn, rec, asset); err != nil {
-					return false, err
-				}
-			}
+		if imported {
+			continue
 		}
-		if err == nil {
-			err = verifyAsset(cfg, rec.slot, asset)
-		}
+		asset, err := linkRecording(cfg, rec)
 		if err != nil {
 			problems++
 			logger.Error("Station-voice recording is not imported", "station", rec.station, "voice", rec.voice,
 				"station_voice_id", rec.stationVoiceID, "slot", rec.slot, "error", err)
+			continue
+		}
+		if err := insertAsset(ctx, conn, rec, asset); err != nil {
+			return false, err
 		}
 	}
 	if problems > 0 {
@@ -112,19 +106,15 @@ func stationVoiceRecordings(ctx context.Context, conn *sql.Conn, cfg *config.Con
 	return recordings, nil
 }
 
-// importedAsset returns the asset of rec's slot, or nil when there is none.
-func importedAsset(ctx context.Context, conn *sql.Conn, rec recording) (*models.Asset, error) {
-	var a models.Asset
-	err := conn.QueryRowContext(ctx, `SELECT file, kind, duration_seconds, mix_point, loop_start, loop_end, fade_seconds
-		FROM station_voice_assets WHERE station_voice_id = ? AND slot = ?`, rec.stationVoiceID, rec.slot).
-		Scan(&a.File, &a.Kind, &a.DurationSeconds, &a.MixPoint, &a.LoopStart, &a.LoopEnd, &a.FadeSeconds)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+// hasAsset reports whether rec's slot has an asset.
+func hasAsset(ctx context.Context, conn *sql.Conn, rec recording) (bool, error) {
+	var n int
+	err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM station_voice_assets WHERE station_voice_id = ? AND slot = ?",
+		rec.stationVoiceID, rec.slot).Scan(&n)
 	if err != nil {
-		return nil, fmt.Errorf("read the %s asset of station-voice %d: %w", rec.slot, rec.stationVoiceID, err)
+		return false, fmt.Errorf("read the %s asset of station-voice %d: %w", rec.slot, rec.stationVoiceID, err)
 	}
-	return &a, nil
+	return n > 0, nil
 }
 
 func insertAsset(ctx context.Context, conn *sql.Conn, rec recording, a *models.Asset) error {
@@ -157,57 +147,9 @@ func linkRecording(cfg *config.Config, rec recording) (*models.Asset, error) {
 			a.LoopStart, a.LoopEnd = a.MixPoint, &a.DurationSeconds
 		}
 	}
-	// The name follows from the recording, so a retry after a link whose row
-	// was never written replaces that link.
-	a.File = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "station_voice %d %s", rec.stationVoiceID, rec.slot)))[:32] + ".wav"
-	if err := linkFile(rec.path, utils.AssetPath(cfg, a.File)); err != nil {
+	a.File = utils.NewAssetFilename()
+	if err := os.Link(rec.path, utils.AssetPath(cfg, a.File)); err != nil {
 		return nil, fmt.Errorf("link %s: %w", rec.path, err)
 	}
 	return a, nil
-}
-
-// verifyAsset checks that a's file is a readable WAV of the length its row
-// records and that its cues fall inside it.
-func verifyAsset(cfg *config.Config, slot string, a *models.Asset) error {
-	want := models.AssetSpeech
-	if slot == "jingle" {
-		want = models.AssetSound
-	}
-	if a.Kind != want {
-		return fmt.Errorf("asset is %s, the old %s requires %s", a.Kind, slot, want)
-	}
-	length, err := audio.WAVDuration(utils.AssetPath(cfg, a.File))
-	if err != nil {
-		return fmt.Errorf("verify asset file: %w", err)
-	}
-	if rounded := models.RoundMillis(length); rounded != a.DurationSeconds {
-		return fmt.Errorf("asset file %s lasts %.3f s, its row records %.3f s", a.File, rounded, a.DurationSeconds)
-	}
-	for _, cue := range []*float64{a.MixPoint, a.LoopStart, a.LoopEnd} {
-		if cue != nil && !models.CueFits(*cue, a.DurationSeconds) {
-			return fmt.Errorf("asset %s has a cue at %.3f s outside its %.3f s recording", a.File, *cue, a.DurationSeconds)
-		}
-	}
-	return nil
-}
-
-// linkFile hard-links dst to src, replacing a dst that an interrupted run
-// left, and syncs the directory, so a row written after it never outlives
-// the name. A link is atomic, so dst is either absent or complete.
-func linkFile(src, dst string) error {
-	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.Link(src, dst); err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(dst))
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path) // #nosec G304 - the assets directory Babbel builds from its config
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
 }

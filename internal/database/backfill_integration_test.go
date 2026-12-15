@@ -86,8 +86,8 @@ func checkLegacyColumns(t *testing.T, conn *sql.Conn, present bool, table string
 }
 
 // Migration 5 waits until every configured station-voice recording is an
-// asset whose file checks out, and each start continues the import.
-func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *testing.T) {
+// asset, and each start continues the import.
+func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsImported(t *testing.T) {
 	conn := openMigrationConn(t)
 	dropAllTables(t)
 	cfg := appConfig(t)
@@ -117,12 +117,6 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 	writeWAV(t, path(4, "jingle"), 5) // the mix point at 6 s is past its end
 	// Babbel 1.x leaves files of parts it no longer records.
 	writeWAV(t, path(2, "intro"), 1)
-
-	// An earlier run stopped after linking Anna's jingle, before its row.
-	annaJingle, err := linkRecording(cfg, recording{stationVoiceID: 1, slot: "jingle", path: path(2, "jingle")})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	steps := append(slices.Clone(migrations),
 		migration{6, []string{"ALTER TABLE stations ADD COLUMN after_the_gate INT NULL"}})
@@ -160,42 +154,18 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 	}
 
 	start(false, "Noord Cees jingle", "Noord Dirk jingle")
-	// The import replaced the link of the stopped run with Anna's own jingle.
-	copied, _ := os.ReadFile(utils.AssetPath(cfg, annaJingle.File))
-	if source, _ := os.ReadFile(path(1, "jingle")); !bytes.Equal(copied, source) {
+	var file string
+	if err := conn.QueryRowContext(t.Context(), "SELECT file FROM station_voice_assets WHERE station_voice_id = 1 AND slot = 'jingle'").Scan(&file); err != nil {
+		t.Fatal(err)
+	}
+	linked, _ := os.ReadFile(utils.AssetPath(cfg, file))
+	if source, _ := os.ReadFile(path(1, "jingle")); !bytes.Equal(linked, source) {
 		t.Error("Anna's jingle asset is not her jingle")
 	}
-
-	// Staff fix Cees's jingle and Dirk's mix point. Bram's asset file goes
-	// missing, and Cees's outro asset no longer has the length of its row.
-	assetFile := func(voiceID int64, slot string) string {
-		t.Helper()
-		var file string
-		if err := conn.QueryRowContext(t.Context(), "SELECT file FROM station_voice_assets WHERE station_voice_id = ? AND slot = ?", voiceID, slot).Scan(&file); err != nil {
-			t.Fatal(err)
-		}
-		return utils.AssetPath(cfg, file)
-	}
+	// Staff fix Cees's jingle and Dirk's mix point.
 	writeWAV(t, path(3, "jingle"), 6)
 	mustExec(t, conn, "UPDATE station_voices SET mix_point = 2 WHERE id = 4")
-	bramJingle, ceesOutro := assetFile(2, "jingle"), assetFile(3, "outro")
-	if err := os.Rename(bramJingle, bramJingle+".away"); err != nil {
-		t.Fatal(err)
-	}
-	writeWAV(t, ceesOutro, 2.0005) // rounds to 2.001 s, but the row still holds 2.000
 	want["Cees jingle"] = "sound 6 mix=0 loop=-1--1 fade=0"
 	want["Dirk jingle"] = "sound 5 mix=2 loop=2-5 fade=0"
-	start(false, "Noord Bram jingle", "Noord Cees outro")
-
-	if err := os.Rename(bramJingle+".away", bramJingle); err != nil {
-		t.Fatal(err)
-	}
-	writeWAV(t, ceesOutro, 2)
-	// A replacement sound in the intro slot cannot serve as the old speech.
-	mustExec(t, conn, "UPDATE station_voice_assets SET kind = 'sound' WHERE station_voice_id = 1 AND slot = 'intro'")
-	want["Anna intro"] = "sound 3 mix=-1 loop=-1--1 fade=-1"
-	start(false, "Noord Anna intro")
-	mustExec(t, conn, "UPDATE station_voice_assets SET kind = 'speech' WHERE station_voice_id = 1 AND slot = 'intro'")
-	want["Anna intro"] = "speech 3 mix=-1 loop=-1--1 fade=-1"
 	start(true)
 }
