@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net"
 	"testing"
@@ -30,7 +31,7 @@ func TestDatabaseHealthDeadlineStillNotifies(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 0)
 	defer cancel()
 	alerts := &schedulerAlertRecorder{}
-	if err := NewDatabaseHealthService(offlineDB(t), alerts).check(ctx); err != nil || len(alerts.events) != 1 {
+	if err := NewDatabaseHealthService(offlineDB(t), alerts).check(ctx); !errors.Is(err, context.DeadlineExceeded) || len(alerts.events) != 1 {
 		t.Fatalf("check = %v, events = %+v; want a deadline to count", err, alerts.events)
 	}
 	if got := alerts.events[0]; got.Key != "database" || !got.RequiresThreshold {
@@ -42,8 +43,9 @@ func TestDatabaseHealthCancellationWithLiveContextNotifies(t *testing.T) {
 	logs := testutil.CaptureLogs(t, slog.LevelDebug)
 	db := dialDB(t, func(context.Context, string, string) (net.Conn, error) { return nil, context.Canceled })
 	alerts := &schedulerAlertRecorder{}
-	if err := NewDatabaseHealthService(db, alerts).check(t.Context()); err != nil || len(alerts.events) != 1 || logs.Len() == 0 {
-		t.Fatalf("check = %v, events = %+v, logs = %s; want a cancellation the caller did not ask for to count", err, alerts.events, logs)
+	NewDatabaseHealthService(db, alerts).runner.runOnce(t.Context())
+	if len(alerts.events) != 1 || errorRecords(logs) != 1 {
+		t.Fatalf("events = %+v, logs = %s; want one event and one error for a cancellation the caller did not ask for", alerts.events, logs)
 	}
 }
 
@@ -63,7 +65,7 @@ func TestDatabaseHealthIndependentFailureStillNotifiesDuringStop(t *testing.T) {
 	cancel()
 	alerts := &schedulerAlertRecorder{}
 	s := NewDatabaseHealthService(&gorm.DB{Config: &gorm.Config{}}, alerts)
-	if err := s.check(ctx); err != nil || len(alerts.events) != 1 || alerts.events[0].Details != gorm.ErrInvalidDB.Error() {
+	if err := s.check(ctx); !errors.Is(err, gorm.ErrInvalidDB) || len(alerts.events) != 1 || alerts.events[0].Details != gorm.ErrInvalidDB.Error() {
 		t.Fatalf("check = %v, events = %+v; want independent invalid-database error", err, alerts.events)
 	}
 }
