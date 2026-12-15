@@ -80,9 +80,8 @@ func (st *alertState) occur(now time.Time) {
 	st.count++
 }
 
-// queuedResolve holds a recovery that arrived while the alert e-mail for the
-// same key was still in flight. It is decided once that delivery completes:
-// sent after a delivered alert, dropped after a failed one.
+// queuedResolve holds a recovery until the in-flight alert e-mail for the
+// same key completes. finishAlertSend decides whether to send it.
 type queuedResolve struct {
 	ctx     context.Context
 	summary string
@@ -192,11 +191,10 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 
 	// Enqueue while holding stateMu so the per-key delivery order always
 	// matches the state-transition order.
-	state.sendPending = true
 	subject, body := formatMessage("[ALERT]", event, now, state.count)
-	if !s.sendAsync(ctx, event.Key, subject, body, func(err error) { s.finishAlertSend(event.Key, now, err) }) {
-		state.sendPending = false
-	}
+	state.sendPending = s.sendAsync(ctx, event.Key, subject, body, func(err error) {
+		s.finishAlertSend(event.Key, now, err)
+	})
 }
 
 // finishAlertSend starts the cooldown on success. A failed send leaves the
@@ -282,10 +280,9 @@ func (s *Service) Close() {
 // cancellation. Deliveries for the same alert key run in enqueue order, so an
 // alert always leaves before the recovery or follow-up alert behind it;
 // independent keys deliver concurrently. onDone, when set, receives the
-// delivery outcome after the attempt completes. It reports whether the
-// delivery was enqueued; a closed service drops it and the caller must undo
-// any pending state itself. Callers may hold stateMu: enqueueing never blocks
-// and onDone is never invoked synchronously.
+// delivery outcome after the attempt completes. sendAsync returns false if
+// the service is closed. Callers may hold stateMu because onDone always
+// runs asynchronously.
 func (s *Service) sendAsync(parent context.Context, key, subject, body string, onDone func(error)) bool {
 	s.workMu.Lock()
 	if s.isClosed {

@@ -512,7 +512,7 @@ func (s *Service) CreateSession(c *gin.Context, userID int64, passwordHash strin
 }
 
 func (s *Service) updateLoginSuccess(ctx context.Context, userID int64) error {
-	err := s.db.WithContext(ctx).
+	return s.db.WithContext(ctx).
 		Table("users").
 		Where("id = ?", userID).
 		Updates(map[string]any{
@@ -521,10 +521,6 @@ func (s *Service) updateLoginSuccess(ctx context.Context, userID int64) error {
 			"failed_login_attempts": 0,
 			"locked_until":          nil,
 		}).Error
-	if err != nil {
-		logger.Error("Failed to update login stats", "error", err)
-	}
-	return err
 }
 
 // updateLoginFailure records a failure and reports whether the account is locked.
@@ -563,9 +559,7 @@ WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?)`
 		args = []any{now, maxAttempts, now.Add(lockoutDuration), userID, now}
 	}
 
-	err := s.db.WithContext(ctx).Exec(query, args...).Error
-	if err != nil {
-		logger.Error("Failed to update failed login attempts", "error", err)
+	if err := s.db.WithContext(ctx).Exec(query, args...).Error; err != nil {
 		return false, err
 	}
 

@@ -207,6 +207,9 @@ func TestAutomationBulletinBodylessResponse(t *testing.T) {
 			if len(alerts.events) != 0 {
 				t.Fatalf("unexpected alerts: %+v", alerts.events)
 			}
+			if want == http.StatusNotModified && len(alerts.resolved) != 0 {
+				t.Fatalf("304 resolved %v", alerts.resolved)
+			}
 			if recorder.Code != want || recorder.Body.Len() != 0 {
 				t.Fatalf("response = %d, %q; want empty %d", recorder.Code, recorder.Body.String(), want)
 			}
@@ -323,8 +326,8 @@ func TestAutomationBulletinRangeProblem(t *testing.T) {
 	c.Request.Header.Set("Range", "bytes=99-")
 	handler.serveBulletinAudio(c, "bulletin.wav", 42, 7, true)
 	decodeProblem(t, recorder)
-	if recorder.Flushed {
-		t.Fatal("416 response triggered an audio delivery check")
+	if recorder.Flushed || len(alerts.resolved) != 0 {
+		t.Fatalf("416 response: flushed = %t, resolved = %v", recorder.Flushed, alerts.resolved)
 	}
 	if recorder.Code != http.StatusRequestedRangeNotSatisfiable || recorder.Header().Get("X-Bulletin-Id") != "" || len(alerts.events) != 0 {
 		t.Fatalf("status = %d, headers = %v, alerts = %+v", recorder.Code, recorder.Header(), alerts.events)
