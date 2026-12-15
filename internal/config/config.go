@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +43,16 @@ type Config struct {
 	Environment Environment `env:"ENV" envDefault:"production"`
 	// FrontendURL is the OAuth post-login redirect base.
 	FrontendURL string `env:"FRONTEND_URL"`
+}
+
+// AllowedOrigins returns the comma-separated CORS and OAuth allowlist: the
+// origin of FrontendURL plus the ALLOWED_ORIGINS entries.
+func (c *Config) AllowedOrigins() string {
+	origin, err := originFromURL(c.FrontendURL)
+	if err != nil {
+		return c.Server.AllowedOrigins
+	}
+	return origin + "," + c.Server.AllowedOrigins
 }
 
 // NotificationConfig defines alert e-mail delivery.
@@ -101,15 +113,23 @@ type AutomationConfig struct {
 // ZabbixConfig defines where Babbel pushes its monitoring values. Server and
 // Host both empty disable it.
 type ZabbixConfig struct {
-	// Server is the Zabbix server or proxy that accepts trapper values.
+	// Server is host[:port] of the Zabbix server or proxy that accepts
+	// trapper values. The port defaults to 10051.
 	Server string `env:"SERVER"`
-	Port   int    `env:"PORT" envDefault:"10051"`
 	// Host is the technical host name of Babbel in Zabbix.
 	Host string `env:"HOST"`
 }
 
 // Enabled reports whether values should be pushed.
 func (z *ZabbixConfig) Enabled() bool { return z.Server != "" && z.Host != "" }
+
+// Address returns Server as host:port, with port 10051 when Server has none.
+func (z *ZabbixConfig) Address() string {
+	if _, _, err := net.SplitHostPort(z.Server); err == nil {
+		return z.Server
+	}
+	return net.JoinHostPort(strings.Trim(z.Server, "[]"), "10051")
+}
 
 // BulletinJobConfig defines asynchronous bulletin worker settings.
 type BulletinJobConfig struct {
@@ -119,7 +139,8 @@ type BulletinJobConfig struct {
 
 // ServerConfig defines HTTP server and CORS settings.
 type ServerConfig struct {
-	// AllowedOrigins is a comma-separated CORS allowlist.
+	// AllowedOrigins is a comma-separated CORS allowlist on top of the origin
+	// of FrontendURL. Use Config.AllowedOrigins for the full list.
 	AllowedOrigins string `env:"ALLOWED_ORIGINS"`
 }
 
@@ -130,14 +151,14 @@ type DatabaseConfig struct {
 	User            string `env:"USER" envDefault:"babbel"`
 	Password        string `env:"PASSWORD"`
 	Database        string `env:"NAME" envDefault:"babbel"`
-	MaxOpenConns    int    `env:"MAX_OPEN_CONNS" envDefault:"100"`
+	MaxOpenConns    int
 	ConnMaxLifetime time.Duration
 	ConnectTimeout  time.Duration
 	ReadTimeout     time.Duration
 	WriteTimeout    time.Duration
 	// MigrationTimeout bounds the whole migration run at startup, lock wait
 	// included.
-	MigrationTimeout time.Duration `env:"MIGRATION_TIMEOUT" envDefault:"30m"`
+	MigrationTimeout time.Duration
 }
 
 // MaxPasswordBytes is the longest password bcrypt accepts.
@@ -145,14 +166,12 @@ const MaxPasswordBytes = 72
 
 // AuthConfig defines authentication and session settings.
 type AuthConfig struct {
-	Method       AuthMethod `env:"AUTH_METHOD" envDefault:"local"`
-	CookieDomain string     `env:"COOKIE_DOMAIN"`
-	// CookieSameSite accepts strict, lax, or none.
-	CookieSameSite   CookieSameSite `env:"COOKIE_SAMESITE" envDefault:"lax"`
-	OIDCProviderURL  string         `env:"OIDC_PROVIDER_URL"`
-	OIDCClientID     string         `env:"OIDC_CLIENT_ID"`
-	OIDCClientSecret string         `env:"OIDC_CLIENT_SECRET"`
-	OIDCRedirectURL  string         `env:"OIDC_REDIRECT_URL"`
+	Method           AuthMethod `env:"AUTH_METHOD" envDefault:"local"`
+	CookieDomain     string     `env:"COOKIE_DOMAIN"`
+	OIDCProviderURL  string     `env:"OIDC_PROVIDER_URL"`
+	OIDCClientID     string     `env:"OIDC_CLIENT_ID"`
+	OIDCClientSecret string     `env:"OIDC_CLIENT_SECRET"`
+	OIDCRedirectURL  string     `env:"OIDC_REDIRECT_URL"`
 }
 
 // TTSConfig defines text-to-speech integration settings for ElevenLabs.
@@ -172,7 +191,7 @@ type AudioConfig struct {
 	TempPath string
 	// BulletinRetention controls when bulletin audio files and finished job
 	// records are purged; bulletin records remain as the audit trail.
-	BulletinRetention time.Duration `env:"BULLETIN_RETENTION" envDefault:"168h"`
+	BulletinRetention time.Duration `env:"BULLETIN_RETENTION" envDefault:"336h"`
 	// TrimSilenceDB removes leading and trailing story audio quieter than this
 	// level in dBFS before normalization. Nil keeps story audio untrimmed.
 	TrimSilenceDB *float64 `env:"AUDIO_TRIM_SILENCE_DB"`
@@ -202,12 +221,14 @@ func fixedConfig() Config {
 		BulletinJobs: BulletinJobConfig{GenerationTimeout: generationTimeout},
 		TTS:          TTSConfig{RequestTimeout: ttsRequestTimeout},
 		Database: DatabaseConfig{
+			MaxOpenConns:    100,
 			ConnMaxLifetime: time.Hour,
 			// Transport deadlines also bound queries and COMMIT when the peer
 			// stops answering. Read and write allow long maintenance queries.
-			ConnectTimeout: 10 * time.Second,
-			ReadTimeout:    2 * time.Minute,
-			WriteTimeout:   2 * time.Minute,
+			ConnectTimeout:   10 * time.Second,
+			ReadTimeout:      2 * time.Minute,
+			WriteTimeout:     2 * time.Minute,
+			MigrationTimeout: 30 * time.Minute,
 		},
 	}
 }
@@ -233,8 +254,10 @@ func (c *Config) Validate() error {
 	if err := c.validateCore(); err != nil {
 		return err
 	}
-	if err := c.validateAuth(); err != nil {
-		return err
+	if c.Auth.Method.SupportsOIDC() {
+		if err := c.validateOIDC(); err != nil {
+			return err
+		}
 	}
 	if err := c.validateAllowedOrigins(); err != nil {
 		return err
@@ -261,8 +284,11 @@ func (c *Config) validateZabbix() error {
 	if z.Server == "" || z.Host == "" {
 		return errors.New("set both BABBEL_ZABBIX_SERVER and BABBEL_ZABBIX_HOST, or neither")
 	}
-	if z.Port < 1 || z.Port > 65535 {
-		return fmt.Errorf("BABBEL_ZABBIX_PORT must be between 1 and 65535, got %d", z.Port)
+	host, port, _ := net.SplitHostPort(z.Address())
+	// A colon left in host is only valid in an IPv6 address.
+	invalidHost := host == "" || strings.Contains(host, ":") && net.ParseIP(host) == nil
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || invalidHost {
+		return fmt.Errorf("BABBEL_ZABBIX_SERVER must be host or host:port with a port from 1 to 65535, got %q", z.Server)
 	}
 	return nil
 }
@@ -334,10 +360,16 @@ func validateGraphAddresses(g *GraphConfig) error {
 }
 
 // validateAllowedOrigins ensures each configured CORS/OAuth origin is a bare
-// scheme://host[:port] value. Empty configuration is valid (CORS disabled and
-// OAuth frontend redirects rejected); malformed entries fail fast at startup
-// rather than being silently skipped when matching requests.
+// scheme://host[:port] value and that FrontendURL has an origin. Empty
+// configuration is valid (CORS disabled and OAuth frontend redirects
+// rejected); malformed entries fail fast at startup rather than being silently
+// skipped when matching requests.
 func (c *Config) validateAllowedOrigins() error {
+	if c.FrontendURL != "" {
+		if _, err := originFromURL(c.FrontendURL); err != nil {
+			return fmt.Errorf("invalid BABBEL_FRONTEND_URL %q: %w", c.FrontendURL, err)
+		}
+	}
 	for entry := range strings.SplitSeq(c.Server.AllowedOrigins, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
@@ -360,14 +392,6 @@ func (c *Config) validateCore() error {
 		return fmt.Errorf("invalid environment: %s (must be development or production)", c.Environment)
 	}
 
-	if c.Database.MaxOpenConns < 1 {
-		return fmt.Errorf("BABBEL_DB_MAX_OPEN_CONNS must be >= 1 (got %d)", c.Database.MaxOpenConns)
-	}
-
-	if c.Database.MigrationTimeout <= 0 {
-		return fmt.Errorf("BABBEL_DB_MIGRATION_TIMEOUT must be > 0 (got %s)", c.Database.MigrationTimeout)
-	}
-
 	if c.Database.Password == "" {
 		return errors.New("BABBEL_DB_PASSWORD is required")
 	}
@@ -383,20 +407,6 @@ func (c *Config) validateCore() error {
 	if t := c.Audio.TrimSilenceDB; t != nil && !(*t >= -90 && *t <= -20) {
 		return fmt.Errorf("BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20 dBFS (got %v)", *t)
 	}
-	return nil
-}
-
-func (c *Config) validateAuth() error {
-	if !c.Auth.CookieSameSite.IsValid() {
-		return fmt.Errorf("invalid BABBEL_COOKIE_SAMESITE: %s (must be strict, lax, or none)", c.Auth.CookieSameSite)
-	}
-
-	if c.Auth.Method.SupportsOIDC() {
-		if err := c.validateOIDC(); err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 

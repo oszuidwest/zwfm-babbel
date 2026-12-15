@@ -101,14 +101,14 @@ All 13 stories air 3 or 4 times in 12 bulletins (48 slots). The `RAND()` functio
 
 ## Bulletin File Cleanup
 
-Each bulletin WAV file uses approximately 15 MB. A background service deletes the old files automatically. The database records stay as an audit trail.
+Each bulletin WAV file uses approximately 15 MB. A background service deletes the old files automatically. The same retention period applies to finished job records. Bulletin records stay as an audit trail.
 
 - The service runs at startup and then once each day. It deletes the bulletin audio files that are older than the retention period.
 - The service always keeps the latest bulletin of each station.
 - The service removes the files that have no database record.
 - The service removes abandoned audio conversions older than 24 hours directly in `./audio/processed`: `*.processing` directories, and `*.processing.wav` files left by earlier releases. It never follows symlinks and logs each removal.
 - The service removes regular files older than 24 hours from `./audio/temp` (upload and TTS inputs). It never follows symlinks or enters directories, and it refuses to sweep a temporary directory that is also the processed or output directory.
-- Set the retention period with `BABBEL_BULLETIN_RETENTION` (default: `168h` = 7 days). The value must be greater than zero.
+- Set the retention period with `BABBEL_BULLETIN_RETENTION` (default: `336h` = 14 days). The value must be greater than zero.
 
 ## Bulletin Structure
 
@@ -212,21 +212,11 @@ GET /api/v1/stations/{station_id}/bulletins/latest
 
 ### Database connection pool
 
-Use this environment variable to override the database connection pool default:
-
-| Env var | Default | Description |
-|---|---:|---|
-| `BABBEL_DB_MAX_OPEN_CONNS` | `100` | The maximum number of open database connections. Babbel can keep all of them idle in the pool. |
-
-Babbel reuses a database connection for at most 1 hour. The connect timeout is 10 seconds. The read and write timeouts are 2 minutes. These deadlines also bound queries and COMMIT when the database stops answering.
+Babbel opens at most 100 database connections and can keep all of them idle in the pool. It reuses a database connection for at most 1 hour. The connect timeout is 10 seconds. The read and write timeouts are 2 minutes. These deadlines also bound queries and COMMIT when the database stops answering.
 
 ### Database migrations
 
-The schema lives in the code (`internal/database/schema.go`). When Babbel starts, before it accepts requests, it creates the tables on an empty database and applies the migrations of a new version. The `schema_migrations` table records which migrations the database has. A lock makes a second instance wait until the first has finished.
-
-| Env var | Default | Description |
-|---|---:|---|
-| `BABBEL_DB_MIGRATION_TIMEOUT` | `30m` | The longest the migrations at startup may take, the lock wait included. Babbel stops with an error after it. |
+The schema lives in the code (`internal/database/schema.go`). When Babbel starts, before it accepts requests, it creates the tables on an empty database and applies the migrations of a new version. The `schema_migrations` table records which migrations the database has. A lock makes a second instance wait until the first has finished. The migrations may take at most 30 minutes, the lock wait included; after that Babbel stops with an error.
 
 The database user needs the CREATE privilege for `schema_migrations` and the ALTER, INDEX, DROP and REFERENCES privileges for migrations. `GRANT ALL ON babbel.*` gives them, and so does the MySQL image for `MYSQL_USER`.
 
@@ -368,8 +358,7 @@ Babbel can push its state to Zabbix with the sender protocol, the protocol of `z
 
 | Env var | Default | Description |
 |---|---:|---|
-| `BABBEL_ZABBIX_SERVER` | unset | The Zabbix server or proxy that accepts trapper values. |
-| `BABBEL_ZABBIX_PORT` | `10051` | Its trapper port. |
+| `BABBEL_ZABBIX_SERVER` | unset | The Zabbix server or proxy that accepts trapper values, as `host` or `host:port` (`[ipv6]:port`). The port defaults to `10051`. |
 | `BABBEL_ZABBIX_HOST` | unset | The host name of Babbel in Zabbix. |
 
 Keep both `BABBEL_ZABBIX_SERVER` and `BABBEL_ZABBIX_HOST` empty to disable it. If only one is set, Babbel does not start.

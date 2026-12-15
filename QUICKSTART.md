@@ -443,6 +443,8 @@ BABBEL_OIDC_REDIRECT_URL=https://your-api.com/api/v1/auth/oauth/callback
 BABBEL_FRONTEND_URL=https://your-frontend.com
 ```
 
+Babbel allows the origin of `BABBEL_FRONTEND_URL` for browser access, so it does not need to be in `BABBEL_ALLOWED_ORIGINS`.
+
 2. Check available auth methods:
 ```bash
 curl http://localhost:8080/api/v1/auth/config
@@ -506,7 +508,7 @@ make test-all
 ## Security Notes
 
 1. **Use HTTPS in production** - Configure a reverse proxy (nginx, Caddy)
-2. **Configure CORS properly** - Set `BABBEL_ALLOWED_ORIGINS` for your frontend
+2. **Configure CORS properly** - Set `BABBEL_FRONTEND_URL` for your frontend and `BABBEL_ALLOWED_ORIGINS` only for extra origins
 3. **Regular backups** - Automate database and audio file backups
 4. **Monitor logs** - Set up log aggregation for production
 
