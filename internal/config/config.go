@@ -48,11 +48,11 @@ type Config struct {
 // AllowedOrigins returns the comma-separated CORS and OAuth allowlist: the
 // origin of FrontendURL plus the ALLOWED_ORIGINS entries.
 func (c *Config) AllowedOrigins() string {
-	frontend, err := parseAbsoluteURL(c.FrontendURL)
+	origin, err := originFromURL(c.FrontendURL)
 	if err != nil {
 		return c.Server.AllowedOrigins
 	}
-	return frontend.Scheme + "://" + frontend.Host + "," + c.Server.AllowedOrigins
+	return origin + "," + c.Server.AllowedOrigins
 }
 
 // NotificationConfig defines alert e-mail delivery.

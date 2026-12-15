@@ -27,7 +27,7 @@ BABBEL_ENV=production
 BABBEL_FRONTEND_URL=https://babbel.zuidwest.cloud
 
 # Optional: extra origins, for example local development
-BABBEL_ALLOWED_ORIGINS=http://localhost:5173
+# BABBEL_ALLOWED_ORIGINS=http://localhost:5173
 ```
 
 ### Important Notes
@@ -38,7 +38,7 @@ BABBEL_ALLOWED_ORIGINS=http://localhost:5173
 
 3. **CSRF**: A `SameSite=None` cookie goes along with cross-site requests, so Babbel rejects a state-changing request (POST, PUT, PATCH, DELETE) from a browser on an origin that is not allowed.
 
-4. **CORS Origins**: The origin of `BABBEL_FRONTEND_URL` and the origins in `BABBEL_ALLOWED_ORIGINS` may make browser requests with credentials. Leave both empty to allow no browser origin. Cross-origin writes from a browser on an unlisted origin get a 403, also from another subdomain of the same domain.
+4. **CORS Origins**: The origin of `BABBEL_FRONTEND_URL` and the origins in `BABBEL_ALLOWED_ORIGINS` may make browser requests with credentials. Leave both empty to disable cross-origin browser access. Cross-origin writes from a browser on an unlisted origin get a 403, also from another subdomain of the same domain.
 
 ## Configuration Examples
 

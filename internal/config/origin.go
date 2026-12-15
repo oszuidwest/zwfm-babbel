@@ -107,13 +107,10 @@ func parseAbsoluteURL(raw string) (*url.URL, error) {
 
 func canonicalOrigin(parsed *url.URL) string {
 	scheme := strings.ToLower(parsed.Scheme)
-	host := strings.ToLower(parsed.Hostname())
-	port := parsed.Port()
-
-	if port != "" && !isDefaultPort(scheme, port) {
-		host += ":" + port
+	host := strings.TrimSuffix(strings.ToLower(parsed.Host), ":")
+	if port := parsed.Port(); isDefaultPort(scheme, port) {
+		host = strings.TrimSuffix(host, ":"+port)
 	}
-
 	return scheme + "://" + host
 }
 
