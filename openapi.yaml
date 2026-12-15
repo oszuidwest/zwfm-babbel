@@ -2467,6 +2467,190 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /api/v1/stations/{id}/assets:
+    get:
+      operationId: getStationsIdAssets
+      summary: List station assets
+      description: |
+        Lists the named audio of a station, ordered by slot. Needs `stations` read
+        permission.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: The assets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/stations/{id}/assets/{slot}:
+    get:
+      operationId: getStationsIdAssetsSlot
+      summary: Get a station asset
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      responses:
+        '200':
+          description: The asset
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      operationId: postStationsIdAssetsSlot
+      summary: Upload a station asset
+      description: |
+        Creates or replaces the asset in the slot. Speech is converted like
+        story audio, to mono at -16 LUFS with silence trimming; sound is
+        converted to stereo at its own level. The upload describes the whole
+        asset: a cue it leaves out is unset. The audio file and its metadata
+        are published together, and a replaced file is removed afterwards.
+        Needs `stations` write permission.
+
+        Errors:
+        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
+        - 404: the station does not exist.
+        - 408: the upload did not complete within the time limit.
+        - 413: the file is larger than 100 MB.
+        - 422: the slot is invalid; the `audio` file is missing (`required`),
+          has an unsupported extension (`unsupported`), cannot be decoded
+          (`undecodable_audio`), or speech is silent (`silent_audio`); `kind`
+          is missing or invalid; a cue is not a number, is set on speech
+          (`unsupported`), is negative, lies past the end of the converted
+          audio (`out_of_range`), or only one of `loop_start` and `loop_end`
+          is set (`required`). The existing asset is kept.
+        - 500: the server could not store or process the file.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetUpload'
+      responses:
+        '200':
+          description: Asset replaced
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '201':
+          description: Asset created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+    delete:
+      operationId: deleteStationsIdAssetsSlot
+      summary: Remove a station asset
+      description: |
+        Removes the asset and its file. Needs `stations` write permission.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      responses:
+        '204':
+          description: Asset removed
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/stations/{id}/assets/{slot}/audio:
+    get:
+      operationId: getStationsIdAssetsSlotAudio
+      summary: Download station asset audio
+      description: |
+        Streams the processed WAV file of the asset.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+        - $ref: '#/components/parameters/rangeHeader'
+        - $ref: '#/components/parameters/ifModifiedSinceHeader'
+      responses:
+        '200':
+          $ref: '#/components/responses/AudioOK'
+        '206':
+          $ref: '#/components/responses/AudioPartialContent'
+        '304':
+          $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /api/v1/stations/{id}/bulletins:
     get:
       operationId: getStationsIdBulletins
@@ -3276,6 +3460,190 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /api/v1/station-voices/{id}/assets:
+    get:
+      operationId: getStationVoicesIdAssets
+      summary: List station-voice assets
+      description: |
+        Lists the named audio of a station-voice, ordered by slot. Needs `voices` read
+        permission.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: The assets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/station-voices/{id}/assets/{slot}:
+    get:
+      operationId: getStationVoicesIdAssetsSlot
+      summary: Get a station-voice asset
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      responses:
+        '200':
+          description: The asset
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      operationId: postStationVoicesIdAssetsSlot
+      summary: Upload a station-voice asset
+      description: |
+        Creates or replaces the asset in the slot. Speech is converted like
+        story audio, to mono at -16 LUFS with silence trimming; sound is
+        converted to stereo at its own level. The upload describes the whole
+        asset: a cue it leaves out is unset. The audio file and its metadata
+        are published together, and a replaced file is removed afterwards.
+        Needs `voices` write permission.
+
+        Errors:
+        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
+        - 404: the station-voice does not exist.
+        - 408: the upload did not complete within the time limit.
+        - 413: the file is larger than 100 MB.
+        - 422: the slot is invalid; the `audio` file is missing (`required`),
+          has an unsupported extension (`unsupported`), cannot be decoded
+          (`undecodable_audio`), or speech is silent (`silent_audio`); `kind`
+          is missing or invalid; a cue is not a number, is set on speech
+          (`unsupported`), is negative, lies past the end of the converted
+          audio (`out_of_range`), or only one of `loop_start` and `loop_end`
+          is set (`required`). The existing asset is kept.
+        - 500: the server could not store or process the file.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetUpload'
+      responses:
+        '200':
+          description: Asset replaced
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '201':
+          description: Asset created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+    delete:
+      operationId: deleteStationVoicesIdAssetsSlot
+      summary: Remove a station-voice asset
+      description: |
+        Removes the asset and its file. Needs `voices` write permission.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      responses:
+        '204':
+          description: Asset removed
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/station-voices/{id}/assets/{slot}/audio:
+    get:
+      operationId: getStationVoicesIdAssetsSlotAudio
+      summary: Download station-voice asset audio
+      description: |
+        Streams the processed WAV file of the asset.
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+        - $ref: '#/components/parameters/rangeHeader'
+        - $ref: '#/components/parameters/ifModifiedSinceHeader'
+      responses:
+        '200':
+          $ref: '#/components/responses/AudioOK'
+        '206':
+          $ref: '#/components/responses/AudioPartialContent'
+        '304':
+          $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /api/v1/station-voices/{id}:
     get:
       operationId: getStationVoicesId
@@ -3442,6 +3810,16 @@ components:
         with 422 Unprocessable Entity (`errors[].field` is `id`, code
         `invalid_format`); a zero, negative or too large ID with code
         `out_of_range`.
+    assetSlot:
+      name: slot
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z][a-z0-9_]{0,63}$'
+      description: |
+        Slot name. A slot that does not match the pattern is rejected with
+        422 (`errors[].field` is `slot`, code `invalid_format`).
     audioVoiceId:
       name: voice_id
       in: query
@@ -4021,6 +4399,103 @@ components:
       description: |
         Audio file (WAV, MP3, M4A, AAC, OGG, FLAC, or Opus). Maximum file size
         is 100 MB; larger uploads are rejected with 413 Payload Too Large.
+
+    Asset:
+      type: object
+      description: |
+        A named recording of a station or station-voice. Cues are seconds
+        into the file and are null when unset; only a sound has cues.
+      required:
+        - slot
+        - kind
+        - duration_seconds
+        - mix_point
+        - loop_start
+        - loop_end
+        - fade_seconds
+        - audio_url
+        - updated_at
+      properties:
+        slot:
+          type: string
+          example: opener
+        kind:
+          $ref: '#/components/schemas/AssetKind'
+        duration_seconds:
+          type: number
+          format: double
+          description: Length of the processed audio
+        mix_point:
+          type: [number, 'null']
+          format: double
+          minimum: 0
+          description: Where the next element starts over this sound
+        loop_start:
+          type: [number, 'null']
+          format: double
+          minimum: 0
+          description: Start of the loop region; set together with loop_end
+        loop_end:
+          type: [number, 'null']
+          format: double
+          minimum: 0
+          description: End of the loop region; the ending runs from here to the end of the file
+        fade_seconds:
+          type: [number, 'null']
+          format: double
+          minimum: 0
+          description: Default fade of this sound as a bed
+        audio_url:
+          type: string
+          example: /stations/1/assets/opener/audio
+        updated_at:
+          type: string
+          format: date-time
+
+    AssetKind:
+      type: string
+      enum: [speech, sound]
+      description: |
+        `speech` is processed like story audio (mono, -16 LUFS); `sound`
+        keeps its stereo level.
+
+    AssetList:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Asset'
+
+    AssetUpload:
+      type: object
+      required:
+        - audio
+        - kind
+      properties:
+        audio:
+          $ref: '#/components/schemas/AudioUploadFile'
+        kind:
+          $ref: '#/components/schemas/AssetKind'
+        mix_point:
+          type: number
+          minimum: 0
+          description: Seconds; at most the length of the converted audio. Sound only.
+        loop_start:
+          type: number
+          minimum: 0
+          description: Seconds; below loop_end. Sound only.
+        loop_end:
+          type: number
+          minimum: 0
+          description: Seconds; at most the length of the converted audio. Sound only.
+        fade_seconds:
+          type: number
+          minimum: 0
+          maximum: 999.999
+          description: Default fade in seconds. Sound only.
 
     MessageResponse:
       type: object

@@ -29,8 +29,14 @@ type StationVoiceServiceDeps struct {
 	StationVoiceRepo *repository.StationVoiceRepository
 	StationRepo      *repository.StationRepository
 	VoiceRepo        *repository.VoiceRepository
+	AssetRepo        *repository.AssetRepository
 	AudioSvc         *audio.Service
 	Config           *config.Config
+}
+
+// assetFileLister lists the asset files of an owner.
+type assetFileLister interface {
+	Files(context.Context, models.AssetScope, int64) ([]string, error)
 }
 
 type stationVoiceRepository interface {
@@ -51,6 +57,7 @@ type StationVoiceService struct {
 	stationVoiceRepo stationVoiceRepository
 	stationRepo      *repository.StationRepository
 	voiceRepo        *repository.VoiceRepository
+	assetRepo        assetFileLister
 	audioSvc         *audio.Service
 	config           *config.Config
 }
@@ -62,6 +69,7 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 		stationVoiceRepo: deps.StationVoiceRepo,
 		stationRepo:      deps.StationRepo,
 		voiceRepo:        deps.VoiceRepo,
+		assetRepo:        deps.AssetRepo,
 		audioSvc:         deps.AudioSvc,
 		config:           deps.Config,
 	}
@@ -173,11 +181,23 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 }
 
 // Delete removes a relationship and its jingle, intro and outro files; see
-// removeAudio.
+// removeAudio. Its assets go with it, and their files are removed after the
+// commit.
 func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
-	return s.removeAudio(ctx, id, apperrors.OpDelete, models.StationVoiceParts, func(txCtx context.Context) error {
+	var assetFiles []string
+	err := s.removeAudio(ctx, id, apperrors.OpDelete, models.StationVoiceParts, func(txCtx context.Context) error {
+		files, err := s.assetRepo.Files(txCtx, models.AssetScopeStationVoice, id)
+		if err != nil {
+			return err
+		}
+		assetFiles = files
 		return s.stationVoiceRepo.Delete(txCtx, id)
 	})
+	if err != nil {
+		return err
+	}
+	removeAssetFiles(s.config, assetFiles)
+	return nil
 }
 
 // DeleteSegment clears the intro or outro of a station-voice and removes its

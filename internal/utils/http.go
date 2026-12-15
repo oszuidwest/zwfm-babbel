@@ -64,23 +64,49 @@ var audioUploadExtensions = []string{".wav", ".mp3", ".m4a", ".aac", ".ogg", ".f
 // unsupported extension, 408 when the body exceeds the read deadline, and 500
 // when the file cannot be stored.
 func SaveAudioUpload(c *gin.Context, tempDir, field, prefix string) (tempPath string, cleanup func() error, ok bool) {
+	tempPath, _, cleanup, ok = SaveAudioUploadWithFields(c, tempDir, field, prefix)
+	return tempPath, cleanup, ok
+}
+
+// maxUploadFieldBytes caps a text field read by SaveAudioUploadWithFields.
+const maxUploadFieldBytes = 64
+
+// SaveAudioUploadWithFields is SaveAudioUpload that also returns the first
+// value of each text field in names that the form sends, cut to 64 bytes.
+func SaveAudioUploadWithFields(c *gin.Context, tempDir, field, prefix string, names ...string) (tempPath string,
+	values map[string]string, cleanup func() error, ok bool,
+) {
 	// Allow form overhead around a file at the size limit.
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAudioUploadBytes+1<<20)
 	// MultipartReader also accepts multipart/mixed, which FormFile rejected.
 	if mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type")); err != nil || mediaType != binding.MIMEMultipartPOSTForm {
 		problemAudioUpload(c, http.ErrNotMultipart)
-		return "", nil, false
+		return "", nil, nil, false
 	}
 	reader, err := c.Request.MultipartReader()
 	if err != nil {
 		problemAudioUpload(c, err)
-		return "", nil, false
+		return "", nil, nil, false
 	}
 
-	return saveAudioUploadParts(c, reader, tempDir, field, prefix)
+	values = map[string]string{}
+	tempPath, cleanup, ok = saveAudioUploadParts(c, reader, tempDir, field, prefix, func(part *multipart.Part) error {
+		_, seen := values[part.FormName()]
+		if part.FileName() != "" || seen || !slices.Contains(names, part.FormName()) {
+			return nil
+		}
+		value, err := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes))
+		values[part.FormName()] = string(value)
+		return err
+	})
+	return tempPath, values, cleanup, ok
 }
 
-func saveAudioUploadParts(c *gin.Context, reader *multipart.Reader, tempDir, field, prefix string) (tempPath string, cleanup func() error, ok bool) {
+// saveAudioUploadParts stores the first file in field and passes every part
+// to readField.
+func saveAudioUploadParts(c *gin.Context, reader *multipart.Reader, tempDir, field, prefix string,
+	readField func(*multipart.Part) error,
+) (tempPath string, cleanup func() error, ok bool) {
 	var storedPath, ext string
 	var found, tooLarge bool
 	defer func() {
@@ -101,6 +127,9 @@ func saveAudioUploadParts(c *gin.Context, reader *multipart.Reader, tempDir, fie
 			found = true
 			ext = strings.ToLower(filepath.Ext(part.FileName()))
 			storedPath, tooLarge, err = readAudioPart(part, tempDir, prefix, ext)
+		}
+		if err == nil {
+			err = readField(part)
 		}
 		if err == nil {
 			// Discard other parts and the rest of an oversized file here:

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -958,4 +959,42 @@ func (failingReadCloser) Read(_ []byte) (int, error) {
 
 func (failingReadCloser) Close() error {
 	return nil
+}
+
+// The named text fields reach the caller from before and after the file; the
+// first value wins, long values are cut and other fields are ignored.
+func TestSaveAudioUploadWithFields(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for _, field := range [][2]string{{"kind", "sound"}, {"kind", "speech"}, {"other", "x"}} {
+		if err := writer.WriteField(field[0], field[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	part, err := writer.CreateFormFile("audio", "a.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("RIFF")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("mix_point", strings.Repeat("1", 100)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c, w := newTestContext(t, "")
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	c.Request.Body = io.NopCloser(&body)
+
+	_, values, cleanup, ok := SaveAudioUploadWithFields(c, t.TempDir(), "audio", "asset", "kind", "mix_point", "loop_end")
+	if !ok {
+		t.Fatalf("SaveAudioUploadWithFields() failed: %s", w.Body.String())
+	}
+	t.Cleanup(func() { _ = cleanup() })
+	want := map[string]string{"kind": "sound", "mix_point": strings.Repeat("1", maxUploadFieldBytes)}
+	if !maps.Equal(values, want) {
+		t.Fatalf("values = %v, want %v", values, want)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
@@ -54,7 +55,7 @@ func TestDeleteRefusesDependentAddedAfterCheck(t *testing.T) {
 			arrange: func(t *testing.T, db *gorm.DB) (write, remove func() error) {
 				station, voice := createTestStation(t, db), createNamedVoice(t, db, t.Name())
 				return func() error { return addStationVoice(db, station.ID, voice.ID) }, func() error {
-					return NewStationService(repository.NewStationRepository(db)).Delete(t.Context(), station.ID)
+					return NewStationService(repository.NewTxManager(db), repository.NewStationRepository(db), repository.NewAssetRepository(db), &config.Config{}).Delete(t.Context(), station.ID)
 				}
 			},
 		},

@@ -32,6 +32,7 @@ type HandlersDeps struct {
 	VoiceSvc              *services.VoiceService
 	UserSvc               *services.UserService
 	StationVoiceSvc       *services.StationVoiceService
+	AssetSvc              *services.AssetService
 	TTSSettingsSvc        *services.TTSSettingsService
 	PronunciationRulesSvc *services.PronunciationRulesService
 	TTSEnabled            bool
@@ -48,6 +49,7 @@ type Handlers struct {
 	voiceSvc              *services.VoiceService
 	userSvc               *services.UserService
 	stationVoiceSvc       *services.StationVoiceService
+	assetSvc              *services.AssetService
 	ttsSettingsSvc        *services.TTSSettingsService
 	pronunciationRulesSvc pronunciationRulesService
 	ttsEnabled            bool
@@ -65,6 +67,7 @@ func NewHandlers(deps HandlersDeps) *Handlers {
 		voiceSvc:              deps.VoiceSvc,
 		userSvc:               deps.UserSvc,
 		stationVoiceSvc:       deps.StationVoiceSvc,
+		assetSvc:              deps.AssetSvc,
 		ttsSettingsSvc:        deps.TTSSettingsSvc,
 		pronunciationRulesSvc: deps.PronunciationRulesSvc,
 		ttsEnabled:            deps.TTSEnabled,

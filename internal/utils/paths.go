@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,6 +41,19 @@ func StoryPath(config *config.Config, storyID int64) string {
 // pair's part.
 func StationVoicePath(config *config.Config, stationID, voiceID int64, part models.StationVoicePart) string {
 	return filepath.Join(config.Audio.ProcessedPath, part.Filename(stationID, voiceID))
+}
+
+// AssetPath returns the absolute filesystem path of an asset file.
+func AssetPath(config *config.Config, file string) string {
+	return filepath.Join(config.Audio.AssetsPath(), file)
+}
+
+// NewAssetFilename returns a random asset filename. Its 128 random bits keep
+// it unique across station and station-voice assets.
+func NewAssetFilename() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // Never fails since Go 1.24.
+	return hex.EncodeToString(b[:]) + ".wav"
 }
 
 // BulletinPath returns the absolute filesystem path for a bulletin filename.
