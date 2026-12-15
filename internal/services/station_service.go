@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
@@ -11,26 +12,25 @@ import (
 // StationService enforces station invariants before delegating persistence to
 // the repository layer.
 type StationService struct {
-	repo *repository.StationRepository
+	repo      *repository.StationRepository
+	assetRepo *repository.AssetRepository
 }
 
-// NewStationService returns a station service backed by repo.
-func NewStationService(repo *repository.StationRepository) *StationService {
-	return &StationService{
-		repo: repo,
-	}
+// NewStationService returns a station service backed by repo, which checks
+// formats against the assets in assetRepo.
+func NewStationService(repo *repository.StationRepository, assetRepo *repository.AssetRepository) *StationService {
+	return &StationService{repo: repo, assetRepo: assetRepo}
 }
 
 // UpdateStationRequest carries PATCH-style station fields.
 // Nil pointers leave the corresponding field unchanged.
 type UpdateStationRequest struct {
-	Name               *string  `json:"name"`
-	MaxStoriesPerBlock *int     `json:"max_stories_per_block"`
-	PauseSeconds       *float64 `json:"pause_seconds"`
+	Name         *string  `json:"name"`
+	PauseSeconds *float64 `json:"pause_seconds"`
 }
 
 // Create persists a station after rejecting duplicate names.
-func (s *StationService) Create(ctx context.Context, name string, maxStories int, pauseSeconds float64) (*models.Station, error) {
+func (s *StationService) Create(ctx context.Context, name string, pauseSeconds float64) (*models.Station, error) {
 	taken, err := s.repo.IsNameTaken(ctx, name, nil)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
@@ -39,7 +39,7 @@ func (s *StationService) Create(ctx context.Context, name string, maxStories int
 		return nil, apperrors.Duplicate("Station", "name", name)
 	}
 
-	station, err := s.repo.Create(ctx, name, maxStories, pauseSeconds)
+	station, err := s.repo.Create(ctx, name, pauseSeconds)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpCreate, err)
 	}
@@ -61,9 +61,8 @@ func (s *StationService) Update(ctx context.Context, id int64, req *UpdateStatio
 	}
 
 	updates := &repository.StationUpdate{
-		Name:               req.Name,
-		MaxStoriesPerBlock: req.MaxStoriesPerBlock,
-		PauseSeconds:       req.PauseSeconds,
+		Name:         req.Name,
+		PauseSeconds: req.PauseSeconds,
 	}
 
 	if err := s.repo.Update(ctx, id, updates); err != nil {
@@ -82,7 +81,8 @@ func (s *StationService) Exists(ctx context.Context, id int64) (bool, error) {
 	return exists, nil
 }
 
-// Delete removes a station only when no station-voice relationships depend on it.
+// Delete removes a station only when no station-voice relationships depend on
+// it. Its assets go with it; the cleanup sweeps their files.
 func (s *StationService) Delete(ctx context.Context, id int64) error {
 	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
 		return err
@@ -121,4 +121,73 @@ func (s *StationService) List(ctx context.Context, query *repository.ListQuery) 
 	}
 
 	return result, nil
+}
+
+// GetFormat returns a station's format, nil until one is set.
+func (s *StationService) GetFormat(ctx context.Context, id int64) (*models.Format, error) {
+	station, err := s.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return station.Format, nil
+}
+
+// SetFormat validates and stores a station's format whole. Required assets
+// must exist on the station, and required station-voice slots on every
+// station-voice a bulletin for it can select.
+func (s *StationService) SetFormat(ctx context.Context, id int64, format *models.Format) error {
+	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
+		return err
+	}
+	if issues := validateFormat(format); len(issues) > 0 {
+		return &apperrors.ValidationError{Errors: issues}
+	}
+	station, voices, err := s.assetRepo.FormatAssets(ctx, id)
+	if err != nil {
+		return apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
+	}
+	if issues := checkFormatAssets(format, station, voices); len(issues) > 0 {
+		return &apperrors.ValidationError{Errors: issues}
+	}
+	err = s.repo.SetFormat(ctx, id, format)
+	return apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpUpdate, err)
+}
+
+// checkFormatAssets checks the format's asset references against the stored
+// asset kind by slot: a required reference must exist, and any stored asset
+// must be of the kind the reference plays.
+func checkFormatAssets(
+	format *models.Format, station map[string]models.AssetKind, voices []repository.StationVoiceSlots,
+) []apperrors.FieldError {
+	var issues []apperrors.FieldError
+	check := func(field string, scope models.AssetScope, slot string, kind models.AssetKind, required bool) {
+		owners := []repository.StationVoiceSlots{{VoiceName: "", Kinds: station}}
+		if scope == models.AssetScopeStationVoice {
+			owners = voices
+		}
+		for _, owner := range owners {
+			name := "the station"
+			if scope == models.AssetScopeStationVoice {
+				name = fmt.Sprintf("station-voice %q", owner.VoiceName)
+			}
+			got, ok := owner.Kinds[slot]
+			switch {
+			case !ok && required:
+				issues = append(issues, apperrors.FieldError{Field: field, Code: apperrors.CodeNotFound,
+					Message: fmt.Sprintf("%s has no %q asset", name, slot)})
+			case ok && got != kind:
+				issues = append(issues, apperrors.FieldError{Field: field, Code: apperrors.CodeInvalidChoice,
+					Message: fmt.Sprintf("%s has %s audio in %q, this reference plays %s", name, got, slot, kind)})
+			}
+		}
+	}
+	for i, e := range format.Elements {
+		if e.Type == models.ElementVoice || e.Type == models.ElementSound {
+			check(fmt.Sprintf("elements[%d].slot", i), e.Scope, e.Slot, e.AssetKind(), e.IsRequired())
+		}
+	}
+	if b := format.Bed; b != nil {
+		check("bed.slot", b.Scope, b.Slot, models.AssetSound, b.IsRequired())
+	}
+	return issues
 }

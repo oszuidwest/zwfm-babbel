@@ -48,9 +48,6 @@ func TestTransactionFailuresAreDatabaseErrors(t *testing.T) {
 		{"StationVoiceService.Create begin", "StationVoice", apperrors.OpCreate, func(ctx context.Context) error {
 			return (&StationVoiceService{txManager: beginFails}).Create(ctx, &models.StationVoice{StationID: 1, VoiceID: 1})
 		}},
-		{"StationVoiceService.Delete begin", "StationVoice", apperrors.OpDelete, func(ctx context.Context) error {
-			return (&StationVoiceService{txManager: beginFails}).Delete(ctx, 1)
-		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

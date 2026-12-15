@@ -10,7 +10,7 @@ import (
 func TestAudioInputsUseConfiguredTempDirectory(t *testing.T) {
 	osDir, ownedDir := t.TempDir(), t.TempDir()
 	t.Setenv("TMPDIR", osDir)
-	c, rec := newAudioUploadContext(t, "audio", "clip.wav", strings.NewReader("audio"))
+	c, rec := newAudioUploadContext(t, "clip.wav", strings.NewReader("audio"))
 	upload, cleanup, ok := SaveAudioUpload(c, ownedDir, "audio", "story_42")
 	if !ok {
 		t.Fatalf("upload = %s", rec.Body)

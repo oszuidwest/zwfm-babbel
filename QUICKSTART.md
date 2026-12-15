@@ -111,7 +111,7 @@ unset PASSWORD
 # Create your first radio station
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/stations \
   -H "Content-Type: application/json" \
-  -d '{"name":"My Radio Station","max_stories_per_block":4,"pause_seconds":1.0}'
+  -d '{"name":"My Radio Station","pause_seconds":1.0}'
 
 # Create your first voice
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/voices \
@@ -119,10 +119,18 @@ curl -b cookies.txt -X POST http://localhost:8080/api/v1/voices \
   -d '{"name":"Main Newsreader"}'
 
 # Link the voice to the station. A bulletin only uses stories whose voice is linked
-# to the station. A jingle is optional, see Station-Voice Relationships below.
+# to the station. Its audio is optional, see Station-Voice Assets below.
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices \
   -H "Content-Type: application/json" \
   -d '{"station_id":1,"voice_id":1}'
+```
+
+Give the station a format, the order of its bulletin. Without one it makes no bulletins. This format plays one story:
+
+```bash
+curl -b cookies.txt -X PUT http://localhost:8080/api/v1/stations/1/format \
+  -H "Content-Type: application/json" \
+  -d '{"version":1,"elements":[{"id":"s1","type":"story"}]}'
 ```
 
 ## Step 7: Upload First Story
@@ -264,6 +272,7 @@ A newer MySQL version in the compose file upgrades the database files on its fir
 - Check MySQL is running: `docker compose ps`
 - Verify passwords match in .env file
 - Babbel stops at startup when it cannot migrate the database. The log names the migration and the reason
+- After an upgrade to 2.0, Babbel starts but logs `Station-voice recording is not imported` while a station-voice file could not be imported; see "Upgrading to 2.0" in the README
 
 **Permission errors?**
 - Check user role (admin, editor, viewer)
@@ -297,36 +306,28 @@ curl -g -b cookies.txt "http://localhost:8080/api/v1/stories?filter[weekdays][ba
 curl -b cookies.txt "http://localhost:8080/api/v1/stories?search=breaking%20news"
 ```
 
-### Station-Voice Relationships
+### Station-Voice Assets
 
 ```bash
-# Upload a jingle for the station-voice link from Step 6 (station_jingle.wav is
-# your own audio file; replace 1 with the link ID, here and below)
-curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/audio \
-  -F "jingle=@station_jingle.wav"
+# Upload a jingle and a spoken intro for the station-voice link from Step 6
+# (your own audio files; replace 1 with the link ID). The jingle starts the
+# voice 2.5 seconds in.
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/assets/jingle \
+  -F "audio=@station_jingle.wav" -F "kind=sound" -F "mix_point=2.5"
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/assets/intro \
+  -F "audio=@intro.wav" -F "kind=speech"
 
-# Then start the stories 2.5 seconds into the jingle. Set this only after the upload
-# worked: the delay also applies without a jingle, as silence.
-curl -b cookies.txt -X PUT http://localhost:8080/api/v1/station-voices/1 \
+# Play the intro and a story over the jingle, which fades out after the story
+curl -b cookies.txt -X PUT http://localhost:8080/api/v1/stations/1/format \
   -H "Content-Type: application/json" \
-  -d '{"mix_point": 2.5}'
+  -d '{"version":1,
+       "elements":[{"id":"intro","type":"voice","scope":"station_voice","slot":"intro","required":false},
+                   {"id":"s1","type":"story"}],
+       "bed":{"scope":"station_voice","slot":"jingle","required":false,"first":"intro","last":"s1",
+              "lead_in":{"cue":"mix_point"},"gain":0,"loop":false,"end":"fade","fade_seconds":3}}'
 
-# Optional: a spoken intro and outro by the newsreader around the stories
-# (intro.wav and outro.wav are your own recordings). Babbel normalizes them like
-# story audio.
-curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/intro \
-  -F "intro=@intro.wav"
-curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/outro \
-  -F "outro=@outro.wav"
-
-# Optional: repeat a short jingle under the whole bulletin, and let it play on
-# for 3 seconds after the outro while it fades out
-curl -b cookies.txt -X PUT http://localhost:8080/api/v1/station-voices/1 \
-  -H "Content-Type: application/json" \
-  -d '{"bed_loop": true, "bed_fade_out": 3}'
-
-# Remove the outro again
-curl -b cookies.txt -X DELETE http://localhost:8080/api/v1/station-voices/1/outro
+# Remove the intro again
+curl -b cookies.txt -X DELETE http://localhost:8080/api/v1/station-voices/1/assets/intro
 ```
 
 ### User Management

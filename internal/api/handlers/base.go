@@ -32,6 +32,7 @@ type HandlersDeps struct {
 	VoiceSvc              *services.VoiceService
 	UserSvc               *services.UserService
 	StationVoiceSvc       *services.StationVoiceService
+	AssetSvc              *services.AssetService
 	TTSSettingsSvc        *services.TTSSettingsService
 	PronunciationRulesSvc *services.PronunciationRulesService
 	TTSEnabled            bool
@@ -48,6 +49,7 @@ type Handlers struct {
 	voiceSvc              *services.VoiceService
 	userSvc               *services.UserService
 	stationVoiceSvc       *services.StationVoiceService
+	assetSvc              *services.AssetService
 	ttsSettingsSvc        *services.TTSSettingsService
 	pronunciationRulesSvc pronunciationRulesService
 	ttsEnabled            bool
@@ -65,6 +67,7 @@ func NewHandlers(deps HandlersDeps) *Handlers {
 		voiceSvc:              deps.VoiceSvc,
 		userSvc:               deps.UserSvc,
 		stationVoiceSvc:       deps.StationVoiceSvc,
+		assetSvc:              deps.AssetSvc,
 		ttsSettingsSvc:        deps.TTSSettingsSvc,
 		pronunciationRulesSvc: deps.PronunciationRulesSvc,
 		ttsEnabled:            deps.TTSEnabled,
@@ -140,22 +143,12 @@ func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 	}
 
 	if conflict, ok := errors.AsType[*apperrors.ConflictError](err); ok {
-		logErrorWithCause(strings.ToLower(fallbackResource), "conflict", err, conflict.Unwrap())
+		logErrorWithCause(strings.ToLower(fallbackResource), conflictType(conflict.Code), err, conflict.Unwrap())
 		utils.ProblemExtended(c, http.StatusConflict, conflict.Message, conflict.Code, conflict.Hint)
 		return
 	}
 
 	if handleAvailabilityError(c, err) {
-		return
-	}
-
-	if noStories, ok := errors.AsType[*apperrors.NoStoriesError](err); ok {
-		logError("bulletin", "no_stories", err)
-		utils.ProblemExtended(c, http.StatusConflict,
-			noStories.Error(),
-			apperrors.CodeBulletinNoStories,
-			"Add active stories with audio before generating a bulletin",
-		)
 		return
 	}
 
@@ -313,6 +306,15 @@ func logErrorWithCause(resource, errorType string, err error, cause error) {
 	logger.WithFields(fields).Log(context.Background(), errorLevel(errorType), err.Error())
 }
 
+// conflictType is the error_type of a conflict with code: a shortage of
+// stories is an operational signal, unlike other conflicts.
+func conflictType(code string) string {
+	if code == apperrors.CodeBulletinNoStories || code == apperrors.CodeBulletinInsufficientStories {
+		return "shortage"
+	}
+	return "conflict"
+}
+
 // errorLevel classifies a handleServiceError error_type, so that only server
 // failures log at Error.
 func errorLevel(errorType string) slog.Level {
@@ -321,7 +323,7 @@ func errorLevel(errorType string) slog.Level {
 		// Client errors and disconnects: the response tells the client what
 		// to fix, or nobody reads it, and the access log records the status.
 		return slog.LevelDebug
-	case "rate_limited", "upstream_failed", "no_stories", "database_busy":
+	case "rate_limited", "upstream_failed", "shortage", "database_busy":
 		// Operational signals: repeated occurrences may need operator attention.
 		return slog.LevelWarn
 	default:

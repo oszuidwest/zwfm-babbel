@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -427,18 +428,18 @@ func TestBindJSON_StationRequests(t *testing.T) {
 
 	t.Run("valid non-normalizer type", func(t *testing.T) {
 		t.Parallel()
-		req := bindCase[StationRequest](t, `{"name":"Test Station","max_stories_per_block":5,"pause_seconds":1.5}`, bindExpect{ok: true})
-		if req.Name != "Test Station" || req.MaxStoriesPerBlock == nil || *req.MaxStoriesPerBlock != 5 {
-			t.Errorf("got Name=%q MaxStoriesPerBlock=%v", req.Name, req.MaxStoriesPerBlock)
+		req := bindCase[StationRequest](t, `{"name":"Test Station","pause_seconds":1.5}`, bindExpect{ok: true})
+		if req.Name != "Test Station" || req.PauseSeconds == nil || *req.PauseSeconds != 1.5 {
+			t.Errorf("got Name=%q PauseSeconds=%v", req.Name, req.PauseSeconds)
 		}
 	})
 	t.Run("type mismatch", func(t *testing.T) {
 		t.Parallel()
-		bindCase[StationRequest](t, `{"name":"Test","max_stories_per_block":"five"}`, bindExpect{status: 400, field: "max_stories_per_block", code: "invalid_type"})
+		bindCase[StationRequest](t, `{"name":"Test","pause_seconds":"five"}`, bindExpect{status: 400, field: "pause_seconds", code: "invalid_type"})
 	})
-	t.Run("missing max stories per block", func(t *testing.T) {
+	t.Run("missing name", func(t *testing.T) {
 		t.Parallel()
-		bindCase[StationRequest](t, `{"name":"Test"}`, bindExpect{status: 422, field: "max_stories_per_block", code: "required"})
+		bindCase[StationRequest](t, `{"pause_seconds":1}`, bindExpect{status: 422, field: "name", code: "required"})
 	})
 	t.Run("missing station id", func(t *testing.T) {
 		t.Parallel()
@@ -455,7 +456,7 @@ func TestBindJSON_StationRequests(t *testing.T) {
 	})
 	t.Run("oversized trailing whitespace", func(t *testing.T) {
 		t.Parallel()
-		body := `{"name":"Test","max_stories_per_block":5}` + strings.Repeat(" ", int(maxJSONRequestBodyBytes))
+		body := `{"name":"Test"}` + strings.Repeat(" ", int(maxJSONRequestBodyBytes))
 		bindCase[StationRequest](t, body, bindExpect{status: 413})
 	})
 }
@@ -580,7 +581,7 @@ func TestSaveAudioUpload_ReadTimeout(t *testing.T) {
 
 func TestSaveAudioUpload_StorageFailure(t *testing.T) {
 	tempDir := filepath.Join(t.TempDir(), "missing")
-	c, w := newAudioUploadContext(t, "audio", "clip.wav", strings.NewReader("audio bytes"))
+	c, w := newAudioUploadContext(t, "clip.wav", strings.NewReader("audio bytes"))
 	_, _, ok := SaveAudioUpload(c, tempDir, "audio", "upload_contract_test")
 	checkBindResult(t, w, ok, bindExpect{status: 500})
 	if strings.Contains(w.Body.String(), tempDir) {
@@ -606,7 +607,7 @@ func TestSaveAudioUpload_StreamsToSingleFile(t *testing.T) {
 				read += int64(len(p))
 				return len(p), nil
 			})
-			c, w := newAudioUploadContext(t, "audio", "../../news clip.MP3", io.LimitReader(content, size))
+			c, w := newAudioUploadContext(t, "../../news clip.MP3", io.LimitReader(content, size))
 			path, cleanup, ok := SaveAudioUpload(c, tempDir, "audio", "story_42")
 			if !ok {
 				t.Fatalf("SaveAudioUpload() failed: %s", w.Body.String())
@@ -639,7 +640,7 @@ func TestSaveAudioUpload_RejectedUploadLeavesNoFile(t *testing.T) {
 		want     bindExpect
 	}{
 		{name: "one byte over file limit", filename: "clip.wav", size: maxAudioUploadBytes + 1, want: bindExpect{status: 413}},
-		{name: "unsupported", filename: "notes.txt", size: 33 << 20, want: bindExpect{status: 422, field: "jingle", code: "unsupported"}},
+		{name: "unsupported", filename: "notes.txt", size: 33 << 20, want: bindExpect{status: 422, field: "audio", code: "unsupported"}},
 		// As with FormFile, the size check wins over the extension check.
 		{name: "unsupported and too large", filename: "notes.txt", size: maxAudioUploadBytes + 1, want: bindExpect{status: 413}},
 	}
@@ -656,8 +657,8 @@ func TestSaveAudioUpload_RejectedUploadLeavesNoFile(t *testing.T) {
 				clear(p)
 				return len(p), nil
 			})
-			c, w := newAudioUploadContext(t, "jingle", tt.filename, io.LimitReader(content, tt.size))
-			path, cleanup, ok := SaveAudioUpload(c, tempDir, "jingle", "upload_contract_test")
+			c, w := newAudioUploadContext(t, tt.filename, io.LimitReader(content, tt.size))
+			path, cleanup, ok := SaveAudioUpload(c, tempDir, "audio", "upload_contract_test")
 			checkBindResult(t, w, ok, tt.want)
 			if path != "" || cleanup != nil {
 				t.Fatalf("failed upload = %q, cleanup present: %v", path, cleanup != nil)
@@ -859,13 +860,13 @@ func TestSaveAudioUpload_PartLimit(t *testing.T) {
 }
 
 // newAudioUploadContext returns a context whose multipart body holds content as
-// a file part for field, named filename. Only the multipart framing is held in
+// a file part for the audio field, named filename. Only the multipart framing is held in
 // memory.
-func newAudioUploadContext(t *testing.T, field, filename string, content io.Reader) (*gin.Context, *httptest.ResponseRecorder) {
+func newAudioUploadContext(t *testing.T, filename string, content io.Reader) (*gin.Context, *httptest.ResponseRecorder) {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	if _, err := writer.CreateFormFile(field, filename); err != nil {
+	if _, err := writer.CreateFormFile("audio", filename); err != nil {
 		t.Fatal(err)
 	}
 	header := body.String()
@@ -897,7 +898,7 @@ func TestSaveAudioUpload_SameFilenameGetsOwnFile(t *testing.T) {
 	tempDir := t.TempDir()
 	save := func(content string) (string, func() error) {
 		t.Helper()
-		c, w := newAudioUploadContext(t, "audio", "news clip.MP3", strings.NewReader(content))
+		c, w := newAudioUploadContext(t, "news clip.MP3", strings.NewReader(content))
 		path, cleanup, ok := SaveAudioUpload(c, tempDir, "audio", "story_42")
 		if !ok {
 			t.Fatalf("SaveAudioUpload() failed: %s", w.Body.String())
@@ -958,4 +959,59 @@ func (failingReadCloser) Read(_ []byte) (int, error) {
 
 func (failingReadCloser) Close() error {
 	return nil
+}
+
+// The named text fields reach the caller from before and after the file; the
+// first value wins and other fields are ignored. A long value is refused, not
+// cut, which could change a number.
+func TestSaveAudioUploadWithFields(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		mixPoint string
+		want     map[string]string
+	}{
+		{"fits", strings.Repeat("1", maxUploadFieldBytes), map[string]string{"kind": "sound", "mix_point": strings.Repeat("1", maxUploadFieldBytes)}},
+		{"too long", strings.Repeat("0", maxUploadFieldBytes) + "1", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			for _, field := range [][2]string{{"kind", "sound"}, {"kind", "speech"}, {"other", "x"}} {
+				if err := writer.WriteField(field[0], field[1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			part, err := writer.CreateFormFile("audio", "a.wav")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write([]byte("RIFF")); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.WriteField("mix_point", tt.mixPoint); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			c, w := newTestContext(t, "")
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			c.Request.Body = io.NopCloser(&body)
+
+			_, values, cleanup, ok := SaveAudioUploadWithFields(c, t.TempDir(), "audio", "asset", "kind", "mix_point", "loop_end")
+			if tt.want == nil {
+				if ok || w.Code != http.StatusBadRequest {
+					t.Fatalf("SaveAudioUploadWithFields() = %v, %d; want 400", ok, w.Code)
+				}
+				return
+			}
+			if !ok {
+				t.Fatalf("SaveAudioUploadWithFields() failed: %s", w.Body.String())
+			}
+			t.Cleanup(func() { _ = cleanup() })
+			if !maps.Equal(values, tt.want) {
+				t.Fatalf("values = %v, want %v", values, tt.want)
+			}
+		})
+	}
 }

@@ -3,7 +3,7 @@ jsonSchemaDialect: https://spec.openapis.org/oas/3.1/dialect/base
 info:
   title: Babbel API
   description: |
-    HTTP API for generating audio news bulletins. Combines news stories with station-specific jingles using FFmpeg.
+    HTTP API for generating audio news bulletins. Combines news stories with station and station-voice audio assets using FFmpeg.
 
     ## API Design Notes
 
@@ -11,7 +11,7 @@ info:
     - Story create/update: Use `POST /stories` and `PUT /stories/{id}` with JSON body
     - Audio upload: Use separate endpoint `POST /stories/{id}/audio` with binary audio data
     - StationVoice create/update: Use `POST /station-voices` and `PUT /station-voices/{id}` with JSON body
-    - Jingle upload: Use separate endpoint `POST /station-voices/{id}/audio` with binary audio data
+    - Station and station-voice audio: Use the named asset endpoints `POST /stations/{id}/assets/{slot}` and `POST /station-voices/{id}/assets/{slot}`
     - Metadata: Returned as a JSON object
 
     ## Validation errors
@@ -197,10 +197,10 @@ info:
 
     ## Architecture
 
-    Station-voice junction table:
-    - Each voice has different jingles per station
-    - Mix point defines when the spoken audio (intro, stories, outro) starts over the jingle
-    - Files stored as `station_{station_id}_voice_{voice_id}_{part}.wav`, where part is `jingle`, `intro` or `outro`
+    Station audio:
+    - Stations and station-voices hold named assets, one recording per slot
+    - The station format places those assets and the stories in the bulletin
+    - Cues such as `mix_point` belong to the asset
 
     ## CORS
 
@@ -242,7 +242,7 @@ tags:
   - name: Bulletin
     description: Audio bulletin generation
   - name: Station-Voices
-    description: Station-specific voice jingle management
+    description: Station-voice relationships and their assets
   - name: Automation
     description: Public endpoints for radio automation systems (mAirList, RadioDJ, etc.)
 
@@ -306,7 +306,16 @@ paths:
         - If `max_age > 0`: Returns cached bulletin if created on the current local day and younger than max_age, otherwise generates new
         - If `max_age = 0`: Always generates a fresh bulletin
         - If endpoint is disabled (no API key configured): Returns 404
-        - If the station has no eligible stories: Returns 409 `bulletin.no_stories`
+        - If the station has no bulletin format: Returns 409 `bulletin.no_format`
+        - If fewer playable stories than story blocks are available: Returns 409
+          `bulletin.no_stories` for none, otherwise `bulletin.insufficient_stories`,
+          with a detail such as "2 playable stories for 3 story blocks"
+        - If a required asset of the format is missing, an asset has the wrong kind, or the
+          bed's lead-in needs a mix point its asset lacks: Returns 409 `bulletin.missing_asset`,
+          with a detail that names the slot and its station or station-voice
+        - If the format does not fit its audio (a block before the start, a bed that ends
+          before it starts or cannot backtime, a bulletin over 3600 s): Returns 409
+          `bulletin.invalid_timing`, with a detail that says why
         - If a referenced resource disappears during generation: Returns 409 `bulletin.reference_missing`
 
         **Concurrency**: Only one bulletin can be generated per station at a time.
@@ -413,22 +422,62 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         '409':
-          description: The station has no eligible stories (`bulletin.no_stories`), or a referenced resource disappeared during generation (`bulletin.reference_missing`)
+          description: The station has no format (`bulletin.no_format`), too few playable stories for its story blocks (`bulletin.no_stories`, `bulletin.insufficient_stories`), a required asset is missing or unusable (`bulletin.missing_asset`), the format does not fit its audio (`bulletin.invalid_timing`), or a referenced resource disappeared during generation (`bulletin.reference_missing`)
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ConflictError'
               examples:
+                no_format:
+                  summary: No bulletin format
+                  value:
+                    type: "https://babbel.api/problems/bulletin.no_format"
+                    title: "Conflict"
+                    status: 409
+                    detail: "station 1 has no bulletin format"
+                    instance: "/public/stations/1/bulletin.wav"
+                    code: "bulletin.no_format"
+                    hint: "Set the station's format with PUT /stations/{id}/format"
                 no_stories:
-                  summary: No eligible stories
+                  summary: No playable stories
                   value:
                     type: "https://babbel.api/problems/bulletin.no_stories"
                     title: "Conflict"
                     status: 409
-                    detail: "no active stories available for station 1"
+                    detail: "0 playable stories for 3 story blocks"
                     instance: "/public/stations/1/bulletin.wav"
                     code: "bulletin.no_stories"
-                    hint: "Add active stories with audio before generating a bulletin"
+                    hint: "Add playable stories for this station"
+                insufficient_stories:
+                  summary: Too few playable stories
+                  value:
+                    type: "https://babbel.api/problems/bulletin.insufficient_stories"
+                    title: "Conflict"
+                    status: 409
+                    detail: "2 playable stories for 3 story blocks"
+                    instance: "/public/stations/1/bulletin.wav"
+                    code: "bulletin.insufficient_stories"
+                    hint: "Add playable stories, or remove story blocks from the station format"
+                missing_asset:
+                  summary: A required asset is missing
+                  value:
+                    type: "https://babbel.api/problems/bulletin.missing_asset"
+                    title: "Conflict"
+                    status: 409
+                    detail: "Required sound asset \"opener\" of station 1 is missing"
+                    instance: "/public/stations/1/bulletin.wav"
+                    code: "bulletin.missing_asset"
+                    hint: "Upload the asset, or change the station's format"
+                invalid_timing:
+                  summary: The format does not fit its audio
+                  value:
+                    type: "https://babbel.api/problems/bulletin.invalid_timing"
+                    title: "Conflict"
+                    status: 409
+                    detail: "The format of station 1 does not fit its audio: the bed cannot backtime: the 5.000 s window cannot hold the 4.000 s head and the 2.000 s ending"
+                    instance: "/public/stations/1/bulletin.wav"
+                    code: "bulletin.invalid_timing"
+                    hint: "Change the station's format, or the bed asset's loop cues"
                 reference_missing:
                   summary: A resource disappeared during generation
                   value:
@@ -748,7 +797,6 @@ paths:
         Available filter fields:
         - `id` - Station ID
         - `name` - Station name (supports like operator for substring matching)
-        - `max_stories_per_block` - Maximum stories per bulletin block
         - `pause_seconds` - Pause duration between stories
         - `created_at` - Creation timestamp
         - `updated_at` - Last update timestamp
@@ -757,7 +805,6 @@ paths:
         Available sort fields:
         - `id` - Station ID
         - `name` - Station name (default: ascending)
-        - `max_stories_per_block` - Max stories per block
         - `pause_seconds` - Pause duration
         - `created_at` - Creation timestamp
         - `updated_at` - Last update timestamp
@@ -766,9 +813,9 @@ paths:
         - Search by name: `?search=Radio`
         - Filter by name (contains): `?filter[name][like]=FM`
         - Sort by creation date: `?sort=-created_at`
-        - Filter by max stories: `?filter[max_stories_per_block][gte]=5`
-        - Field selection: `?fields=id,name,max_stories_per_block`
-        - Complex query: `?search=Radio&filter[max_stories_per_block][gte]=5&sort=name&fields=id,name`
+        - Filter by pause: `?filter[pause_seconds][gte]=1`
+        - Field selection: `?fields=id,name,pause_seconds`
+        - Complex query: `?search=Radio&filter[pause_seconds][gte]=1&sort=name&fields=id,name`
       tags:
         - Stations
       parameters:
@@ -792,13 +839,11 @@ paths:
                     data:
                       - id: 1
                         name: "Radio Station 1"
-                        max_stories_per_block: 5
                         pause_seconds: 2.0
                         created_at: "2024-01-15T10:30:00Z"
                         updated_at: "2024-01-15T10:30:00Z"
                       - id: 2
                         name: "News FM"
-                        max_stories_per_block: 8
                         pause_seconds: 1.5
                         created_at: "2024-01-16T14:20:00Z"
                         updated_at: "2024-01-16T14:20:00Z"
@@ -811,7 +856,6 @@ paths:
                     data:
                       - id: 1
                         name: "Radio Station 1"
-                        max_stories_per_block: 5
                         pause_seconds: 2.0
                         created_at: "2024-01-15T10:30:00Z"
                         updated_at: "2024-01-15T10:30:00Z"
@@ -836,7 +880,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StationInput'
+              $ref: '#/components/schemas/StationCreateInput'
       responses:
         '201':
           description: Station created
@@ -945,6 +989,78 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/stations/{id}/format:
+    get:
+      operationId: getStationsIdFormat
+      summary: Get the station's bulletin format
+      description: |
+        Returns the station's bulletin format. The format is null until one
+        is set; a station without a format makes no bulletins
+        (`bulletin.no_format`).
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: The format
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationFormat'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      operationId: putStationsIdFormat
+      summary: Replace the station's bulletin format
+      description: |
+        Replaces the format whole. Besides the document's own rules, every
+        required `station` reference must name an asset of the station, every
+        required `station_voice` reference an asset of each station-voice of
+        the station, and any asset a reference names must be of the kind it
+        plays (`speech` for a voice block, `sound` for a sound block and the
+        bed). Errors name the field from the request root, for example
+        `elements[2].slot`.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulletinFormat'
+      responses:
+        '200':
+          description: The stored format
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationFormat'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2467,6 +2583,193 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /api/v1/stations/{id}/assets:
+    get:
+      operationId: getStationsIdAssets
+      summary: List station assets
+      description: |
+        Lists the named audio of a station, ordered by slot. Needs `stations` read
+        permission.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: The assets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/stations/{id}/assets/{slot}:
+    get:
+      operationId: getStationsIdAssetsSlot
+      summary: Get a station asset
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      responses:
+        '200':
+          description: The asset
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      operationId: postStationsIdAssetsSlot
+      summary: Upload a station asset
+      description: |
+        Creates or replaces the asset in the slot. Speech is converted like
+        story audio, to mono at -16 LUFS, trimmed when silence trimming is
+        configured; sound is
+        converted to stereo at its own level. The upload describes the whole
+        asset: a cue it leaves out is unset. The audio file and its metadata
+        are published together, and a replaced file is removed afterwards.
+        Needs `stations` write permission.
+
+        Errors:
+        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
+        - 404: the station does not exist.
+        - 408: the upload did not complete within the time limit.
+        - 413: the file is larger than 100 MB.
+        - 422: the slot is invalid; the `audio` file is missing (`required`),
+          has an unsupported extension (`unsupported`), cannot be decoded
+          (`undecodable_audio`), or speech is silent (`silent_audio`); `kind`
+          is missing or invalid; a cue is not a number, is set on speech
+          (`unsupported`), is negative, lies past the end of the converted
+          audio (`out_of_range`), or only one of `loop_start` and `loop_end`
+          is set (`required`). The existing asset is kept.
+        - 500: the server could not store or process the file.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetUpload'
+      responses:
+        '200':
+          description: Asset replaced
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '201':
+          description: Asset created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+    delete:
+      operationId: deleteStationsIdAssetsSlot
+      summary: Remove a station asset
+      description: |
+        Removes the asset. The daily cleanup removes unreferenced files older than 24 hours. Needs `stations` write permission.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      responses:
+        '204':
+          description: Asset removed
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+
+  /api/v1/stations/{id}/assets/{slot}/audio:
+    get:
+      operationId: getStationsIdAssetsSlotAudio
+      summary: Download station asset audio
+      description: |
+        Streams the processed WAV file of the asset.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+        - $ref: '#/components/parameters/rangeHeader'
+        - $ref: '#/components/parameters/ifModifiedSinceHeader'
+      responses:
+        '200':
+          $ref: '#/components/responses/AudioOK'
+        '206':
+          $ref: '#/components/responses/AudioPartialContent'
+        '304':
+          $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /api/v1/stations/{id}/bulletins:
     get:
       operationId: getStationsIdBulletins
@@ -2794,24 +3097,14 @@ paths:
         - `id` - Station-voice relationship ID
         - `station_id` - Station ID
         - `voice_id` - Voice ID
-        - `audio_url` - Filter by audio presence (deprecated, use `has_audio`)
-        - `has_audio` - Boolean jingle-audio presence
-        - `mix_point` - Mix point in seconds
         - `created_at` - Creation timestamp
         - `updated_at` - Last update timestamp
-
-        ## Audio Filtering
-        Filter station-voices by jingle audio presence:
-        - `filter[has_audio]=false` - Station-voices without jingle audio
-        - `filter[has_audio]=true` - Station-voices with jingle audio
 
         ## Sort Fields
         Available sort fields:
         - `id` - Relationship ID (default: ascending)
         - `station_id` - Station ID
         - `voice_id` - Voice ID
-        - `audio_url` - Audio presence (maps to audio_file column)
-        - `mix_point` - Mix point value
         - `created_at` - Creation timestamp
         - `updated_at` - Last update timestamp
         
@@ -2819,7 +3112,7 @@ paths:
         - Filter by station: `?filter[station_id]=1`
         - Filter by voice: `?filter[voice_id]=2`
         - Sort by creation date: `?sort=-created_at`
-        - Field selection: `?fields=id,station_name,voice_name,mix_point`
+        - Field selection: `?fields=id,station_name,voice_name,created_at`
         - Complex query: `?filter[station_id]=1&sort=-created_at&fields=id,station_name,voice_name`
       tags:
         - Station-Voices
@@ -2846,17 +3139,6 @@ paths:
                         voice_id: 1
                         station_name: "Radio Station 1"
                         voice_name: "Sarah Johnson"
-                        mix_point: 2.5
-                        audio_file: "station_1_voice_1_jingle.wav"
-                        audio_url: "/station-voices/1/audio"
-                        intro_file: "station_1_voice_1_intro.wav"
-                        intro_duration_seconds: 3.2
-                        intro_url: "/station-voices/1/intro"
-                        outro_file: "station_1_voice_1_outro.wav"
-                        outro_duration_seconds: 2.4
-                        outro_url: "/station-voices/1/outro"
-                        bed_loop: true
-                        bed_fade_out: 3.0
                         created_at: "2024-01-15T10:30:00Z"
                         updated_at: "2024-01-15T10:30:00Z"
                       - id: 2
@@ -2864,17 +3146,6 @@ paths:
                         voice_id: 2
                         station_name: "Radio Station 1"
                         voice_name: "Mike Davis"
-                        mix_point: 3.0
-                        audio_file: "station_1_voice_2_jingle.wav"
-                        audio_url: "/station-voices/2/audio"
-                        intro_file: ""
-                        intro_duration_seconds: null
-                        intro_url: null
-                        outro_file: ""
-                        outro_duration_seconds: null
-                        outro_url: null
-                        bed_loop: false
-                        bed_fade_out: 0.0
                         created_at: "2024-01-16T14:20:00Z"
                         updated_at: "2024-01-16T14:20:00Z"
                     total: 2
@@ -2892,7 +3163,8 @@ paths:
       operationId: postStationVoices
       summary: Create a new station-voice relationship
       description: |
-        Create station-voice relationship with JSON body. Jingle audio file must be uploaded separately via POST /station-voices/{id}/audio.
+        Create station-voice relationship with JSON body. Upload its audio
+        as named assets with `POST /station-voices/{id}/assets/{slot}`.
         A `station_id` or `voice_id` that does not exist fails with 422
         (`errors[].code` is `not_found`).
       tags:
@@ -2906,7 +3178,6 @@ paths:
             example:
               station_id: 1
               voice_id: 2
-              mix_point: 2.5
       responses:
         '201':
           description: Station-voice relationship created
@@ -2938,33 +3209,55 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
-  /api/v1/station-voices/{id}/audio:
+  /api/v1/station-voices/{id}/assets:
     get:
-      operationId: getStationVoicesIdAudio
-      summary: Download station-voice jingle file
+      operationId: getStationVoicesIdAssets
+      summary: List station-voice assets
       description: |
-        Streams the processed jingle WAV file.
+        Lists the named audio of a station-voice, ordered by slot. Needs `voices` read
+        permission.
       tags:
         - Station-Voices
       parameters:
         - $ref: '#/components/parameters/id'
-        - $ref: '#/components/parameters/rangeHeader'
-        - $ref: '#/components/parameters/ifModifiedSinceHeader'
       responses:
         '200':
-          $ref: '#/components/responses/AudioOK'
-        '206':
-          $ref: '#/components/responses/AudioPartialContent'
-        '304':
-          $ref: '#/components/responses/AudioNotModified'
-        '412':
-          $ref: '#/components/responses/AudioPreconditionFailed'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          description: The assets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetList'
         '404':
           $ref: '#/components/responses/NotFound'
-        '416':
-          $ref: '#/components/responses/RangeNotSatisfiable'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/station-voices/{id}/assets/{slot}:
+    get:
+      operationId: getStationVoicesIdAssetsSlot
+      summary: Get a station-voice asset
+      tags:
+        - Station-Voices
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
+      responses:
+        '200':
+          description: The asset
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2972,156 +3265,60 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
     post:
-      operationId: postStationVoicesIdAudio
-      summary: Upload station-voice jingle file
+      operationId: postStationVoicesIdAssetsSlot
+      summary: Upload a station-voice asset
       description: |
-        Upload jingle audio file for a station-voice relationship. Accepts WAV, MP3, M4A, AAC, OGG, FLAC, and Opus files.
+        Creates or replaces the asset in the slot. Speech is converted like
+        story audio, to mono at -16 LUFS, trimmed when silence trimming is
+        configured; sound is
+        converted to stereo at its own level. The upload describes the whole
+        asset: a cue it leaves out is unset. The audio file and its metadata
+        are published together, and a replaced file is removed afterwards.
+        Needs `voices` write permission.
 
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
+        - 404: the station-voice does not exist.
         - 408: the upload did not complete within the time limit.
-        - 409 `stationvoice.pair_changed`: the station-voice moved to another
-          station or voice while the upload ran. Nothing is stored; upload the
-          jingle again.
         - 413: the file is larger than 100 MB.
-        - 422: the `jingle` file is missing (`required`), has an unsupported
-          extension (`unsupported`), or cannot be decoded as audio
-          (`undecodable_audio`).
+        - 422: the slot is invalid; the `audio` file is missing (`required`),
+          has an unsupported extension (`unsupported`), cannot be decoded
+          (`undecodable_audio`), or speech is silent (`silent_audio`); `kind`
+          is missing or invalid; a cue is not a number, is set on speech
+          (`unsupported`), is negative, lies past the end of the converted
+          audio (`out_of_range`), or only one of `loop_start` and `loop_end`
+          is set (`required`). The existing asset is kept.
         - 500: the server could not store or process the file.
       tags:
         - Station-Voices
       parameters:
         - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
       requestBody:
         required: true
         content:
           multipart/form-data:
             schema:
-              type: object
-              required:
-                - jingle
-              properties:
-                jingle:
-                  $ref: '#/components/schemas/AudioUploadFile'
-      responses:
-        '201':
-          description: Jingle uploaded successfully
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MessageResponse'
-              example:
-                message: "Jingle uploaded successfully"
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '408':
-          $ref: '#/components/responses/RequestTimeout'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '504':
-          $ref: '#/components/responses/GatewayTimeout'
-
-  /api/v1/station-voices/{id}/intro:
-    get:
-      operationId: getStationVoicesIdIntro
-      summary: Download station-voice intro
-      description: |
-        Streams the processed intro WAV file. Returns 404 when the station-voice has no intro.
-      tags:
-        - Station-Voices
-      parameters:
-        - $ref: '#/components/parameters/id'
-        - $ref: '#/components/parameters/rangeHeader'
-        - $ref: '#/components/parameters/ifModifiedSinceHeader'
+              $ref: '#/components/schemas/AssetUpload'
       responses:
         '200':
-          $ref: '#/components/responses/AudioOK'
-        '206':
-          $ref: '#/components/responses/AudioPartialContent'
-        '304':
-          $ref: '#/components/responses/AudioNotModified'
-        '412':
-          $ref: '#/components/responses/AudioPreconditionFailed'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '416':
-          $ref: '#/components/responses/RangeNotSatisfiable'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-    post:
-      operationId: postStationVoicesIdIntro
-      summary: Upload station-voice intro
-      description: |
-        Upload the spoken intro of a station-voice. Bulletins of this voice on
-        this station play it before the first story, with the station's
-        `pause_seconds` in between. Like story audio, it is converted to mono
-        and normalized to -16 LUFS. An upload replaces the existing intro.
-
-        Errors:
-        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
-        - 408: the upload did not complete within the time limit.
-        - 409 `stationvoice.pair_changed`: the station-voice moved to another
-          station or voice while the upload ran. Nothing is stored; upload the
-          intro again.
-        - 413: the file is larger than 100 MB.
-        - 422: the `intro` file is missing (`required`), has an unsupported
-          extension (`unsupported`), cannot be decoded as audio
-          (`undecodable_audio`), or is silent, below -50 LUFS, or shorter
-          than 100 ms after silence trimming (`silent_audio`). The existing
-          intro is kept.
-        - 500: the server could not store or process the file.
-      tags:
-        - Station-Voices
-      parameters:
-        - $ref: '#/components/parameters/id'
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required:
-                - intro
-              properties:
-                intro:
-                  $ref: '#/components/schemas/AudioUploadFile'
-      responses:
-        '201':
-          description: Intro uploaded successfully
+          description: Asset replaced
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
-              example:
-                message: "Intro uploaded successfully"
+                $ref: '#/components/schemas/Asset'
+        '201':
+          description: Asset created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '408':
           $ref: '#/components/responses/RequestTimeout'
-        '409':
-          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '422':
@@ -3137,22 +3334,22 @@ paths:
         '504':
           $ref: '#/components/responses/GatewayTimeout'
     delete:
-      operationId: deleteStationVoicesIdIntro
-      summary: Remove station-voice intro
+      operationId: deleteStationVoicesIdAssetsSlot
+      summary: Remove a station-voice asset
       description: |
-        Removes the intro of a station-voice, so its bulletins play without
-        it. Succeeds when the station-voice has no intro.
+        Removes the asset. The daily cleanup removes unreferenced files older than 24 hours. Needs `voices` write permission.
       tags:
         - Station-Voices
       parameters:
         - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
       responses:
         '204':
-          description: Intro removed
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          description: Asset removed
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3161,17 +3358,20 @@ paths:
           $ref: '#/components/responses/InternalServerError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
 
-  /api/v1/station-voices/{id}/outro:
+  /api/v1/station-voices/{id}/assets/{slot}/audio:
     get:
-      operationId: getStationVoicesIdOutro
-      summary: Download station-voice outro
+      operationId: getStationVoicesIdAssetsSlotAudio
+      summary: Download station-voice asset audio
       description: |
-        Streams the processed outro WAV file. Returns 404 when the station-voice has no outro.
+        Streams the processed WAV file of the asset.
       tags:
         - Station-Voices
       parameters:
         - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/assetSlot'
         - $ref: '#/components/parameters/rangeHeader'
         - $ref: '#/components/parameters/ifModifiedSinceHeader'
       responses:
@@ -3195,86 +3395,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
-    post:
-      operationId: postStationVoicesIdOutro
-      summary: Upload station-voice outro
-      description: |
-        Upload the spoken outro of a station-voice. Bulletins of this voice on
-        this station play it after the last story, with the station's
-        `pause_seconds` in between. It works like
-        `POST /api/v1/station-voices/{id}/intro`, with the file in the `outro`
-        field.
-      tags:
-        - Station-Voices
-      parameters:
-        - $ref: '#/components/parameters/id'
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required:
-                - outro
-              properties:
-                outro:
-                  $ref: '#/components/schemas/AudioUploadFile'
-      responses:
-        '201':
-          description: Outro uploaded successfully
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MessageResponse'
-              example:
-                message: "Outro uploaded successfully"
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '408':
-          $ref: '#/components/responses/RequestTimeout'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '504':
-          $ref: '#/components/responses/GatewayTimeout'
-    delete:
-      operationId: deleteStationVoicesIdOutro
-      summary: Remove station-voice outro
-      description: |
-        Removes the outro of a station-voice, so its bulletins play without
-        it. Succeeds when the station-voice has no outro.
-      tags:
-        - Station-Voices
-      parameters:
-        - $ref: '#/components/parameters/id'
-      responses:
-        '204':
-          description: Outro removed
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/station-voices/{id}:
     get:
@@ -3310,14 +3430,11 @@ paths:
         A `station_id` or `voice_id` that does not exist fails with 422
         (`errors[].code` is `not_found`); 404 means only that the station-voice
         in the path does not exist.
-        Jingle audio file must be uploaded separately via POST /station-voices/{id}/audio.
-
-        `station_id` and `voice_id` cannot change while the station-voice has a
-        jingle, intro or outro (409 `stationvoice.jingle_locked`); create a
-        station-voice for the new station and voice, upload its audio, then
-        delete this one. Sending
-        the current values is accepted. This check comes first, so such a change
-        gets the 409 even when the new station or voice does not exist.
+        `station_id` and `voice_id` cannot change while the station-voice has
+        assets (409 `stationvoice.has_assets`); create a station-voice for the
+        new station and voice, upload its assets, then delete this one. This
+        check comes first, so such a change gets the 409 even when the new
+        station or voice does not exist.
       tags:
         - Station-Voices
       parameters:
@@ -3331,7 +3448,6 @@ paths:
             example:
               station_id: 1
               voice_id: 3
-              mix_point: 3.0
       responses:
         '200':
           description: Station-voice relationship updated
@@ -3442,6 +3558,16 @@ components:
         with 422 Unprocessable Entity (`errors[].field` is `id`, code
         `invalid_format`); a zero, negative or too large ID with code
         `out_of_range`.
+    assetSlot:
+      name: slot
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z][a-z0-9_]{0,63}$'
+      description: |
+        Slot name. A slot that does not match the pattern is rejected with
+        422 (`errors[].field` is `slot`, code `invalid_format`).
     audioVoiceId:
       name: voice_id
       in: query
@@ -3586,7 +3712,6 @@ components:
         properties:
           id: { $ref: '#/components/schemas/IntegerFilter' }
           name: { $ref: '#/components/schemas/StringFilter' }
-          max_stories_per_block: { $ref: '#/components/schemas/IntegerFilter' }
           pause_seconds: { $ref: '#/components/schemas/NumberFilter' }
           created_at: { $ref: '#/components/schemas/DateTimeFilter' }
           updated_at: { $ref: '#/components/schemas/DateTimeFilter' }
@@ -3690,7 +3815,7 @@ components:
       in: query
       style: deepObject
       explode: true
-      description: Typed station-voice filters. Use `has_audio` to filter by audio presence.
+      description: Typed station-voice filters using `filter[field]` or `filter[field][operator]`.
       schema:
         type: object
         additionalProperties: false
@@ -3698,9 +3823,6 @@ components:
           id: { $ref: '#/components/schemas/IntegerFilter' }
           station_id: { $ref: '#/components/schemas/IntegerFilter' }
           voice_id: { $ref: '#/components/schemas/IntegerFilter' }
-          audio_url: { $ref: '#/components/schemas/StringFilter', deprecated: true, description: 'Use `has_audio` for presence filtering.' }
-          has_audio: { $ref: '#/components/schemas/PresenceFilter' }
-          mix_point: { $ref: '#/components/schemas/NumberFilter' }
           created_at: { $ref: '#/components/schemas/DateTimeFilter' }
           updated_at: { $ref: '#/components/schemas/DateTimeFilter' }
 
@@ -4022,6 +4144,103 @@ components:
         Audio file (WAV, MP3, M4A, AAC, OGG, FLAC, or Opus). Maximum file size
         is 100 MB; larger uploads are rejected with 413 Payload Too Large.
 
+    Asset:
+      type: object
+      description: |
+        A named recording of a station or station-voice. Cues are seconds
+        into the file and are null when unset; only a sound has cues.
+      required:
+        - slot
+        - kind
+        - duration_seconds
+        - mix_point
+        - loop_start
+        - loop_end
+        - fade_seconds
+        - audio_url
+        - updated_at
+      properties:
+        slot:
+          type: string
+          example: opener
+        kind:
+          $ref: '#/components/schemas/AssetKind'
+        duration_seconds:
+          type: number
+          format: double
+          description: Length of the processed audio
+        mix_point:
+          type: [number, 'null']
+          format: double
+          minimum: 0
+          description: Where the first block under the bed starts, for a bed whose lead-in uses the mix_point cue
+        loop_start:
+          type: [number, 'null']
+          format: double
+          minimum: 0
+          description: Start of the loop region; set together with loop_end
+        loop_end:
+          type: [number, 'null']
+          format: double
+          minimum: 0
+          description: End of the loop region; the ending runs from here to the end of the file
+        fade_seconds:
+          type: [number, 'null']
+          format: double
+          minimum: 0
+          description: Default fade of this sound as a bed
+        audio_url:
+          type: string
+          example: /stations/1/assets/opener/audio
+        updated_at:
+          type: string
+          format: date-time
+
+    AssetKind:
+      type: string
+      enum: [speech, sound]
+      description: |
+        `speech` is processed like story audio (mono, -16 LUFS); `sound`
+        keeps its stereo level.
+
+    AssetList:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Asset'
+
+    AssetUpload:
+      type: object
+      required:
+        - audio
+        - kind
+      properties:
+        audio:
+          $ref: '#/components/schemas/AudioUploadFile'
+        kind:
+          $ref: '#/components/schemas/AssetKind'
+        mix_point:
+          type: number
+          minimum: 0
+          description: Seconds; at most the length of the converted audio. Sound only.
+        loop_start:
+          type: number
+          minimum: 0
+          description: Seconds; below loop_end. Sound only.
+        loop_end:
+          type: number
+          minimum: 0
+          description: Seconds; at most the length of the converted audio. Sound only.
+        fade_seconds:
+          type: number
+          minimum: 0
+          maximum: 999.999
+          description: Default fade in seconds. Sound only.
+
     MessageResponse:
       type: object
       description: Confirmation message
@@ -4049,7 +4268,6 @@ components:
       required:
         - id
         - name
-        - max_stories_per_block
         - pause_seconds
         - created_at
         - updated_at
@@ -4064,9 +4282,6 @@ components:
           maxLength: 255
           description: Unique station name (must be unique across all stations)
           x-unique: true
-        max_stories_per_block:
-          type: integer
-          minimum: 1
         pause_seconds:
           type: number
           format: float
@@ -4085,7 +4300,6 @@ components:
       additionalProperties: false
       required:
         - name
-        - max_stories_per_block
       properties:
         name:
           type: string
@@ -4094,10 +4308,6 @@ components:
           pattern: '[^\s\x85]'
           description: Unique station name (must be unique across all stations)
           x-unique: true
-        max_stories_per_block:
-          type: integer
-          minimum: 1
-          maximum: 50
         pause_seconds:
           type: number
           format: float
@@ -4279,25 +4489,168 @@ components:
             $ref: '#/components/schemas/PronunciationRuleInput'
           description: Complete replacement inline-IPA rule set. Empty array clears all rules.
 
+    StationCreateInput:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: '[^\s\x85]'
+          description: Unique station name (must be unique across all stations)
+          x-unique: true
+        pause_seconds:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 60
+          default: 1.0
+          description: |
+            Pause time in seconds between messages in bulletin. Omitting the
+            field applies the default of 1 second; an explicit 0 disables the
+            pause.
+
+    StationFormat:
+      type: object
+      required: [format]
+      properties:
+        format:
+          oneOf:
+            - $ref: '#/components/schemas/BulletinFormat'
+            - type: 'null'
+
+    BulletinFormat:
+      type: object
+      additionalProperties: false
+      description: |
+        A station's bulletin: its blocks in playback order and an optional
+        bed. Every story block must be filled from the station's eligible
+        stories, so the number of story blocks is the number of playable
+        stories a bulletin needs. Each block starts at the preceding block's
+        end plus its `offset`; without an offset, the station's
+        `pause_seconds` separates two adjacent spoken blocks (voice or
+        story) and nothing else is added. A missing optional asset skips its
+        block before the times are set.
+      required: [version, elements]
+      properties:
+        version:
+          type: integer
+          const: 1
+        elements:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: At most 50 elements, of which 1 to 20 story blocks
+          items:
+            $ref: '#/components/schemas/FormatElement'
+        bed:
+          oneOf:
+            - $ref: '#/components/schemas/FormatBed'
+            - type: 'null'
+
+    FormatElement:
+      type: object
+      additionalProperties: false
+      required: [id, type]
+      properties:
+        id:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{0,31}$'
+          description: Unique within the format
+        type:
+          type: string
+          enum: [story, voice, sound, gap]
+          description: |
+            `story` plays one selected story, `voice` a speech asset, `sound`
+            a sound asset and `gap` `duration` seconds of silence.
+        scope:
+          type: string
+          enum: [station, station_voice]
+          description: Voice and sound only. `station_voice` resolves on the bulletin's station-voice.
+        slot:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,63}$'
+          description: Voice and sound only
+        required:
+          type: boolean
+          default: true
+          description: Voice and sound only. A missing optional asset is skipped.
+        duration:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 3600
+          description: Gap only, in seconds
+        offset:
+          type: number
+          minimum: -3600
+          maximum: 3600
+          description: Seconds after the preceding block's end; negative overlaps it
+
+    FormatBed:
+      type: object
+      additionalProperties: false
+      required: [scope, slot, first, last, lead_in, end]
+      properties:
+        scope:
+          type: string
+          enum: [station, station_voice]
+        slot:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,63}$'
+        required:
+          type: boolean
+          default: true
+          description: A missing optional bed gives a dry bulletin
+        first:
+          type: string
+          description: ID of the first anchored block
+        last:
+          type: string
+          description: ID of the last anchored block, not before `first`
+        lead_in:
+          type: object
+          additionalProperties: false
+          description: Time from the bed's start to its first anchor, in seconds or as the asset's `mix_point` cue
+          properties:
+            seconds:
+              type: number
+              minimum: 0
+              maximum: 3600
+            cue:
+              type: string
+              const: mix_point
+          minProperties: 1
+          maxProperties: 1
+        gain:
+          type: number
+          minimum: -60
+          maximum: 12
+          default: 0
+          description: In dB
+        loop:
+          type: boolean
+          default: false
+          description: Repeat the asset's marked loop as needed
+        end:
+          type: string
+          enum: [cut, fade, backtime]
+        fade_seconds:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 3600
+          description: Fade length; null uses the asset's default, 0 cuts
+
     StationVoice:
       type: object
-      description: Represents the relationship between a station and voice with station-specific jingle configuration
+      description: Links a station to a voice; its audio lives in the station-voice assets
       x-unique-constraint: [station_id, voice_id]
       required:
         - id
         - station_id
         - voice_id
-        - audio_file
-        - audio_url
-        - intro_file
-        - intro_duration_seconds
-        - intro_url
-        - outro_file
-        - outro_duration_seconds
-        - outro_url
-        - mix_point
-        - bed_loop
-        - bed_fade_out
         - created_at
         - updated_at
       properties:
@@ -4315,52 +4668,6 @@ components:
           format: int64
           description: Voice ID
           x-foreign-key: voices.id
-        audio_file:
-          type: string
-          description: Filename of jingle audio file (empty string if no audio uploaded)
-        audio_url:
-          type: string
-          description: API URL to download the jingle audio file (always present, may return 404 if no file exists)
-        intro_file:
-          type: string
-          description: |
-            Filename of the spoken intro that plays before the stories (empty
-            string if none). Upload it with POST /station-voices/{id}/intro.
-        intro_duration_seconds:
-          type: [number, 'null']
-          format: float
-          description: Length of the intro in seconds; null if there is none
-        intro_url:
-          type: [string, 'null']
-          description: API URL to download the intro; null if there is none
-        outro_file:
-          type: string
-          description: |
-            Filename of the spoken outro that plays after the stories (empty
-            string if none). Upload it with POST /station-voices/{id}/outro.
-        outro_duration_seconds:
-          type: [number, 'null']
-          format: float
-          description: Length of the outro in seconds; null if there is none
-        outro_url:
-          type: [string, 'null']
-          description: API URL to download the outro; null if there is none
-        mix_point:
-          type: number
-          format: float
-          minimum: 0
-          description: Time in seconds when voice should start over the jingle
-        bed_loop:
-          type: boolean
-          description: Whether the jingle repeats when it is shorter than the bulletin
-        bed_fade_out:
-          type: number
-          format: float
-          minimum: 0
-          maximum: 30
-          description: |
-            Seconds the jingle plays on after the last spoken audio while it
-            fades out; 0 ends the bulletin with the spoken audio
         created_at:
           type: string
           format: date-time
@@ -4382,7 +4689,6 @@ components:
         - voice_id
       description: |
         Station-voice relationship creation schema for JSON API.
-        Jingle audio file must be uploaded separately via POST /station-voices/{id}/audio.
       properties:
         station_id:
           type: integer
@@ -4392,26 +4698,6 @@ components:
           type: integer
           minimum: 1
           description: Voice ID
-        mix_point:
-          type: number
-          format: float
-          minimum: 0
-          maximum: 300
-          default: 0.0
-          description: Mix point in seconds (0-300) - when voice should start over the jingle
-        bed_loop:
-          type: boolean
-          default: false
-          description: Repeat the jingle when it is shorter than the bulletin
-        bed_fade_out:
-          type: number
-          format: float
-          minimum: 0
-          maximum: 30
-          default: 0.0
-          description: |
-            Seconds (0-30) the jingle plays on after the last spoken audio while
-            it fades out; 0 ends the bulletin with the spoken audio
 
     StationVoiceUpdate:
       type: object
@@ -4422,7 +4708,6 @@ components:
         All fields are optional - only provided fields will be updated. Null is treated as omit.
         At least one non-null field must be provided; an object containing only
         null values is rejected.
-        Jingle audio file must be uploaded separately via POST /station-voices/{id}/audio.
       not:
         # Keep this list aligned with the updatable properties below.
         description: Rejects objects whose provided updatable fields are all null.
@@ -4431,40 +4716,15 @@ components:
             type: 'null'
           voice_id:
             type: 'null'
-          mix_point:
-            type: 'null'
-          bed_loop:
-            type: 'null'
-          bed_fade_out:
-            type: 'null'
       properties:
         station_id:
           type: [integer, 'null']
           minimum: 1
-          description: |
-            New station ID (optional). Cannot change while the station-voice has a
-            jingle, intro or outro (409); sending the current value is accepted.
+          description: New station ID (optional)
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: |
-            New voice ID (optional). Cannot change while the station-voice has a
-            jingle, intro or outro (409); sending the current value is accepted.
-        mix_point:
-          type: [number, 'null']
-          format: float
-          minimum: 0
-          maximum: 300
-          description: Mix point in seconds (0-300)
-        bed_loop:
-          type: [boolean, 'null']
-          description: Repeat the jingle when it is shorter than the bulletin
-        bed_fade_out:
-          type: [number, 'null']
-          format: float
-          minimum: 0
-          maximum: 30
-          description: Seconds (0-30) the jingle plays on and fades out after the last spoken audio
+          description: New voice ID (optional)
 
     Story:
       type: object
@@ -5031,7 +5291,9 @@ components:
         error_code:
           type: string
           description: |
-            Stable failure code when status is failed: `bulletin.no_stories`,
+            Stable failure code when status is failed: `bulletin.no_format`,
+            `bulletin.no_stories`, `bulletin.insufficient_stories`,
+            `bulletin.missing_asset`, `bulletin.invalid_timing`,
             `internal.timeout`, `audio.processing_failed`,
             `internal.retries_exhausted`, or `internal.generation_failed`
         error_detail:
@@ -5076,12 +5338,15 @@ components:
         - `{resource}.has_dependencies` - 409 cannot delete, has dependent resources
         - `{resource}.reference_missing` - 409 a referenced resource was deleted while the request ran
         - `user.last_admin` - 409 cannot delete, demote or suspend the last active admin user
-        - `bulletin.no_stories` - 409 no active stories for bulletin generation
+        - `bulletin.no_format` - 409 the station has no bulletin format
+        - `bulletin.no_stories` - 409 no playable stories for the station's story blocks
+        - `bulletin.insufficient_stories` - 409 fewer playable stories than story blocks
+        - `bulletin.missing_asset` - 409 a required asset of the format is missing, an asset has the wrong kind, or the bed's lead-in needs a mix point its asset lacks
+        - `bulletin.invalid_timing` - 409 the format does not fit its audio
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS.
           `story.no_voice` also applies to an audio upload.
-        - `stationvoice.jingle_locked` - 409 `station_id` or `voice_id` cannot change while the station-voice has a jingle, intro or outro
-        - `stationvoice.pair_changed` - 409 the station-voice moved to another station or voice while its jingle, intro or outro upload ran
+        - `stationvoice.has_assets` - 409 `station_id` or `voice_id` cannot change while the station-voice has assets
         - `tts.upstream_failed` - 502 ElevenLabs could not be reached, failed, rejected the request or returned silent or undecodable audio
           (503 when ElevenLabs rejects the API credentials)
         - `audio.processing_failed` - 500 FFmpeg processing error
@@ -5197,12 +5462,12 @@ components:
               upload file extension, or in `PATCH /stories/{id}` a story field
               other than `status` without a restore, or a soft delete with
               another field
-            - `silent_audio` - uploaded story audio or a station-voice intro or
-              outro is silent, below -50 LUFS, or shorter than 100 ms after
-              silence trimming; `field` is `audio`, `intro` or `outro`
+            - `silent_audio` - uploaded story or speech asset audio is silent, below
+              -50 LUFS, or shorter than 100 ms after silence trimming; `field`
+              is `audio`
             - `undecodable_audio` - the uploaded file is not audio that FFmpeg
               can decode, such as a corrupt, empty or non-audio file; `field` is
-              `audio`, `jingle`, `intro` or `outro`
+              `audio`
           enum:
             - required
             - blank
@@ -5613,11 +5878,14 @@ components:
         - `{resource}.has_dependencies` - Resource has dependencies that prevent deletion
         - `{resource}.reference_missing` - A referenced resource was deleted while the request ran; reload and retry
         - `user.last_admin` - The last active admin user cannot be deleted, demoted or suspended
-        - `bulletin.no_stories` - No eligible stories for bulletin generation
+        - `bulletin.no_format` - The station has no bulletin format
+        - `bulletin.no_stories` - No playable stories for the station's story blocks
+        - `bulletin.insufficient_stories` - Fewer playable stories than story blocks, for example "2 playable stories for 3 story blocks"
+        - `bulletin.missing_asset` - A required asset of the format is missing, an asset has the wrong kind, or the bed's lead-in needs a mix point its asset lacks, for example "Required sound asset \"opener\" of station 1 is missing"
+        - `bulletin.invalid_timing` - The format does not fit its audio; the detail says why
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - The story or voice is not ready for TTS
-        - `stationvoice.jingle_locked` - The station or voice cannot change while the station-voice has a jingle, intro or outro
-        - `stationvoice.pair_changed` - The station-voice moved to another station or voice while its jingle, intro or outro upload ran; upload it again
+        - `stationvoice.has_assets` - The station or voice cannot change while the station-voice has assets
         - `story.delete_event_mismatch` - A conditional restore named a delete audit event that is not the story's latest delete event
         - `story.voice_locked` - The story has audio, so its voice can only change with new audio
       content:
@@ -5666,35 +5934,15 @@ components:
                 code: "story.reference_missing"
                 hint: "Reload the referenced resources and try again"
             no_stories:
-              summary: No stories available for bulletin generation
+              summary: No playable stories for bulletin generation
               value:
                 type: "https://babbel.api/problems/bulletin.no_stories"
                 title: "Conflict"
                 status: 409
-                detail: "no active stories available for station 1"
+                detail: "0 playable stories for 3 story blocks"
                 instance: "/public/stations/1/bulletin.wav"
                 code: "bulletin.no_stories"
-                hint: "Add active stories with audio before generating a bulletin"
-            jingle_locked:
-              summary: Station-voice pair is locked by its audio
-              value:
-                type: "https://babbel.api/problems/stationvoice.jingle_locked"
-                title: "Conflict"
-                status: 409
-                detail: "station_id and voice_id cannot change while the station-voice has a jingle, intro or outro"
-                instance: "/api/v1/station-voices/1"
-                code: "stationvoice.jingle_locked"
-                hint: "Create a station-voice for the new station and voice, upload its audio, then delete this one"
-            pair_changed:
-              summary: Station-voice pair changed during a jingle upload
-              value:
-                type: "https://babbel.api/problems/stationvoice.pair_changed"
-                title: "Conflict"
-                status: 409
-                detail: "the station-voice moved to another station or voice during the upload"
-                instance: "/api/v1/station-voices/1/audio"
-                code: "stationvoice.pair_changed"
-                hint: "Upload the jingle again"
+                hint: "Add playable stories for this station"
     RequestTimeout:
       description: Upload did not complete within the time limit
       content:
@@ -5846,9 +6094,9 @@ components:
                   - field: "name"
                     code: "required"
                     message: "is required"
-                  - field: "max_stories_per_block"
+                  - field: "pause_seconds"
                     code: "out_of_range"
-                    message: "must be at most 50"
+                    message: "must be at most 60"
             reference_not_found:
               summary: A body reference names a resource that does not exist
               value:

@@ -27,14 +27,7 @@ import (
 // The handler logs the rejection at the level of its class, so the service
 // logs nothing. Log capture swaps the slog default, so this runs serially.
 func TestStoryService_RejectsSilenceAndKeepsExistingAudio(t *testing.T) {
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not available")
-	}
-	ffprobePath, err := exec.LookPath("ffprobe")
-	if err != nil {
-		t.Skip("ffprobe not available")
-	}
+	ffmpegPath, ffprobePath := requireAudioTools(t)
 	inputPath := lavfiFixture(t, ffmpegPath, "anullsrc=r=48000:cl=mono:d=1")
 	// #nosec G304 - fixture generated inside t.TempDir
 	silentAudio, err := os.ReadFile(inputPath)
@@ -100,8 +93,38 @@ func TestStoryService_RejectsSilenceAndKeepsExistingAudio(t *testing.T) {
 	}
 }
 
-func TestUploadsRejectUndecodableAudioAndKeepExistingFiles(t *testing.T) {
+func TestStoryService_RejectsUndecodableUploadAndKeepsExistingAudio(t *testing.T) {
 	t.Parallel()
+	service := newPublishAudioTestService(t)
+	inputPath := filepath.Join(t.TempDir(), "not-audio.mp3")
+	if err := os.WriteFile(inputPath, []byte("this is not audio\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const storyID = 99
+	finalPath := utils.StoryPath(service.config, storyID)
+	existing := []byte("existing audio must stay intact")
+	if err := os.WriteFile(finalPath, existing, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := service.ProcessAudio(t.Context(), storyID, inputPath, nil, nil)
+	invalid, ok := errors.AsType[*apperrors.ValidationError](err)
+	if !ok || len(invalid.Errors) != 1 || invalid.Errors[0].Field != "audio" ||
+		invalid.Errors[0].Code != apperrors.CodeUndecodable {
+		t.Fatalf("error = %v, want an audio field error with code %s", err, apperrors.CodeUndecodable)
+	}
+	// The handler logs the cause's message.
+	if !errors.Is(err, audio.ErrUndecodable) || !strings.Contains(invalid.Unwrap().Error(), "Invalid data") {
+		t.Fatalf("cause = %v, want ffprobe's diagnostic", invalid.Unwrap())
+	}
+	// #nosec G304 - canonical path inside t.TempDir
+	if got, err := os.ReadFile(finalPath); err != nil || !bytes.Equal(got, existing) {
+		t.Fatalf("existing file = %q, %v; want %q", got, err, existing)
+	}
+}
+
+func requireAudioTools(t *testing.T) (string, string) {
+	t.Helper()
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		t.Skip("ffmpeg not available")
@@ -110,94 +133,7 @@ func TestUploadsRejectUndecodableAudioAndKeepExistingFiles(t *testing.T) {
 	if err != nil {
 		t.Skip("ffprobe not available")
 	}
-	inputs := undecodableUploadFixtures(t, ffmpegPath)
-	story := storyForTTSTest("News bulletin")
-	stationVoice := &models.StationVoice{ID: 1, StationID: 2, VoiceID: 3}
-
-	// The nil repositories make any database update panic.
-	tests := []struct {
-		field     string
-		finalPath func(cfg *config.Config) string
-		upload    func(ctx context.Context, cfg *config.Config, inputPath string) error
-	}{
-		{
-			field:     "audio",
-			finalPath: func(cfg *config.Config) string { return utils.StoryPath(cfg, story.ID) },
-			upload: func(ctx context.Context, cfg *config.Config, inputPath string) error {
-				service := newGenerateTTSTestService(story, &models.TTSSettings{}, nil, nil)
-				service.config = cfg
-				service.audioSvc = audio.NewService(cfg)
-				return service.ProcessAudio(ctx, story.ID, inputPath, nil, nil)
-			},
-		},
-		{
-			field: "jingle",
-			finalPath: func(cfg *config.Config) string {
-				return utils.StationVoicePath(cfg, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle)
-			},
-			upload: func(ctx context.Context, cfg *config.Config, inputPath string) error {
-				service := &StationVoiceService{config: cfg, audioSvc: audio.NewService(cfg)}
-				return service.ProcessPart(ctx, stationVoice, models.PartJingle, inputPath)
-			},
-		},
-	}
-	for _, tt := range tests {
-		for i, inputPath := range inputs {
-			t.Run(fmt.Sprintf("%s/%d", tt.field, i), func(t *testing.T) {
-				t.Parallel()
-				cfg := &config.Config{Audio: config.AudioConfig{
-					FFmpegPath: ffmpegPath, FFprobePath: ffprobePath, ProcessedPath: t.TempDir(),
-				}}
-				finalPath := tt.finalPath(cfg)
-				existing := []byte("existing audio must stay intact")
-				if err := os.WriteFile(finalPath, existing, 0600); err != nil {
-					t.Fatal(err)
-				}
-
-				err := tt.upload(t.Context(), cfg, inputPath)
-				invalid, ok := errors.AsType[*apperrors.ValidationError](err)
-				if !ok || len(invalid.Errors) != 1 || invalid.Errors[0].Field != tt.field ||
-					invalid.Errors[0].Code != apperrors.CodeUndecodable {
-					t.Fatalf("error = %v, want a %s field error with code %s", err, tt.field, apperrors.CodeUndecodable)
-				}
-				// The handler logs the cause's message.
-				if !errors.Is(err, audio.ErrUndecodable) || !strings.Contains(invalid.Unwrap().Error(), audio.ErrUndecodable.Error()) {
-					t.Fatalf("cause = %v, want the audio.ErrUndecodable message", invalid.Unwrap())
-				}
-				// #nosec G304 - canonical path inside t.TempDir
-				if got, err := os.ReadFile(finalPath); err != nil || !bytes.Equal(got, existing) {
-					t.Fatalf("existing file = %q, %v; want %q", got, err, existing)
-				}
-			})
-		}
-	}
-}
-
-// undecodableUploadFixtures supplies non-audio bytes, an unknown-codec WAV
-// and a valid WAV header with no samples.
-func undecodableUploadFixtures(t *testing.T, ffmpegPath string) []string {
-	t.Helper()
-	text := filepath.Join(t.TempDir(), "not-audio.mp3")
-	if err := os.WriteFile(text, []byte("this is not audio\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	unknownCodec := lavfiFixture(t, ffmpegPath, "sine=frequency=440:duration=1")
-	// #nosec G304 - generated fixture inside t.TempDir.
-	data, err := os.ReadFile(unknownCodec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fmtOffset := bytes.Index(data, []byte("fmt ")) + 8
-	if fmtOffset < 8 || fmtOffset+2 > len(data) {
-		t.Fatal("generated WAV has no fmt chunk")
-	}
-	data[fmtOffset], data[fmtOffset+1] = 0x34, 0x12
-	// #nosec G703 - lavfiFixture returns input.wav inside a test-owned TempDir.
-	if err := os.WriteFile(unknownCodec, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	empty := lavfiFixture(t, ffmpegPath, "anullsrc=r=48000:cl=mono:d=0")
-	return []string{text, unknownCodec, empty}
+	return ffmpegPath, ffprobePath
 }
 
 // lavfiFixture renders an FFmpeg lavfi source to a WAV file in a test temp
@@ -211,27 +147,6 @@ func lavfiFixture(t *testing.T, ffmpegPath, source string) string {
 		t.Fatalf("create audio fixture: %v; output: %s", err, output)
 	}
 	return path
-}
-
-// assertUmaskMode fails unless path has the mode the umask gives a new file.
-func assertUmaskMode(t *testing.T, path string) {
-	t.Helper()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// os.Create applies the umask the same way FFmpeg does.
-	ref, err := os.Create(filepath.Join(t.TempDir(), "ref.wav"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	refInfo, err := ref.Stat()
-	if err := errors.Join(err, ref.Close()); err != nil {
-		t.Fatal(err)
-	}
-	if mode, want := info.Mode().Perm(), refInfo.Mode().Perm(); mode != want {
-		t.Fatalf("published file mode = %v, want %v from the umask", mode, want)
-	}
 }
 
 // failingTxManager returns err instead of beginning (beginFails) or, after fn
@@ -424,14 +339,7 @@ func TestStoryService_PublishAudioConversionStopsOnRequestCancel(t *testing.T) {
 // update. Callers set txManager.
 func newPublishAudioTestService(t *testing.T) *StoryService {
 	t.Helper()
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not available")
-	}
-	ffprobePath, err := exec.LookPath("ffprobe")
-	if err != nil {
-		t.Skip("ffprobe not available")
-	}
+	ffmpegPath, ffprobePath := requireAudioTools(t)
 	cfg := &config.Config{Audio: config.AudioConfig{
 		FFmpegPath: ffmpegPath, FFprobePath: ffprobePath, ProcessedPath: t.TempDir(), TempPath: t.TempDir(),
 	}}
@@ -442,14 +350,7 @@ func newPublishAudioTestService(t *testing.T) *StoryService {
 
 func TestGenerateTTS_UndecodableOutputIsUpstreamFailure(t *testing.T) {
 	t.Parallel()
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not available")
-	}
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		t.Skip("ffprobe not available")
-	}
+	ffmpeg, ffprobe := requireAudioTools(t)
 	story := storyForTTSTest("news")
 	service := newGenerateTTSTestService(story, &models.TTSSettings{}, nil, &fakeSpeechGenerator{data: []byte("not audio")})
 	service.config = &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir(), TempPath: t.TempDir(), FFmpegPath: ffmpeg, FFprobePath: ffprobe}}
@@ -461,7 +362,7 @@ func TestGenerateTTS_UndecodableOutputIsUpstreamFailure(t *testing.T) {
 	if err := os.WriteFile(path, existing, 0600); err != nil {
 		t.Fatal(err)
 	}
-	err = service.GenerateTTS(t.Context(), story.ID, true, nil, nil)
+	err := service.GenerateTTS(t.Context(), story.ID, true, nil, nil)
 	assertUpstreamError(t, err, http.StatusBadGateway)
 	// The handler logs the cause, so it must carry ffprobe's diagnostic.
 	upstream, _ := errors.AsType[*apperrors.UpstreamError](err)

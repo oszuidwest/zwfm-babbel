@@ -300,25 +300,14 @@ func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResu
 	return ApplyListQuery[models.Story](db, query, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}})
 }
 
-// BulletinStoryData contains story data with the station-voice settings of
-// its voice for audio processing.
+// BulletinStoryData contains a story selected for a bulletin and the
+// station-voice of its voice. Generation sets Path to the pinned recording.
 type BulletinStoryData struct {
-	ID          int64
-	IsBreaking  bool
-	StartDate   models.Date `json:"start_date"`
-	EndDate     models.Date `json:"end_date"`
-	BulletinMix `gorm:"embedded"`
-}
-
-// BulletinMix holds the highest-priority story's station-voice settings for playback.
-type BulletinMix struct {
-	VoiceID    *int64
-	MixPoint   float64
-	JingleFile string
-	IntroFile  string
-	OutroFile  string
-	BedLoop    bool
-	BedFadeOut float64
+	ID             int64
+	IsBreaking     bool
+	VoiceID        int64
+	StationVoiceID int64
+	Path           string `gorm:"-"`
 }
 
 // bulletinEligible narrows a stories query to what a bulletin on date may
@@ -340,8 +329,8 @@ func bulletinEligible(db *gorm.DB, date time.Time) *gorm.DB {
 		Where("stories.weekdays & ? > 0", weekdayBit)
 }
 
-// GetStoriesForBulletin selects up to limit stories with the station-voice
-// settings of their voices.
+// GetStoriesForBulletin selects up to limit stories with the station-voices
+// of their voices.
 // Eligible stories are active, have audio and a voice linked to the station,
 // and are scheduled for date and its weekday.
 //
@@ -366,9 +355,8 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 	)`
 
 	err := bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date).
-		Select("stories.id, stories.is_breaking, stories.start_date, stories.end_date, stories.voice_id, "+
-			"sv.mix_point, sv.audio_file AS jingle_file, sv.intro_file, sv.outro_file, sv.bed_loop, sv.bed_fade_out, "+
-			lastUsedSubquery+" as last_used_today", stationID, todayLocal).
+		Select("stories.id, stories.is_breaking, stories.voice_id, "+
+			"sv.id AS station_voice_id, "+lastUsedSubquery+" as last_used_today", stationID, todayLocal).
 		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = stories.voice_id", stationID).
 		Order("stories.is_breaking DESC, CASE WHEN stories.is_breaking = 1 THEN stories.start_date END DESC, last_used_today IS NULL DESC, CASE WHEN last_used_today IS NULL THEN stories.start_date END DESC, last_used_today ASC, RAND()").
 		Limit(limit).

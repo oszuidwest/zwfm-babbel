@@ -11,11 +11,8 @@ import (
 // StationVoiceUpdate contains optional fields for updating a station-voice relationship.
 // Nil pointer fields are not updated.
 type StationVoiceUpdate struct {
-	StationID  *int64   `gorm:"column:station_id"`
-	VoiceID    *int64   `gorm:"column:voice_id"`
-	MixPoint   *float64 `gorm:"column:mix_point"`
-	BedLoop    *bool    `gorm:"column:bed_loop"`
-	BedFadeOut *float64 `gorm:"column:bed_fade_out"`
+	StationID *int64 `gorm:"column:station_id"`
+	VoiceID   *int64 `gorm:"column:voice_id"`
 }
 
 // StationVoiceRepository provides station-voice relationship data access using GORM.
@@ -76,23 +73,10 @@ func (r *StationVoiceRepository) IsCombinationTaken(ctx context.Context, station
 	return count > 0, nil
 }
 
-// UpdatePart records the file of a station-voice part, and the duration of
-// an intro or outro. An empty file with a nil duration clears the part.
-func (r *StationVoiceRepository) UpdatePart(ctx context.Context, id int64, part models.StationVoicePart, file string, duration *float64) error {
-	columns := map[string]any{part.FileColumn(): file}
-	if part != models.PartJingle {
-		columns[part.Route()+"_duration_seconds"] = duration
-	}
-	return r.UpdateByID(ctx, id, columns)
-}
-
 var stationVoiceFieldMapping = FieldMapping{
 	"id":         {Column: "station_voices.id", Type: filterInteger},
 	"station_id": {Column: "station_voices.station_id", Type: filterInteger},
 	"voice_id":   {Column: "station_voices.voice_id", Type: filterInteger},
-	"audio_url":  {Column: "station_voices.audio_file", Type: filterString},
-	"has_audio":  {Column: "(COALESCE(station_voices.audio_file, '') != '')", Type: filterPresence},
-	"mix_point":  {Column: "station_voices.mix_point", Type: filterNumber},
 	"created_at": {Column: "station_voices.created_at", Type: filterDateTime},
 	"updated_at": {Column: "station_voices.updated_at", Type: filterDateTime},
 }

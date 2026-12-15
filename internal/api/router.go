@@ -70,6 +70,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 	bulletinJobRepo := repository.NewBulletinJobRepository(db)
 	stationVoiceRepo := repository.NewStationVoiceRepository(db)
 	audioRepo := repository.NewAudioRepository(db)
+	assetRepo := repository.NewAssetRepository(db)
 	ttsSettingsRepo := repository.NewTTSSettingsRepository(db)
 	pronunciationRuleRepo := repository.NewPronunciationRuleRepository(db)
 
@@ -84,6 +85,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		BulletinRepo: bulletinRepo,
 		StationRepo:  stationRepo,
 		StoryRepo:    storyRepo,
+		AssetRepo:    assetRepo,
 		AudioSvc:     audioSvc,
 		Config:       cfg,
 		Alerts:       alerts,
@@ -104,7 +106,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		Alerts:                alerts,
 		TxManager:             txManager,
 	})
-	stationSvc := services.NewStationService(stationRepo)
+	stationSvc := services.NewStationService(stationRepo, assetRepo)
 	voiceSvc := services.NewVoiceService(voiceRepo)
 	userSvc := services.NewUserService(userRepo, txManager, passwordPolicy)
 	stationVoiceSvc := services.NewStationVoiceService(services.StationVoiceServiceDeps{
@@ -112,8 +114,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		StationVoiceRepo: stationVoiceRepo,
 		StationRepo:      stationRepo,
 		VoiceRepo:        voiceRepo,
-		AudioSvc:         audioSvc,
-		Config:           cfg,
+		AssetRepo:        assetRepo,
 	})
 
 	h := handlers.NewHandlers(handlers.HandlersDeps{
@@ -126,6 +127,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		VoiceSvc:              voiceSvc,
 		UserSvc:               userSvc,
 		StationVoiceSvc:       stationVoiceSvc,
+		AssetSvc:              services.NewAssetService(txManager, assetRepo, audioSvc, cfg),
 		TTSSettingsSvc:        ttsSettingsSvc,
 		PronunciationRulesSvc: pronunciationRulesSvc,
 		TTSEnabled:            ttsSvc != nil,
@@ -224,6 +226,7 @@ func registerAPIRoutes(r *gin.Engine, deps *routerDeps) {
 	registerStoryRoutes(protected, deps)
 	registerUserRoutes(protected, deps)
 	registerStationVoiceRoutes(protected, deps)
+	registerAssetRoutes(protected, deps)
 	registerBulletinRoutes(protected, deps)
 	registerTTSSettingsRoutes(protected, deps)
 	registerPronunciationRulesRoutes(protected, deps)
@@ -266,6 +269,8 @@ func registerStationRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 	protected.POST("/stations", perm(auth.ResourceStations, auth.ActionWrite), h.CreateStation)
 	protected.PUT("/stations/:id", perm(auth.ResourceStations, auth.ActionWrite), h.UpdateStation)
 	protected.DELETE("/stations/:id", perm(auth.ResourceStations, auth.ActionWrite), h.DeleteStation)
+	protected.GET("/stations/:id/format", perm(auth.ResourceStations, auth.ActionRead), h.GetStationFormat)
+	protected.PUT("/stations/:id/format", perm(auth.ResourceStations, auth.ActionWrite), h.SetStationFormat)
 }
 
 func registerVoiceRoutes(protected *gin.RouterGroup, deps *routerDeps) {
@@ -311,30 +316,34 @@ func registerUserRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 	protected.PATCH("/users/:id", perm(auth.ResourceUsers, auth.ActionWrite), h.UpdateUserStatus)
 }
 
+// registerAssetRoutes registers the asset routes of stations, under stations
+// permissions, and of station-voices, under voices permissions.
+func registerAssetRoutes(protected *gin.RouterGroup, deps *routerDeps) {
+	h := deps.handlers
+	perm := deps.authService.RequirePermission
+
+	for _, scope := range []models.AssetScope{models.AssetScopeStation, models.AssetScopeStationVoice} {
+		owner := scope.Owner()
+		resource := auth.Resource(owner.Permission)
+		read, write := perm(resource, auth.ActionRead), perm(resource, auth.ActionWrite)
+		scoped := func(handle func(*gin.Context, models.AssetScope)) gin.HandlerFunc {
+			return func(c *gin.Context) { handle(c, scope) }
+		}
+		base := owner.Route + "/:id/assets"
+		protected.GET(base, read, scoped(h.ListAssets))
+		protected.GET(base+"/:slot", read, scoped(h.GetAsset))
+		protected.POST(base+"/:slot", write, extendUploadReadDeadline, scoped(h.UploadAsset))
+		protected.DELETE(base+"/:slot", write, scoped(h.DeleteAsset))
+		protected.GET(base+"/:slot/audio", read, scoped(h.ServeAssetAudio))
+	}
+}
+
 func registerStationVoiceRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 	h := deps.handlers
 	perm := deps.authService.RequirePermission
 
 	protected.GET("/station-voices", perm(auth.ResourceVoices, auth.ActionRead), h.ListStationVoices)
 	protected.GET("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionRead), h.GetStationVoice)
-	for _, part := range models.StationVoiceParts {
-		path := "/station-voices/:id/" + part.Route()
-		protected.GET(path, perm(auth.ResourceVoices, auth.ActionRead), func(c *gin.Context) {
-			h.ServeAudio(c, handlers.AudioConfig{
-				TableName:  string(part),
-				FilePrefix: string(part),
-			})
-		})
-		protected.POST(path, perm(auth.ResourceVoices, auth.ActionWrite), extendUploadReadDeadline, func(c *gin.Context) {
-			h.UploadStationVoicePart(c, part)
-		})
-		// Only the spoken parts can be removed on their own.
-		if part != models.PartJingle {
-			protected.DELETE(path, perm(auth.ResourceVoices, auth.ActionWrite), func(c *gin.Context) {
-				h.DeleteStationVoiceSegment(c, part)
-			})
-		}
-	}
 	protected.POST("/station-voices", perm(auth.ResourceVoices, auth.ActionWrite), h.CreateStationVoice)
 	protected.PUT("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionWrite), h.UpdateStationVoice)
 	protected.DELETE("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionWrite), h.DeleteStationVoice)

@@ -139,7 +139,6 @@ describe('OpenAPI Contract', () => {
       scenario('POST', '/api/v1/stations', async () => {
           const response = await apiCall('POST', '/api/v1/stations', '/stations', {
             name: ctx.station.name,
-            max_stories_per_block: 4,
             pause_seconds: 1.5
           });
           expect(response.status).toBe(409);
@@ -152,8 +151,7 @@ describe('OpenAPI Contract', () => {
           // Omitted pause_seconds applies the documented default of 1 second;
           // an explicit 0 must be preserved.
           const defaulted = await apiCall('POST', '/api/v1/stations', '/stations', {
-            name: uniqueName('Contract Default Pause'),
-            max_stories_per_block: 4
+            name: uniqueName('Contract Default Pause')
           });
           expect(defaulted.status).toBe(201);
           global.resources.track('stations', defaulted.data.id);
@@ -162,7 +160,6 @@ describe('OpenAPI Contract', () => {
 
           const explicitZero = await apiCall('POST', '/api/v1/stations', '/stations', {
             name: uniqueName('Contract Zero Pause'),
-            max_stories_per_block: 4,
             pause_seconds: 0
           });
           expect(explicitZero.status).toBe(201);
@@ -176,20 +173,17 @@ describe('OpenAPI Contract', () => {
           const name = defaultedStation.data.name;
           const nonDefault = await apiCall('PUT', '/api/v1/stations/{id}', stationEndpoint, {
             name,
-            max_stories_per_block: 4,
             pause_seconds: 5
           });
           expect(nonDefault.data.pause_seconds).toBe(5);
 
           const putDefaulted = await apiCall('PUT', '/api/v1/stations/{id}', stationEndpoint, {
-            name,
-            max_stories_per_block: 4
+            name
           });
           expect(putDefaulted.data.pause_seconds).toBe(1);
 
           const putZero = await apiCall('PUT', '/api/v1/stations/{id}', stationEndpoint, {
             name,
-            max_stories_per_block: 4,
             pause_seconds: 0
           });
           expect(putZero.data.pause_seconds).toBe(0);
@@ -198,6 +192,27 @@ describe('OpenAPI Contract', () => {
         }, 'POST /api/v1/stations pause_seconds default'),
       apiScenario('GET', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`),
       apiScenario('PUT', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`, () => stationBody('Contract Updated Station')),
+      apiScenario('GET', '/api/v1/stations/{id}/format', () => `/stations/${ctx.station.id}/format`),
+      scenario('PUT', '/api/v1/stations/{id}/format', async () => {
+          const station = await global.helpers.createStation(global.resources, 'Contract Format Station');
+          const endpoint = `/stations/${station.id}/format`;
+          const format = {
+            version: 1,
+            elements: [{ id: 's1', type: 'story' }, { id: 'pause', type: 'gap', duration: 0.5 }, { id: 's2', type: 'story' }]
+          };
+          const response = await apiCall('PUT', '/api/v1/stations/{id}/format', endpoint, format);
+          expect(response.status).toBe(200);
+          expect(response.data).toEqual({ format });
+
+          // A required station asset the station lacks is named by its path.
+          const missing = await apiCall('PUT', '/api/v1/stations/{id}/format', endpoint, {
+            version: 1,
+            elements: [{ id: 'opener', type: 'sound', scope: 'station', slot: 'opener' }, { id: 's1', type: 'story' }]
+          });
+          expect(missing.status).toBe(422);
+          expect(missing.data.errors).toEqual([expect.objectContaining({ field: 'elements[0].slot', code: 'not_found' })]);
+          return response;
+        }),
       scenario('DELETE', '/api/v1/stations/{id}', async () => {
           const station = await global.helpers.createStation(global.resources, 'Contract Delete Station');
           const response = await apiCall('DELETE', '/api/v1/stations/{id}', `/stations/${station.id}`);
@@ -397,48 +412,38 @@ describe('OpenAPI Contract', () => {
       rawScenario('GET', '/api/v1/bulletins/{id}/audio', () => `${global.api.apiUrl}/bulletins/${ctx.bulletin.id}/audio`, { responseType: 'arraybuffer' }),
       byteRangeScenario('/api/v1/bulletins/{id}/audio', () => `${global.api.apiUrl}/bulletins/${ctx.bulletin.id}/audio`),
       apiScenario('GET', '/api/v1/bulletins/{id}/stories', () => `/bulletins/${ctx.bulletin.id}/stories`),
-      sparseListScenario('GET', '/api/v1/station-voices', '/station-voices', ['id', 'station_name', 'voice_name', 'mix_point']),
+      sparseListScenario('GET', '/api/v1/station-voices', '/station-voices', ['id', 'station_name', 'voice_name', 'created_at']),
       scenario('POST', '/api/v1/station-voices', async () => {
           const station = await global.helpers.createStation(global.resources, 'Contract SV Post Station');
           const voice = await global.helpers.createVoice(global.resources, 'Contract SV Post Voice');
 
           const response = await apiCall('POST', '/api/v1/station-voices', '/station-voices', {
             station_id: station.id,
-            voice_id: voice.id,
-            mix_point: 4.5
+            voice_id: voice.id
           });
           global.resources.track('stationVoices', response.data.id);
           return response;
         }),
-      rawScenario('GET', '/api/v1/station-voices/{id}/audio', () => `${global.api.apiUrl}/station-voices/${ctx.stationVoice.id}/audio`, { responseType: 'arraybuffer' }),
-      byteRangeScenario('/api/v1/station-voices/{id}/audio', () => `${global.api.apiUrl}/station-voices/${ctx.stationVoice.id}/audio`),
-      uploadScenario('/api/v1/station-voices/{id}/audio', () => `/station-voices/${ctx.stationVoice.id}/audio`, 'jingle', { jingle: 'contract.wav' }),
-      uploadScenario('/api/v1/station-voices/{id}/intro', () => `/station-voices/${ctx.stationVoice.id}/intro`, 'intro', { intro: 'contract.wav' }),
-      rawScenario('GET', '/api/v1/station-voices/{id}/intro', () => `${global.api.apiUrl}/station-voices/${ctx.stationVoice.id}/intro`, { responseType: 'arraybuffer' }),
-      byteRangeScenario('/api/v1/station-voices/{id}/intro', () => `${global.api.apiUrl}/station-voices/${ctx.stationVoice.id}/intro`),
-      apiScenario('DELETE', '/api/v1/station-voices/{id}/intro', () => `/station-voices/${ctx.stationVoice.id}/intro`, undefined, undefined, 204),
-      uploadScenario('/api/v1/station-voices/{id}/outro', () => `/station-voices/${ctx.stationVoice.id}/outro`, 'outro', { outro: 'contract.wav' }),
-      rawScenario('GET', '/api/v1/station-voices/{id}/outro', () => `${global.api.apiUrl}/station-voices/${ctx.stationVoice.id}/outro`, { responseType: 'arraybuffer' }),
-      byteRangeScenario('/api/v1/station-voices/{id}/outro', () => `${global.api.apiUrl}/station-voices/${ctx.stationVoice.id}/outro`),
-      apiScenario('DELETE', '/api/v1/station-voices/{id}/outro', () => `/station-voices/${ctx.stationVoice.id}/outro`, undefined, undefined, 204),
       apiScenario('GET', '/api/v1/station-voices/{id}', () => `/station-voices/${ctx.stationVoice.id}`),
-      apiScenario('PUT', '/api/v1/station-voices/{id}', () => `/station-voices/${ctx.stationVoice.id}`, { mix_point: 2.25 }),
+      apiScenario('PUT', '/api/v1/station-voices/{id}', () => `/station-voices/${ctx.stationVoice.id}`, () => ({ station_id: ctx.station.id, voice_id: ctx.voice.id })),
       onlyNullUpdateScenario(
         '/api/v1/station-voices/{id}',
         () => `/station-voices/${ctx.stationVoice.id}`,
-        { mix_point: null },
+        { station_id: null, voice_id: null },
         { status: 422, type: 'https://babbel.api/problems/validation-error' }
       ),
       scenario('DELETE', '/api/v1/station-voices/{id}', async () => {
           const station = await global.helpers.createStation(global.resources, 'Contract SV Delete Station');
           const voice = await global.helpers.createVoice(global.resources, 'Contract SV Delete Voice');
 
-          const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id, 1.5);
+          const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
 
           const response = await apiCall('DELETE', '/api/v1/station-voices/{id}', `/station-voices/${stationVoice.id}`);
           global.resources.untrack('stationVoices', stationVoice.id);
           return response;
-        })
+        }),
+      ...assetScenarios('/api/v1/stations/{id}/assets', () => `/stations/${ctx.station.id}`),
+      ...assetScenarios('/api/v1/station-voices/{id}/assets', () => `/station-voices/${ctx.stationVoice.id}`)
     ];
   }
 
@@ -482,6 +487,32 @@ describe('OpenAPI Contract', () => {
       expect(response.status).toBe(201);
       return response;
     });
+  }
+
+  // assetScenarios covers the asset routes under base for the owner at
+  // owner(). Each scenario first uploads the slot it reads or deletes.
+  function assetScenarios(base, owner) {
+    const slot = 'contract_sound';
+    const upload = async () => {
+      const response = await uploadCall(`${base}/{slot}`, `${owner()}/assets/${slot}`, 'audio',
+        { audio: 'contract.wav', kind: 'sound' }, { kind: 'sound' });
+      expect([200, 201]).toContain(response.status);
+      return response;
+    };
+    const uploaded = (method, operationPath, call) => scenario(method, operationPath, async () => {
+      await upload();
+      const response = await call();
+      expect(response.status).toBe(method === 'DELETE' ? 204 : 200);
+      return response;
+    });
+    return [
+      scenario('POST', `${base}/{slot}`, upload),
+      uploaded('GET', base, () => apiCall('GET', base, `${owner()}/assets`)),
+      uploaded('GET', `${base}/{slot}`, () => apiCall('GET', `${base}/{slot}`, `${owner()}/assets/${slot}`)),
+      uploaded('GET', `${base}/{slot}/audio`, () => rawCall('GET', `${base}/{slot}/audio`,
+        `${global.api.apiUrl}${owner()}/assets/${slot}/audio`, { responseType: 'arraybuffer' })),
+      uploaded('DELETE', `${base}/{slot}`, () => apiCall('DELETE', `${base}/{slot}`, `${owner()}/assets/${slot}`))
+    ];
   }
 
   function byteRangeScenario(operationPath, url, extraAssertions) {
@@ -617,7 +648,7 @@ describe('OpenAPI Contract', () => {
     return normalized;
   }
 
-  async function uploadCall(operationPath, endpoint, fileFieldName, requestBody) {
+  async function uploadCall(operationPath, endpoint, fileFieldName, requestBody, formFields = {}) {
     validator.validateRequest({
       method: 'POST',
       operationPath,
@@ -633,7 +664,7 @@ describe('OpenAPI Contract', () => {
 
     const audioPath = createWavFixture();
     try {
-      const response = await global.api.uploadFile(endpoint, {}, audioPath, fileFieldName);
+      const response = await global.api.uploadFile(endpoint, formFields, audioPath, fileFieldName);
       validator.validateResponse({ method: 'POST', operationPath, response });
       return response;
     } finally {
@@ -656,8 +687,7 @@ async function createContractContext() {
   const station = await global.helpers.createStation(global.resources, 'Contract Station');
   const voice = await global.helpers.createVoice(global.resources, 'Contract Voice');
 
-  const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id, 3.0);
-  await uploadFixture(`/station-voices/${stationVoice.id}/audio`, 'jingle');
+  const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
 
   const story = await global.helpers.createStory(global.resources, storyBody('Contract Story', voice.id));
   await uploadFixture(`/stories/${story.id}/audio`, 'audio');
@@ -693,7 +723,6 @@ async function uploadFixture(endpoint, fileFieldName) {
 function stationBody(prefix) {
   return {
     name: uniqueName(prefix),
-    max_stories_per_block: 4,
     pause_seconds: 1.5
   };
 }

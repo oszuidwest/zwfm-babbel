@@ -35,10 +35,12 @@ var (
 	orphanRemove    = os.Remove
 )
 
-// BulletinCleanupService purges expired audio, abandoned conversions and terminal job state while retaining bulletins.
+// BulletinCleanupService purges expired audio, abandoned conversions,
+// unused asset files and terminal job state while retaining bulletins.
 type BulletinCleanupService struct {
 	repo   *repository.BulletinRepository
 	jobs   *repository.BulletinJobRepository
+	assets *repository.AssetRepository
 	config *config.Config
 	runner *runner
 }
@@ -49,6 +51,7 @@ func NewBulletinCleanupService(db *gorm.DB, cfg *config.Config) *BulletinCleanup
 	s := &BulletinCleanupService{
 		repo:   repository.NewBulletinRepository(db),
 		jobs:   repository.NewBulletinJobRepository(db),
+		assets: repository.NewAssetRepository(db),
 		config: cfg,
 	}
 	s.runner = newRunner("bulletin cleanup service", 24*time.Hour, 5*time.Minute, s.cleanup)
@@ -71,7 +74,7 @@ func (s *BulletinCleanupService) cleanup(ctx context.Context) error {
 	logger.Info("Running bulletin file cleanup...")
 
 	now := time.Now()
-	processingErr := errors.Join(s.cleanProcessingLeftovers(now), s.cleanInputLeftovers(now))
+	processingErr := errors.Join(s.cleanProcessingLeftovers(now), s.cleanInputLeftovers(now), s.cleanAssetLeftovers(ctx, now))
 	cutoff := now.Add(-s.config.Audio.BulletinRetention)
 	bulletins, err := s.repo.GetExpiredBulletins(ctx, cutoff)
 	if err != nil {
@@ -103,6 +106,24 @@ func (s *BulletinCleanupService) cleanProcessingLeftovers(now time.Time) error {
 		name := entry.Name()
 		return strings.HasSuffix(name, utils.ProcessingDirSuffix) && entry.IsDir() ||
 			strings.HasSuffix(name, ".processing.wav") && entry.Type().IsRegular()
+	})
+}
+
+// cleanAssetLeftovers removes regular files older than processingMinAge from
+// the assets directory that no asset references: replaced or deleted assets,
+// the assets of deleted owners, and uploads whose commit failed. Asset names
+// are random and never reused, so such a file cannot become live again.
+func (s *BulletinCleanupService) cleanAssetLeftovers(ctx context.Context, now time.Time) error {
+	files, err := s.assets.AllFiles(ctx)
+	if err != nil {
+		return fmt.Errorf("query asset files: %w", err)
+	}
+	referenced := make(map[string]bool, len(files))
+	for _, file := range files {
+		referenced[file] = true
+	}
+	return sweepOldEntries(s.config.Audio.AssetsPath(), "asset", "asset file", now, func(entry fs.DirEntry) bool {
+		return entry.Type().IsRegular() && !referenced[entry.Name()]
 	})
 }
 

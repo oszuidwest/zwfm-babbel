@@ -20,8 +20,7 @@ import (
 func createBulletinJobStation(t *testing.T, db *gorm.DB) models.Station {
 	t.Helper()
 	station := models.Station{
-		Name:               fmt.Sprintf("bulletin-job-%s-%d", t.Name(), time.Now().UnixNano()),
-		MaxStoriesPerBlock: 5,
+		Name: fmt.Sprintf("bulletin-job-%s-%d", t.Name(), time.Now().UnixNano()),
 	}
 	if err := db.Create(&station).Error; err != nil {
 		t.Fatalf("create station: %v", err)

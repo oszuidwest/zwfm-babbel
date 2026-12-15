@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
@@ -58,7 +59,7 @@ func (h *Handlers) CreateStation(c *gin.Context) {
 		return
 	}
 
-	station, err := h.stationSvc.Create(c.Request.Context(), req.Name, *req.MaxStoriesPerBlock, resolvePauseSeconds(req.PauseSeconds))
+	station, err := h.stationSvc.Create(c.Request.Context(), req.Name, resolvePauseSeconds(req.PauseSeconds))
 	if err != nil {
 		handleServiceError(c, err, "Station")
 		return
@@ -81,9 +82,8 @@ func (h *Handlers) UpdateStation(c *gin.Context) {
 
 	pauseSeconds := resolvePauseSeconds(req.PauseSeconds)
 	updateReq := &services.UpdateStationRequest{
-		Name:               &req.Name,
-		MaxStoriesPerBlock: req.MaxStoriesPerBlock,
-		PauseSeconds:       &pauseSeconds,
+		Name:         &req.Name,
+		PauseSeconds: &pauseSeconds,
 	}
 
 	updated, err := h.stationSvc.Update(c.Request.Context(), id, updateReq)
@@ -108,4 +108,38 @@ func (h *Handlers) DeleteStation(c *gin.Context) {
 	}
 
 	utils.NoContent(c)
+}
+
+// GetStationFormat returns a station's bulletin format, null until one is set.
+func (h *Handlers) GetStationFormat(c *gin.Context) {
+	id, ok := utils.IDParam(c)
+	if !ok || !utils.RejectQueryParams(c) {
+		return
+	}
+
+	format, err := h.stationSvc.GetFormat(c.Request.Context(), id)
+	if err != nil {
+		handleServiceError(c, err, "Station")
+		return
+	}
+	utils.Success(c, gin.H{"format": format})
+}
+
+// SetStationFormat replaces a station's bulletin format whole.
+func (h *Handlers) SetStationFormat(c *gin.Context) {
+	id, ok := utils.IDParam(c)
+	if !ok {
+		return
+	}
+
+	var format models.Format
+	if !utils.BindJSON(c, &format) {
+		return
+	}
+
+	if err := h.stationSvc.SetFormat(c.Request.Context(), id, &format); err != nil {
+		handleServiceError(c, err, "Station")
+		return
+	}
+	utils.Success(c, gin.H{"format": format})
 }

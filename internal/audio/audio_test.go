@@ -2,8 +2,8 @@ package audio
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -15,8 +15,7 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/repository"
-	"github.com/oszuidwest/zwfm-babbel/internal/utils"
+	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 )
 
 func TestParseLoudnormStats(t *testing.T) {
@@ -145,9 +144,10 @@ func TestBulletinNormalizationFilter(t *testing.T) {
 		t.Fatalf("bulletinNormalizationFilter = %q, want %q", got, want)
 	}
 
-	short := loudnormStats{Integrated: math.Inf(-1), TruePeak: -1}
-	if got := bulletinNormalizationFilter(short); got != loudnessNormalizationFilter {
-		t.Fatalf("bulletinNormalizationFilter(short mix) = %q, want dynamic normalization", got)
+	for _, dynamic := range []loudnormStats{{Integrated: math.Inf(-1), TruePeak: -1}, {Integrated: 5.5, TruePeak: 8}} {
+		if got := bulletinNormalizationFilter(dynamic); got != loudnessNormalizationFilter {
+			t.Fatalf("bulletinNormalizationFilter(%+v) = %q, want dynamic normalization", dynamic, got)
+		}
 	}
 	if got := bulletinNormalizationFilter(loudnormStats{TruePeak: math.Inf(-1)}); got != "anull" {
 		t.Fatalf("bulletinNormalizationFilter(silence) = %q, want no-op filter", got)
@@ -168,35 +168,35 @@ func TestBulletinArgs(t *testing.T) {
 
 func TestService_CreateBulletinNormalizesLoudness(t *testing.T) {
 	t.Parallel()
-	station := &models.Station{ID: 1, PauseSeconds: 0.5}
-	voiceID := int64(1)
-	stories := []repository.BulletinStoryData{
-		{ID: 1},
-		{ID: 2},
-	}
-
 	tests := []struct {
 		name       string
 		source     string
-		jingle     repository.BulletinMix
+		bed        bool
 		wantSilent bool
 	}{
-		{name: "voice over jingle", source: "sine=frequency=1000:duration=2", jingle: repository.BulletinMix{VoiceID: &voiceID, MixPoint: 1, JingleFile: "jingle.wav"}},
-		{name: "silence without jingle", source: "anullsrc=r=48000:cl=mono:d=2", wantSilent: true},
+		{name: "voice over bed", source: "sine=frequency=1000:duration=2", bed: true},
+		{name: "silence without bed", source: "anullsrc=r=48000:cl=mono:d=2", wantSilent: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			svc, ffmpegPath := newFFmpegService(t)
-			svc.config.Audio.ProcessedPath = t.TempDir()
+			dir := t.TempDir()
 
-			for _, story := range stories {
-				runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", tt.source, "-af", "volume=5dB", "-ar", "48000", "-ac", "1", "-y", utils.StoryPath(svc.config, story.ID))
+			var plan Plan
+			for i := range 2 {
+				path := filepath.Join(dir, fmt.Sprintf("story_%d.wav", i))
+				runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", tt.source, "-af", "volume=5dB", "-ar", "48000", "-ac", "1", "-y", path)
+				plan.Blocks = append(plan.Blocks, Block{Path: path, Offset: float64(i) * 0.5})
 			}
-			runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=10", "-af", "volume=-30dB", "-ar", "48000", "-ac", "2", "-metadata", "title={x} and }", "-y", utils.StationVoicePath(svc.config, station.ID, voiceID, models.PartJingle))
+			if tt.bed {
+				path := filepath.Join(dir, "bed.wav")
+				runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=10", "-af", "volume=-30dB", "-ar", "48000", "-ac", "2", "-metadata", "title={x} and }", "-y", path)
+				plan.Bed = &Bed{Path: path, Last: 1, LeadIn: 1, End: models.BedEndCut}
+			}
 			outputPath := filepath.Join(t.TempDir(), "bulletin.wav")
 
-			if _, err := svc.CreateBulletin(t.Context(), station, stories, tt.jingle, outputPath); err != nil {
+			if _, err := svc.CreateBulletin(t.Context(), plan, outputPath); err != nil {
 				t.Fatalf("CreateBulletin error: %v", err)
 			}
 
@@ -389,14 +389,11 @@ func assertRejectedAsSilent(t *testing.T, svc *Service, inputPath string) {
 	}
 }
 
-// conversions adapts the story and jingle conversions to one signature.
-func conversions(svc *Service) map[string]func(ctx context.Context, inputPath, outputPath string) error {
-	return map[string]func(ctx context.Context, inputPath, outputPath string) error{
-		"story": func(ctx context.Context, inputPath, outputPath string) error {
-			_, err := svc.ConvertStoryToWAV(ctx, inputPath, outputPath)
-			return err
-		},
-		"jingle": svc.ConvertJingleToWAV,
+// conversions lists both audio conversions for their shared tests.
+func conversions(svc *Service) map[string]func(context.Context, string, string) (float64, error) {
+	return map[string]func(context.Context, string, string) (float64, error){
+		"story": svc.ConvertStoryToWAV,
+		"sound": svc.ConvertSoundToWAV,
 	}
 }
 
@@ -433,7 +430,7 @@ func TestService_ConvertRejectsUndecodableInput(t *testing.T) {
 		{name: "empty", tag: 1},
 	} {
 		path := filepath.Join(tempDir, tt.name+".wav")
-		if err := os.WriteFile(path, wavFixture(tt.tag, tt.samples), 0o600); err != nil {
+		if err := os.WriteFile(path, testutil.WAV(tt.tag, 48000, tt.samples), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		inputs = append(inputs, path)
@@ -453,7 +450,7 @@ func TestService_ConvertRejectsUndecodableInput(t *testing.T) {
 		for _, input := range append([]string{text, imageUpload}, inputs...) {
 			t.Run(kind+" "+filepath.Base(input), func(t *testing.T) {
 				outputPath := filepath.Join(t.TempDir(), "output.wav")
-				if err := convert(t.Context(), input, outputPath); !errors.Is(err, ErrUndecodable) {
+				if _, err := convert(t.Context(), input, outputPath); !errors.Is(err, ErrUndecodable) {
 					t.Fatalf("error = %v, want ErrUndecodable", err)
 				}
 				if input == corrupt {
@@ -489,24 +486,6 @@ func writeCorruptAAC(t *testing.T, ffmpegPath, path string) {
 	}
 }
 
-// wavFixture builds a mono 48 kHz WAV with an explicit format tag and size.
-func wavFixture(tag uint16, samples int) []byte {
-	data := make([]byte, 44+2*samples)
-	copy(data, "RIFF")
-	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8)) //nolint:gosec // Small controlled fixtures.
-	copy(data[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(data[16:], 16)
-	binary.LittleEndian.PutUint16(data[20:], tag)
-	binary.LittleEndian.PutUint16(data[22:], 1)
-	binary.LittleEndian.PutUint32(data[24:], 48000)
-	binary.LittleEndian.PutUint32(data[28:], 96000)
-	binary.LittleEndian.PutUint16(data[32:], 2)
-	binary.LittleEndian.PutUint16(data[34:], 16)
-	copy(data[36:], "data")
-	binary.LittleEndian.PutUint32(data[40:], uint32(2*samples)) //nolint:gosec // Small controlled fixtures.
-	return data
-}
-
 func TestService_ConvertAcceptsSupportedFormatsAndShortJingles(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
@@ -517,7 +496,7 @@ func TestService_ConvertAcceptsSupportedFormatsAndShortJingles(t *testing.T) {
 			runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=1", "-y", input)
 			for kind, convert := range conversions(svc) {
 				t.Run(kind, func(t *testing.T) {
-					if err := convert(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
+					if _, err := convert(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
 						t.Fatal(err)
 					}
 				})
@@ -526,10 +505,10 @@ func TestService_ConvertAcceptsSupportedFormatsAndShortJingles(t *testing.T) {
 	}
 	t.Run("single-sample jingle", func(t *testing.T) {
 		input := filepath.Join(t.TempDir(), "one-sample.wav")
-		if err := os.WriteFile(input, wavFixture(1, 1), 0o600); err != nil {
+		if err := os.WriteFile(input, testutil.WAV(1, 48000, 1), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.ConvertJingleToWAV(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
+		if _, err := svc.ConvertSoundToWAV(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -547,7 +526,7 @@ func TestService_ConvertAcceptsAudioWithSideData(t *testing.T) {
 
 	for kind, convert := range conversions(svc) {
 		t.Run(kind, func(t *testing.T) {
-			if err := convert(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
+			if _, err := convert(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
 				t.Fatalf("error = %v, want nil", err)
 			}
 		})
@@ -621,7 +600,7 @@ func TestService_ConvertProcessingFailureIsNotUndecodable(t *testing.T) {
 				if outputPath == "" {
 					outputPath = filepath.Join(t.TempDir(), "output.wav")
 				}
-				err := convert(tt.ctx, tt.inputPath, outputPath)
+				_, err := convert(tt.ctx, tt.inputPath, outputPath)
 				if err == nil || errors.Is(err, ErrUndecodable) {
 					t.Fatalf("error = %v, want a processing failure", err)
 				}
@@ -633,7 +612,7 @@ func TestService_ConvertProcessingFailureIsNotUndecodable(t *testing.T) {
 	}
 }
 
-func TestService_ConvertJingleToWAVPreservesLevels(t *testing.T) {
+func TestService_ConvertSoundToWAVPreservesLevels(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
 
@@ -652,8 +631,8 @@ func TestService_ConvertJingleToWAVPreservesLevels(t *testing.T) {
 		"-y", inputPath,
 	)
 
-	if err := svc.ConvertJingleToWAV(t.Context(), inputPath, outputPath); err != nil {
-		t.Fatalf("ConvertJingleToWAV error: %v", err)
+	if _, err := svc.ConvertSoundToWAV(t.Context(), inputPath, outputPath); err != nil {
+		t.Fatalf("ConvertSoundToWAV error: %v", err)
 	}
 
 	for _, trimFilter := range []string{"atrim=end=0.9", "atrim=start=1.1"} {

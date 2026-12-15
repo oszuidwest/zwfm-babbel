@@ -145,7 +145,7 @@ func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, mo
 	if err := db.Create(&voice).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&models.StationVoice{StationID: station.ID, VoiceID: voice.ID, MixPoint: 1}).Error; err != nil {
+	if err := db.Create(&models.StationVoice{StationID: station.ID, VoiceID: voice.ID}).Error; err != nil {
 		t.Fatal(err)
 	}
 

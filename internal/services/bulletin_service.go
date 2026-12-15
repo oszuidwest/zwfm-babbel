@@ -27,6 +27,7 @@ type BulletinServiceDeps struct {
 	BulletinRepo *repository.BulletinRepository
 	StationRepo  *repository.StationRepository
 	StoryRepo    *repository.StoryRepository
+	AssetRepo    *repository.AssetRepository
 	AudioSvc     *audio.Service
 	Config       *config.Config
 	Alerts       notify.Alerter
@@ -38,6 +39,7 @@ type BulletinService struct {
 	bulletinRepo *repository.BulletinRepository
 	stationRepo  *repository.StationRepository
 	storyRepo    *repository.StoryRepository
+	assetRepo    *repository.AssetRepository
 	audioSvc     *audio.Service
 	config       *config.Config
 	alerts       notify.Alerter
@@ -55,6 +57,7 @@ func NewBulletinService(deps BulletinServiceDeps) *BulletinService {
 		bulletinRepo: deps.BulletinRepo,
 		stationRepo:  deps.StationRepo,
 		storyRepo:    deps.StoryRepo,
+		assetRepo:    deps.AssetRepo,
 		audioSvc:     deps.AudioSvc,
 		config:       deps.Config,
 		alerts:       notify.OrDiscard(deps.Alerts),
@@ -95,7 +98,7 @@ func (s *BulletinService) Create(ctx context.Context, stationID int64) (*models.
 }
 
 // create renders and stores a bulletin and reports the outcome to the
-// station's bulletin alert; finalize joins the persistence transaction.
+// station's alerts; finalize joins the persistence transaction.
 // Callers must hold the station lock (LockStation) so story selection and
 // fair-rotation updates never interleave per station.
 func (s *BulletinService) create(
@@ -104,6 +107,10 @@ func (s *BulletinService) create(
 	finalize func(context.Context, int64) error,
 ) (int64, error) {
 	id, err := s.build(ctx, stationID, finalize)
+	if err == nil {
+		s.alerts.Resolve(ctx, formatAlertKey(stationID), fmt.Sprintf("Bulletin format set for station %d", stationID),
+			"A bulletin was stored for the station again.")
+	}
 	s.ReportOutcome(ctx, stationID, err)
 	return id, err
 }
@@ -120,20 +127,40 @@ func (s *BulletinService) build(
 		return 0, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
 	}
 
-	stories, err := s.selectStories(ctx, stationID, station.MaxStoriesPerBlock)
+	if station.Format == nil {
+		return 0, apperrors.NoFormat(stationID)
+	}
+	blocks := station.Format.StoryBlocks()
+
+	// Hard links need the processed files' filesystem, where the sweep also
+	// removes abandoned processing directories.
+	dir, cleanup, err := utils.ProcessingDir(s.config.Audio.ProcessedPath, "bulletin")
+	if err != nil {
+		return 0, apperrors.Audio("Bulletin", "pin", err)
+	}
+	defer cleanup()
+
+	stories, err := s.selectStories(ctx, stationID, blocks, dir)
 	if err != nil {
 		return 0, err
 	}
 
-	if len(stories) == 0 {
-		return 0, apperrors.NoStories(stationID)
+	// Every story block must be filled; a shortage stops before rendering.
+	if len(stories) < blocks {
+		return 0, apperrors.Shortage(len(stories), blocks)
 	}
+	s.alerts.Resolve(ctx, shortageAlertKey(stationID), fmt.Sprintf("Enough stories for station %d", stationID),
+		fmt.Sprintf("A selection filled all %d story blocks again.", blocks))
 
 	logMixedVoices(stationID, stories)
 
-	jingle := prepareStoriesForPlayback(stories, rand.Shuffle)
+	stationVoiceID := prepareStoriesForPlayback(stories, rand.Shuffle)
+	plan, err := s.resolvePlan(ctx, dir, station, stories, stationVoiceID)
+	if err != nil {
+		return 0, err
+	}
 
-	bulletinPath, totalDuration, err := s.generateBulletinAudio(ctx, station, stories, jingle)
+	bulletinPath, totalDuration, err := s.generateBulletinAudio(ctx, station.ID, plan)
 	if err != nil {
 		return 0, err
 	}
@@ -152,27 +179,82 @@ func (s *BulletinService) build(
 	}, finalize)
 }
 
-// prepareStoriesForPlayback keeps the highest-priority story's jingle while
-// shuffling playback, so breaking stories have no fixed on-air position.
-func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle func(int, func(int, int))) repository.BulletinMix {
-	jingle := stories[0].BulletinMix
+// prepareStoriesForPlayback returns the highest-priority story's
+// station-voice, which the bulletin plays, and shuffles playback, so
+// breaking stories have no fixed on-air position.
+func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle func(int, func(int, int))) int64 {
+	stationVoiceID := stories[0].StationVoiceID
 	shuffle(len(stories), func(i, j int) {
 		stories[i], stories[j] = stories[j], stories[i]
 	})
-	return jingle
+	return stationVoiceID
+}
+
+// resolvePlan builds the plan of the station's format from the pinned
+// stories in playback order. It pins each referenced asset once, on first
+// use: station assets on the station and station-voice assets on
+// stationVoiceID. A missing required asset or a wrong kind is a
+// bulletin.missing_asset conflict, which raises the station's bulletin alert.
+func (s *BulletinService) resolvePlan(
+	ctx context.Context, dir string, station *models.Station, stories []repository.BulletinStoryData, stationVoiceID int64,
+) (audio.Plan, error) {
+	owners := assetOwners{station.ID, stationVoiceID}
+	type ref struct {
+		scope models.AssetScope
+		slot  string
+	}
+	pinned := map[ref]*models.Asset{}
+	resolve := func(scope models.AssetScope, slot string) (*models.Asset, error) {
+		if asset, ok := pinned[ref{scope, slot}]; ok {
+			return asset, nil
+		}
+		asset, err := s.pinAsset(ctx, dir, scope, slot, owners.id(scope))
+		if err == nil {
+			pinned[ref{scope, slot}] = asset
+		}
+		return asset, err
+	}
+	paths := make([]string, len(stories))
+	for i, story := range stories {
+		paths[i] = story.Path
+	}
+	return buildPlan(station.Format, paths, resolve, owners, station.PauseSeconds)
+}
+
+// pinAsset resolves the asset in slot of the owner in scope and pins its
+// file in dir, with the cues of the same row. It returns nil when there is
+// no asset or its file is missing.
+func (s *BulletinService) pinAsset(ctx context.Context, dir string, scope models.AssetScope, slot string, owner int64,
+) (*models.Asset, error) {
+	asset, err := s.assetRepo.ResolveAsset(ctx, scope, owner, slot)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
+	}
+	path := utils.AssetPath(s.config, asset.File)
+	pinned, err := audio.Pin(dir, path)
+	if errors.Is(err, os.ErrNotExist) {
+		logger.Error("Bulletin asset file is missing", "scope", scope, "owner_id", owner,
+			"slot", slot, "path", path, "error", err)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, apperrors.Audio("Bulletin", "pin", fmt.Errorf("%s asset %q: %w", scope, slot, err))
+	}
+	asset.File = pinned
+	return asset, nil
 }
 
 // generateBulletinAudio renders to a temporary file and publishes the completed
 // WAV by renaming it, so readers cannot open a partially rendered bulletin. It
 // returns the path and the rendered length in seconds.
 func (s *BulletinService) generateBulletinAudio(
-	ctx context.Context,
-	station *models.Station,
-	stories []repository.BulletinStoryData,
-	jingle repository.BulletinMix,
+	ctx context.Context, stationID int64, plan audio.Plan,
 ) (string, float64, error) {
 	timestamp := time.Now()
-	bulletinPath := utils.GenerateBulletinPaths(s.config, station.ID, timestamp)
+	bulletinPath := utils.GenerateBulletinPaths(s.config, stationID, timestamp)
 	temporaryPath := bulletinPath + ".tmp.wav"
 	defer func() {
 		if err := os.Remove(temporaryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -180,7 +262,10 @@ func (s *BulletinService) generateBulletinAudio(
 		}
 	}()
 
-	duration, err := s.audioSvc.CreateBulletin(ctx, station, stories, jingle, temporaryPath)
+	duration, err := s.audioSvc.CreateBulletin(ctx, plan, temporaryPath)
+	if timing, ok := errors.AsType[*audio.TimingError](err); ok {
+		return "", 0, apperrors.InvalidTiming(fmt.Sprintf("The format of station %d does not fit its audio: %s", stationID, timing.Reason))
+	}
 	if err != nil {
 		return "", 0, apperrors.Audio("Bulletin", "generate", err)
 	}
@@ -269,10 +354,22 @@ func (s *BulletinService) saveBulletinToDatabase(
 }
 
 // bulletinAlertKey is the alert of a station whose bulletin request ended
-// without a bulletin: no stories, a failed database or audio step, or a
-// bulletin file that cannot be served. A stored or served bulletin resolves it.
+// without a bulletin: a failed database or audio step, or a bulletin file that
+// cannot be served. A stored or served bulletin resolves it.
 func bulletinAlertKey(stationID int64) string {
 	return fmt.Sprintf("bulletin:station:%d", stationID)
+}
+
+// formatAlertKey is the alert of a station without a format. A stored
+// bulletin resolves it; a served one does not.
+func formatAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin_format:%d", stationID)
+}
+
+// shortageAlertKey is the alert of a station with fewer playable stories than
+// story blocks. A selection that fills every block resolves it.
+func shortageAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin_shortage:%d", stationID)
 }
 
 // ReportUnservable raises the station's bulletin alert for a bulletin file
@@ -286,24 +383,35 @@ func (s *BulletinService) ReportUnservable(ctx context.Context, stationID, bulle
 
 // ReportOutcome reports how a request for a station's bulletin ended: a
 // stored or served bulletin resolves the station's bulletin alert, a database
-// or audio failure raises it. A client error such as an unknown station does
-// neither.
+// or audio failure, a missing asset or a format that does not fit its audio
+// raises it. A missing format or a shortage raises its own alert. A client
+// error such as an unknown station does neither.
 func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, err error) {
 	if err == nil {
 		s.alerts.Resolve(ctx, bulletinAlertKey(stationID), fmt.Sprintf("Bulletins recovered for station %d", stationID),
 			"A bulletin was stored or served successfully again.")
 		return
 	}
-	if isNoStories(err) {
+	conflict := bulletinConflict(err)
+	switch {
+	case conflict == nil:
+	case conflict.Code == apperrors.CodeBulletinNoStories || conflict.Code == apperrors.CodeBulletinInsufficientStories:
 		s.alerts.Alert(ctx, notify.Event{
-			Key:     bulletinAlertKey(stationID),
-			Summary: fmt.Sprintf("No stories available for station %d", stationID),
-			Details: "No eligible stories are available, so no on-air bulletin can be generated for this station.",
+			Key:     shortageAlertKey(stationID),
+			Summary: fmt.Sprintf("Too few stories for station %d: %s", stationID, conflict.Message),
+			Details: conflict.Message + ", so no on-air bulletin can be generated for this station.",
+		})
+		return
+	case conflict.Code == apperrors.CodeBulletinNoFormat:
+		s.alerts.Alert(ctx, notify.Event{
+			Key:     formatAlertKey(stationID),
+			Summary: fmt.Sprintf("No bulletin format for station %d", stationID),
+			Details: "The station has no bulletin format, so no bulletin can be generated until staff set one.",
 		})
 		return
 	}
 	_, dbErr := errors.AsType[*apperrors.DatabaseError](err)
-	if !dbErr && !isAudioFailure(err) {
+	if !dbErr && !isAudioFailure(err) && conflict == nil {
 		return
 	}
 	// Shutdown or a client cancel is no generation failure, an expired budget
@@ -337,16 +445,19 @@ func (s *BulletinService) GetLatest(
 }
 
 func (s *BulletinService) selectStories(
-	ctx context.Context, stationID int64, limit int,
+	ctx context.Context, stationID int64, limit int, dir string,
 ) ([]repository.BulletinStoryData, error) {
 	stories, err := s.storyRepo.GetStoriesForBulletin(ctx, stationID, time.Now(), limit)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 	}
 
-	stories = s.filterStoriesWithMissingAudio(stories, stationID)
+	stories, err = s.filterStoriesWithMissingAudio(stories, stationID, dir)
+	if err != nil {
+		return nil, err
+	}
 
-	if len(stories) > 0 && len(stories) == limit {
+	if len(stories) == limit {
 		breakingCount := 0
 		for _, story := range stories {
 			if story.IsBreaking {
@@ -370,35 +481,41 @@ func (s *BulletinService) selectStories(
 	return stories, nil
 }
 
-// filterStoriesWithMissingAudio skips unavailable files that would abort the
-// entire FFmpeg mix. Database eligibility alone does not guarantee a file exists.
-// If none remain, generation returns NoStories.
+// filterStoriesWithMissingAudio pins each story's recording in dir and skips
+// a story whose file is missing, which would abort the entire FFmpeg mix.
+// Database eligibility alone does not guarantee a file exists. Too few
+// remaining is a shortage; any other pin failure is an audio failure.
 func (s *BulletinService) filterStoriesWithMissingAudio(
-	stories []repository.BulletinStoryData, stationID int64,
-) []repository.BulletinStoryData {
+	stories []repository.BulletinStoryData, stationID int64, dir string,
+) ([]repository.BulletinStoryData, error) {
 	kept := make([]repository.BulletinStoryData, 0, len(stories))
 	for _, story := range stories {
 		path := utils.StoryPath(s.config, story.ID)
-		if _, err := os.Stat(path); err != nil {
+		pinned, err := audio.Pin(dir, path)
+		if errors.Is(err, os.ErrNotExist) {
 			logger.Error("Skipping story with missing audio file during bulletin generation",
 				"story_id", story.ID, "station_id", stationID, "path", path, "error", err)
 			continue
 		}
+		if err != nil {
+			return nil, apperrors.Audio("Bulletin", "pin", fmt.Errorf("story %d: %w", story.ID, err))
+		}
+		story.Path = pinned
 		kept = append(kept, story)
 	}
-	return kept
+	return kept, nil
 }
 
 // logMixedVoices warns when the selected stories use more than one voice.
 func logMixedVoices(stationID int64, stories []repository.BulletinStoryData) {
 	var voiceIDs []int64
 	for _, story := range stories {
-		if story.VoiceID != nil && !slices.Contains(voiceIDs, *story.VoiceID) {
-			voiceIDs = append(voiceIDs, *story.VoiceID)
+		if !slices.Contains(voiceIDs, story.VoiceID) {
+			voiceIDs = append(voiceIDs, story.VoiceID)
 		}
 	}
 	if len(voiceIDs) > 1 {
-		logger.Warn("Bulletin uses stories with different voices; the highest-priority story selects the jingle, intro and outro",
+		logger.Warn("Bulletin uses stories with different voices; the highest-priority story selects the station-voice",
 			"station_id", stationID, "voice_ids", voiceIDs)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"gorm.io/gorm"
 )
 
@@ -27,43 +26,20 @@ func NewAudioRepository(db *gorm.DB) AudioRepository {
 	return &audioRepository{db: db}
 }
 
-// audioSource names the table and column of a stored audio filename, and the
-// extra condition under which a row's audio is still served.
-type audioSource struct {
-	table, column, scope string
-}
-
-// allowedTables maps the sources that can be queried for audio files:
-// stories, bulletins and every station-voice part. This whitelist prevents
-// SQL injection via table and column names.
-var allowedTables = func() map[string]audioSource {
-	sources := map[string]audioSource{
-		"stories":   {table: "stories", column: "audio_file"},                                    // Soft-deleted stories keep trash previews.
-		"bulletins": {table: "bulletins", column: "audio_file", scope: "file_purged_at IS NULL"}, // A purge keeps audio_file.
-	}
-	for _, part := range models.StationVoiceParts {
-		sources[string(part)] = audioSource{table: "station_voices", column: part.FileColumn()}
-	}
-	return sources
-}()
-
 // GetFilePath returns the stored audio filename for id.
-// The source name must be present in allowedTables because GORM cannot
-// parameterize SQL identifiers.
+// Only stories and unpurged bulletins have servable audio here.
 func (r *audioRepository) GetFilePath(ctx context.Context, tableName string, id int64) (string, error) {
-	source, ok := allowedTables[tableName]
-	if !ok {
+	query := r.db.WithContext(ctx).Select("audio_file").Where("id = ?", id)
+	switch tableName {
+	case "stories":
+		query = query.Table("stories") // Soft-deleted stories keep trash previews.
+	case "bulletins":
+		query = query.Table("bulletins").Where("file_purged_at IS NULL")
+	default:
 		return "", fmt.Errorf("table %s is not allowed for audio lookups", tableName)
 	}
 
 	var filePath *string
-	query := r.db.WithContext(ctx).
-		Table(source.table).
-		Select(source.column).
-		Where("id = ?", id)
-	if source.scope != "" {
-		query = query.Where(source.scope)
-	}
 	err := query.Scan(&filePath).Error
 
 	if err != nil {

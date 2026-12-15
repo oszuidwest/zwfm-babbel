@@ -7,11 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -20,8 +18,8 @@ import (
 // AudioConfig maps an audio endpoint to the stored filename and storage
 // directory of its WAV file.
 type AudioConfig struct {
-	// TableName names the audio source the repository allows: a table, or a
-	// station-voice part.
+	// TableName names the audio source the repository allows: stories or
+	// bulletins.
 	TableName  string
 	FilePrefix string
 	// FromOutput selects the bulletin output directory; the default is the
@@ -55,11 +53,15 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 	if config.FromOutput {
 		baseDir = h.config.Audio.OutputPath
 	}
-	audioPath := filepath.Join(baseDir, filePath)
+	serveStoredAudio(c, config.TableName, id, filepath.Join(baseDir, filePath), fmt.Sprintf("%s_%d.wav", config.FilePrefix, id))
+}
 
+// serveStoredAudio streams the WAV file at audioPath, with Range support, as
+// downloadName. resource and id identify it in logs.
+func serveStoredAudio(c *gin.Context, resource string, id int64, audioPath, downloadName string) {
 	file, err := os.Open(audioPath) //nolint:gosec // Configured storage root and stored filename.
 	if err != nil {
-		audioFileError(c, config.TableName, id, audioPath, err)
+		audioFileError(c, resource, id, audioPath, err)
 		return
 	}
 	defer func() { _ = file.Close() }() // Read-only; closing cannot change the response.
@@ -68,18 +70,17 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 		err = errors.New("not a regular audio file")
 	}
 	if err != nil {
-		audioFileError(c, config.TableName, id, audioPath, err)
+		audioFileError(c, resource, id, audioPath, err)
 		return
 	}
 	w := newRangeProblemWriter(c, fileInfo.Size())
 	c.Header("Content-Type", "audio/wav")
-	c.Header("Content-Disposition",
-		fmt.Sprintf("inline; filename=\"%s_%d.wav\"", config.FilePrefix, id))
+	c.Header("Content-Disposition", fmt.Sprintf("inline; filename=\"%s\"", downloadName))
 
 	reader := &audioReadTracker{source: file, size: fileInfo.Size()}
 	http.ServeContent(w, c.Request, fileInfo.Name(), fileInfo.ModTime(), reader)
 	if err := reader.failure(); err != nil {
-		logger.Error("Failed to read audio file", "resource", config.TableName, "id", id, "path", audioPath, "error", err)
+		logger.Error("Failed to read audio file", "resource", resource, "id", id, "path", audioPath, "error", err)
 	}
 }
 
@@ -157,36 +158,4 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	}
 
 	utils.CreatedWithMessage(c, "Audio uploaded successfully")
-}
-
-// UploadStationVoicePart validates and converts a station-voice part, sent in
-// the form field named after it. The current relationship supplies the
-// station and voice IDs of the canonical output filename.
-func (h *Handlers) UploadStationVoicePart(c *gin.Context, part models.StationVoicePart) {
-	id, ok := utils.IDParam(c)
-	if !ok {
-		return
-	}
-
-	stationVoice, err := h.stationVoiceSvc.GetByID(c.Request.Context(), id)
-	if err != nil {
-		handleServiceError(c, err, "Station-voice relationship")
-		return
-	}
-
-	field := string(part)
-	tempPath, cleanup, ok := utils.SaveAudioUpload(c, h.config.Audio.TempPath, field,
-		fmt.Sprintf("station_%d_voice_%d_%s", stationVoice.StationID, stationVoice.VoiceID, field))
-	if !ok {
-		return
-	}
-	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
-
-	title := strings.ToUpper(field[:1]) + field[1:]
-	if err := h.stationVoiceSvc.ProcessPart(c.Request.Context(), stationVoice, part, tempPath); err != nil {
-		handleServiceError(c, err, title+" processing")
-		return
-	}
-
-	utils.CreatedWithMessage(c, title+" uploaded successfully")
 }

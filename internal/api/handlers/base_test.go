@@ -328,8 +328,8 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 		},
 		{
 			name:       "no stories for bulletin",
-			respond:    serviceError(apperrors.NoStories(3)),
-			wantStatus: http.StatusConflict, wantLevel: "WARN", wantType: "no_stories",
+			respond:    serviceError(apperrors.Shortage(0, 2)),
+			wantStatus: http.StatusConflict, wantLevel: "WARN", wantType: "shortage",
 		},
 		{
 			name:       "deadlock in a database error",
@@ -492,10 +492,17 @@ func TestHandleServiceError_ContractStatuses(t *testing.T) {
 		},
 		{
 			name:       "no stories for bulletin",
-			err:        apperrors.NoStories(3),
+			err:        apperrors.Shortage(0, 2),
 			wantStatus: http.StatusConflict,
 			wantCode:   apperrors.CodeBulletinNoStories,
 		},
+		{
+			name:       "too few stories for bulletin",
+			err:        apperrors.Shortage(2, 3),
+			wantStatus: http.StatusConflict,
+			wantCode:   apperrors.CodeBulletinInsufficientStories,
+		},
+
 		{
 			name:       "lock contention",
 			err:        &mysql.MySQLError{Number: 1213},

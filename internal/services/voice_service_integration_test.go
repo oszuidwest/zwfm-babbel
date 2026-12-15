@@ -17,7 +17,7 @@ import (
 // delete fail, instead of losing its reference or disappearing with the parent.
 func TestDeleteRefusesDependentAddedAfterCheck(t *testing.T) {
 	addStationVoice := func(db *gorm.DB, stationID, voiceID int64) error {
-		return db.Create(&models.StationVoice{StationID: stationID, VoiceID: voiceID, MixPoint: 1}).Error
+		return db.Create(&models.StationVoice{StationID: stationID, VoiceID: voiceID}).Error
 	}
 	tests := []struct {
 		name  string
@@ -54,7 +54,7 @@ func TestDeleteRefusesDependentAddedAfterCheck(t *testing.T) {
 			arrange: func(t *testing.T, db *gorm.DB) (write, remove func() error) {
 				station, voice := createTestStation(t, db), createNamedVoice(t, db, t.Name())
 				return func() error { return addStationVoice(db, station.ID, voice.ID) }, func() error {
-					return NewStationService(repository.NewStationRepository(db)).Delete(t.Context(), station.ID)
+					return NewStationService(repository.NewStationRepository(db), repository.NewAssetRepository(db)).Delete(t.Context(), station.ID)
 				}
 			},
 		},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -202,18 +203,19 @@ const (
 var errGenerationPanic = errors.New("bulletin generation panicked")
 
 // resolveJobOutcome decides how to finalize an attempt. Deterministic failures
-// (no stories, panics, an elapsed generation budget, real audio errors) stay
-// terminal even when shutdown starts concurrently; cancellations requeue. The
-// audio layer joins ctx errors into killed FFmpeg runs, but database drivers
-// can surface cancellation as unrelated connection errors, so the worker
-// context remains the final interruption check for the remaining paths.
+// (a missing format, too few stories, a missing asset, invalid timing, panics,
+// an elapsed generation budget, real audio errors) stay terminal even when
+// shutdown starts concurrently; cancellations requeue. The audio layer joins
+// ctx errors into killed FFmpeg runs, but database drivers can surface
+// cancellation as unrelated connection errors, so the worker context remains
+// the final interruption check for the remaining paths.
 func resolveJobOutcome(workerCtx context.Context, err error) jobResolution {
 	switch {
 	case err == nil:
 		return jobSucceeded
 	case errors.Is(err, repository.ErrBulletinJobStateConflict):
 		return jobConflict
-	case isNoStories(err), errors.Is(err, errGenerationPanic):
+	case bulletinConflict(err) != nil, errors.Is(err, errGenerationPanic):
 		return jobFailed
 	case errors.Is(err, context.DeadlineExceeded):
 		// The attempt genuinely used its generation budget.
@@ -229,9 +231,18 @@ func resolveJobOutcome(workerCtx context.Context, err error) jobResolution {
 	}
 }
 
-func isNoStories(err error) bool {
-	_, ok := errors.AsType[*apperrors.NoStoriesError](err)
-	return ok
+// bulletinConflict returns the conflict of a generation the station's setup
+// refuses: no format, too few stories, a missing asset or invalid timing. It
+// is no server failure, and a retry would fail the same.
+func bulletinConflict(err error) *apperrors.ConflictError {
+	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
+	if ok && slices.Contains([]string{
+		apperrors.CodeBulletinNoFormat, apperrors.CodeBulletinNoStories, apperrors.CodeBulletinInsufficientStories,
+		apperrors.CodeBulletinMissingAsset, apperrors.CodeBulletinInvalidTiming,
+	}, conflict.Code) {
+		return conflict
+	}
+	return nil
 }
 
 func isAudioFailure(err error) bool {
@@ -266,10 +277,10 @@ func (s *BulletinJobService) processJob(workerCtx context.Context, job *models.B
 		return s.releaseInterrupted(workerCtx, job)
 	default:
 		code, detail := bulletinJobError(err)
-		// A station without stories is an operational signal, as on the HTTP
+		// A refused generation is an operational signal, as on the HTTP
 		// path: generation already alerted, so it logs at Warn.
 		logFailure := logger.Error
-		if isNoStories(err) {
+		if bulletinConflict(err) != nil {
 			logFailure = logger.Warn
 		}
 		attrs := []any{"job_id", job.ID, "station_id", job.StationID, "error", err}
@@ -345,8 +356,8 @@ func checkedFinalization(err error, job *models.BulletinJob) error {
 }
 
 func bulletinJobError(err error) (code, detail string) {
-	if isNoStories(err) {
-		return apperrors.CodeBulletinNoStories, "No eligible stories are available for bulletin generation"
+	if conflict := bulletinConflict(err); conflict != nil {
+		return conflict.Code, conflict.Message
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return apperrors.CodeTimeout, "Bulletin generation exceeded the server-side time limit"

@@ -328,3 +328,23 @@ func writeCleanupDir(t *testing.T, path string, mtime time.Time) {
 		t.Fatal(err)
 	}
 }
+
+func TestCleanAssetLeftoversKeepsFilesWhenTheQueryFails(t *testing.T) {
+	db := offlineDB(t)
+	queryErr := errors.New("database unavailable")
+	if err := db.AddError(queryErr); !errors.Is(err, queryErr) {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}}
+	if err := os.Mkdir(cfg.Audio.AssetsPath(), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cfg.Audio.AssetsPath(), "live.wav")
+	writeCleanupFile(t, path, time.Now().Add(-25*time.Hour))
+	if err := NewBulletinCleanupService(db, cfg).cleanAssetLeftovers(t.Context(), time.Now()); !errors.Is(err, queryErr) {
+		t.Fatalf("cleanAssetLeftovers = %v, want the query failure", err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("Lstat = %v, want the file kept", err)
+	}
+}

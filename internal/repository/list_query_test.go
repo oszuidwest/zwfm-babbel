@@ -225,7 +225,7 @@ func TestApplyFilterCondition_TypedValues(t *testing.T) {
 			invalid: []string{"abc", "false", "null", "", "1.5", "1e2", "1abc", "9223372036854775808", "-9223372036854775809"},
 		},
 		{
-			name: "number", mapping: stationVoiceFieldMapping, field: "mix_point", ranges: true,
+			name: "number", mapping: stationFieldMapping, field: "pause_seconds", ranges: true,
 			valid:   []string{"0", "-1.5", "1.25", "1e2"},
 			invalid: []string{"abc", "false", "null", "", "1.5abc", "NaN", "Inf", "-Inf", "1e999", "0x1p2", "1_000"},
 		},
@@ -404,10 +404,8 @@ func TestFieldMappingsAreWellFormed(t *testing.T) {
 		"stories": storyFieldMapping, "users": userFieldMapping, "voices": voiceFieldMapping, "audit_events": auditEventFieldMapping,
 	}
 	exceptions := map[string]string{
-		"stories.audio_url":        "audio_file",
-		"stories.has_audio":        "(COALESCE(audio_file, '') != '')",
-		"station_voices.audio_url": "station_voices.audio_file",
-		"station_voices.has_audio": "(COALESCE(station_voices.audio_file, '') != '')",
+		"stories.audio_url": "audio_file",
+		"stories.has_audio": "(COALESCE(audio_file, '') != '')",
 	}
 	for name, mapping := range mappings {
 		for field, f := range mapping {

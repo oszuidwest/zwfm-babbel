@@ -49,11 +49,8 @@ func (h *Handlers) CreateStationVoice(c *gin.Context) {
 	}
 
 	stationVoice := &models.StationVoice{
-		StationID:  *req.StationID,
-		VoiceID:    *req.VoiceID,
-		MixPoint:   req.MixPoint,
-		BedLoop:    req.BedLoop,
-		BedFadeOut: req.BedFadeOut,
+		StationID: *req.StationID,
+		VoiceID:   *req.VoiceID,
 	}
 
 	if err := h.stationVoiceSvc.Create(c.Request.Context(), stationVoice); err != nil {
@@ -90,8 +87,7 @@ func (h *Handlers) UpdateStationVoice(c *gin.Context) {
 	utils.Success(c, updated)
 }
 
-// DeleteStationVoice deletes a station-voice relationship and its jingle,
-// intro and outro files.
+// DeleteStationVoice deletes a station-voice relationship and its assets.
 func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
@@ -99,21 +95,6 @@ func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 	}
 
 	if err := h.stationVoiceSvc.Delete(c.Request.Context(), id); err != nil {
-		handleServiceError(c, err, "Station-voice relationship")
-		return
-	}
-
-	utils.NoContent(c)
-}
-
-// DeleteStationVoiceSegment removes the intro or outro of a station-voice.
-func (h *Handlers) DeleteStationVoiceSegment(c *gin.Context, segment models.StationVoicePart) {
-	id, ok := utils.IDParam(c)
-	if !ok {
-		return
-	}
-
-	if err := h.stationVoiceSvc.DeleteSegment(c.Request.Context(), id, segment); err != nil {
 		handleServiceError(c, err, "Station-voice relationship")
 		return
 	}

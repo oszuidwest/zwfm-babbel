@@ -5,22 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
-	"github.com/oszuidwest/zwfm-babbel/internal/audio"
-	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
-	"github.com/oszuidwest/zwfm-babbel/internal/utils"
-	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
-
-// stationVoiceDeleteTimeout bounds the delete transaction, which ignores
-// request cancellation.
-const stationVoiceDeleteTimeout = 10 * time.Second
 
 // StationVoiceServiceDeps groups the collaborators required to validate and
 // mutate station-voice relationships.
@@ -29,30 +18,16 @@ type StationVoiceServiceDeps struct {
 	StationVoiceRepo *repository.StationVoiceRepository
 	StationRepo      *repository.StationRepository
 	VoiceRepo        *repository.VoiceRepository
-	AudioSvc         *audio.Service
-	Config           *config.Config
+	AssetRepo        *repository.AssetRepository
 }
 
-type stationVoiceRepository interface {
-	Create(context.Context, *models.StationVoice) error
-	GetByID(context.Context, int64) (*models.StationVoice, error)
-	GetForUpdate(context.Context, int64) (*models.StationVoice, error)
-	Update(context.Context, int64, *repository.StationVoiceUpdate) error
-	IsCombinationTaken(context.Context, int64, int64, *int64) (bool, error)
-	Delete(context.Context, int64) error
-	UpdatePart(context.Context, int64, models.StationVoicePart, string, *float64) error
-	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.StationVoice], error)
-}
-
-// StationVoiceService manages station-voice relationships and their jingle,
-// intro and outro files as one domain boundary.
+// StationVoiceService manages station-voice relationships.
 type StationVoiceService struct {
 	txManager        repository.TxManager
-	stationVoiceRepo stationVoiceRepository
+	stationVoiceRepo *repository.StationVoiceRepository
 	stationRepo      *repository.StationRepository
 	voiceRepo        *repository.VoiceRepository
-	audioSvc         *audio.Service
-	config           *config.Config
+	assetRepo        *repository.AssetRepository
 }
 
 // NewStationVoiceService returns a station-voice service wired to deps.
@@ -62,8 +37,7 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 		stationVoiceRepo: deps.StationVoiceRepo,
 		stationRepo:      deps.StationRepo,
 		voiceRepo:        deps.VoiceRepo,
-		audioSvc:         deps.AudioSvc,
-		config:           deps.Config,
+		assetRepo:        deps.AssetRepo,
 	}
 }
 
@@ -94,13 +68,9 @@ func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.S
 }
 
 // Update applies relationship changes while preserving the uniqueness of the
-// final station/voice pair. The jingle, intro and outro files are named after
-// the pair, so the station and voice cannot change once one of them exists.
+// final station/voice pair.
 func (s *StationVoiceService) Update(ctx context.Context, id int64, req *repository.StationVoiceUpdate) (*models.StationVoice, error) {
 	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
-		// The row lock makes a jingle write that has not committed yet finish
-		// first, so the check sees it. An upload that loaded the pair before
-		// this commit finds the pair changed and is refused.
 		current, err := s.stationVoiceRepo.GetForUpdate(txCtx, id)
 		if err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
@@ -122,20 +92,20 @@ func (s *StationVoiceService) Update(ctx context.Context, id int64, req *reposit
 	return s.GetByID(ctx, id)
 }
 
-// hasAudio reports whether stationVoice records a file named after its pair.
-func hasAudio(stationVoice *models.StationVoice) bool {
-	return stationVoice.AudioFile != "" || stationVoice.IntroFile != "" || stationVoice.OutroFile != ""
-}
-
 // validatePair checks the final station/voice pair against the locked row.
 func (s *StationVoiceService) validatePair(ctx context.Context, current *models.StationVoice, stationID, voiceID int64) error {
 	if stationID == current.StationID && voiceID == current.VoiceID {
 		return nil
 	}
-	if hasAudio(current) {
-		return apperrors.Conflict("stationvoice.jingle_locked",
-			"station_id and voice_id cannot change while the station-voice has a jingle, intro or outro",
-			"Create a station-voice for the new station and voice, upload its audio, then delete this one")
+	// The assets were recorded for this station and voice.
+	assets, err := s.assetRepo.List(ctx, models.AssetScopeStationVoice, current.ID)
+	if err != nil {
+		return apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
+	}
+	if len(assets) > 0 {
+		return apperrors.Conflict("stationvoice.has_assets",
+			"station_id and voice_id cannot change while the station-voice has assets",
+			"Create a station-voice for the new station and voice, upload its assets, then delete this one")
 	}
 	if stationID != current.StationID {
 		if err := requireReference(ctx, s.stationRepo.Exists, "StationVoice", "station_id", stationID); err != nil {
@@ -172,152 +142,12 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 	return stationVoice, nil
 }
 
-// Delete removes a relationship and its jingle, intro and outro files; see
-// removeAudio.
+// Delete removes a relationship. Its assets go with it; the cleanup sweeps
+// their files.
 func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
-	return s.removeAudio(ctx, id, apperrors.OpDelete, models.StationVoiceParts, func(txCtx context.Context) error {
-		return s.stationVoiceRepo.Delete(txCtx, id)
-	})
-}
-
-// DeleteSegment clears the intro or outro of a station-voice and removes its
-// file; see removeAudio.
-func (s *StationVoiceService) DeleteSegment(ctx context.Context, id int64, segment models.StationVoicePart) error {
-	return s.removeAudio(ctx, id, apperrors.OpUpdate, []models.StationVoicePart{segment}, func(txCtx context.Context) error {
-		return s.stationVoiceRepo.UpdatePart(txCtx, id, segment, "", nil)
-	})
-}
-
-// removeAudio locks row id, applies change as op and removes the canonical
-// files of parts for the locked pair, before commit, so a replacement waiting
-// on the lock cannot lose its audio. A file is removed even when the row
-// records none, since an upload whose commit failed can leave one. A removal
-// error rolls the change back until a file is removed; after that it is
-// logged and the file left. A failed commit can keep the row without its
-// audio. The transaction ignores request cancellation;
-// stationVoiceDeleteTimeout bounds it.
-func (s *StationVoiceService) removeAudio(ctx context.Context, id int64, op apperrors.Operation,
-	parts []models.StationVoicePart, change func(context.Context) error,
-) error {
-	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stationVoiceDeleteTimeout)
-	defer cancel()
-	return inTransaction(deleteCtx, s.txManager, "StationVoice", op, func(txCtx context.Context) error {
-		stationVoice, err := s.stationVoiceRepo.GetForUpdate(txCtx, id)
-		if err != nil {
-			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
-		}
-		if err := change(txCtx); err != nil {
-			return apperrors.TranslateRepoErrorWithID("StationVoice", id, op, err)
-		}
-		removed := false
-		for _, part := range parts {
-			path := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
-			if err := os.Remove(path); err == nil {
-				removed = true
-				logger.Info("Removed station-voice audio file", "part", part, "station_voice_id", stationVoice.ID,
-					"station_id", stationVoice.StationID, "voice_id", stationVoice.VoiceID)
-			} else if !errors.Is(err, os.ErrNotExist) {
-				if !removed {
-					return fmt.Errorf("station-voice %d: %w", id, err)
-				}
-				logger.Error("Failed to remove station-voice audio file", "part", part, "path", path,
-					"station_voice_id", stationVoice.ID, "error", err)
-			}
-		}
-		return nil
-	})
-}
-
-// ProcessPart converts an uploaded part and publishes it for the
-// already-loaded station-voice; see publish. The jingle keeps its level. An
-// intro or outro is converted like story audio, to mono at -16 LUFS, since
-// the newsreader speaks it, and records its duration. An undecodable upload,
-// or a silent intro or outro, is a client error in the field named after
-// part.
-func (s *StationVoiceService) ProcessPart(ctx context.Context, stationVoice *models.StationVoice, part models.StationVoicePart, tempPath string) error {
-	outputPath := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
-	convertedPath, cleanup, err := utils.ProcessingPath(outputPath,
-		fmt.Sprintf("station_%d_voice_%d_%s", stationVoice.StationID, stationVoice.VoiceID, part))
-	if err != nil {
-		return apperrors.Audio("StationVoice", "convert", err)
+	if err := s.stationVoiceRepo.Delete(ctx, id); err != nil {
+		return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpDelete, err)
 	}
-	defer cleanup()
-
-	var duration *float64
-	if part == models.PartJingle {
-		err = s.audioSvc.ConvertJingleToWAV(ctx, tempPath, convertedPath)
-	} else {
-		var seconds float64
-		seconds, err = s.audioSvc.ConvertStoryToWAV(ctx, tempPath, convertedPath)
-		duration = &seconds
-	}
-	if err != nil {
-		if rejected := rejectedUpload(string(part), err); rejected != nil {
-			return rejected
-		}
-		return apperrors.Audio("StationVoice", "convert", err)
-	}
-
-	return s.publish(ctx, stationVoice, part, convertedPath, duration)
-}
-
-// publish renames the converted file of part onto its canonical path and
-// records it, with the duration of an intro or outro.
-// It refuses to publish when the row moved to another pair since it was
-// loaded, because the file is named after the loaded pair. The database
-// stores the canonical filename, not the absolute output path.
-// Publication ignores request cancellation and has its own deadline, so a
-// disconnect cannot roll back an already-live file.
-func (s *StationVoiceService) publish(ctx context.Context, stationVoice *models.StationVoice, part models.StationVoicePart,
-	convertedPath string, duration *float64,
-) error {
-	outputPath := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
-	// Check the pair and rename under the row lock, so a concurrent Update
-	// cannot move the row and a concurrent Delete cannot remove the row and its
-	// files before the rename. A failed check, update or rename rolls back and
-	// keeps the old file; a failed commit leaves the new file published and may
-	// leave the database outcome unknown.
-	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
-	defer cancel()
-	published := false
-	err := s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
-		current, err := s.stationVoiceRepo.GetForUpdate(txCtx, stationVoice.ID)
-		if err != nil {
-			return err
-		}
-		if current.StationID != stationVoice.StationID || current.VoiceID != stationVoice.VoiceID {
-			return apperrors.Conflict("stationvoice.pair_changed",
-				"the station-voice moved to another station or voice during the upload",
-				fmt.Sprintf("Upload the %s again", part))
-		}
-		if err := s.stationVoiceRepo.UpdatePart(txCtx, stationVoice.ID, part, filepath.Base(outputPath), duration); err != nil {
-			return err
-		}
-		if err := os.Rename(convertedPath, outputPath); err != nil {
-			return apperrors.Audio("StationVoice", "finalize", err)
-		}
-		published = true
-		return nil
-	})
-	if err != nil {
-		// A failed rename is already an audio error and a changed pair a
-		// conflict. Anything else came from the transaction: begin, the row
-		// read or update, or commit.
-		if audioErr, ok := errors.AsType[*apperrors.AudioError](err); ok {
-			return audioErr
-		}
-		if conflict, ok := errors.AsType[*apperrors.ConflictError](err); ok {
-			return conflict
-		}
-		if published {
-			err = fmt.Errorf("station-voice %d %s published to %s but commit failed: %w", stationVoice.ID, part, outputPath, err)
-			// Uploading the part again records it.
-			logger.Error("Station-voice audio is live but its database record may be missing",
-				"part", part, "station_voice_id", stationVoice.ID, "path", outputPath, "error", err)
-		}
-		return apperrors.TranslateRepoErrorWithID("StationVoice", stationVoice.ID, apperrors.OpUpdate, err)
-	}
-	logger.Info("Processed audio for station-voice", "part", part, "station_voice_id", stationVoice.ID, "filename", outputPath)
 	return nil
 }
 

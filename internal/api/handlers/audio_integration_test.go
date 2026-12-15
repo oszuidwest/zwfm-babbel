@@ -22,7 +22,7 @@ import (
 // without the missing-storage warning.
 func TestGetBulletinAudioIntegration_PurgedBulletinDoesNotWarn(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
-	station := models.Station{Name: fmt.Sprintf("%s-%d", t.Name(), time.Now().UnixNano()), MaxStoriesPerBlock: 5}
+	station := models.Station{Name: fmt.Sprintf("%s-%d", t.Name(), time.Now().UnixNano())}
 	if err := db.Create(&station).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -313,24 +313,43 @@ func Audio(resource, operation string, cause error) *AudioError {
 // Stable client-facing failure codes shared by the HTTP problem mapping
 // (handleServiceError) and the asynchronous bulletin job worker.
 const (
-	CodeBulletinNoStories     = "bulletin.no_stories"
-	CodeTimeout               = "internal.timeout"
-	CodeAudioProcessingFailed = "audio.processing_failed"
-	CodeGenerationFailed      = "internal.generation_failed"
-	CodeRetriesExhausted      = "internal.retries_exhausted"
+	CodeBulletinNoStories           = "bulletin.no_stories"
+	CodeBulletinInsufficientStories = "bulletin.insufficient_stories"
+	CodeBulletinNoFormat            = "bulletin.no_format"
+	CodeBulletinMissingAsset        = "bulletin.missing_asset"
+	CodeBulletinInvalidTiming       = "bulletin.invalid_timing"
+	CodeTimeout                     = "internal.timeout"
+	CodeAudioProcessingFailed       = "audio.processing_failed"
+	CodeGenerationFailed            = "internal.generation_failed"
+	CodeRetriesExhausted            = "internal.retries_exhausted"
 )
 
-// NoStoriesError indicates no stories are available for bulletin generation.
-type NoStoriesError struct {
-	StationID int64
+// Shortage is the conflict of a selection with fewer playable stories than
+// the station format has story blocks: bulletin.no_stories without playable
+// stories and bulletin.insufficient_stories otherwise. The message gives both
+// counts, for example "2 playable stories for 3 story blocks".
+func Shortage(playable, required int) *ConflictError {
+	code, hint := CodeBulletinInsufficientStories, "Add playable stories, or remove story blocks from the station format"
+	if playable == 0 {
+		code, hint = CodeBulletinNoStories, "Add playable stories for this station"
+	}
+	return Conflict(code, fmt.Sprintf("%d playable stories for %d story blocks", playable, required), hint)
 }
 
-// Error returns a message identifying the station without active stories.
-func (e *NoStoriesError) Error() string {
-	return fmt.Sprintf("no active stories available for station %d", e.StationID)
+// NoFormat is the conflict of a station without a bulletin format.
+func NoFormat(stationID int64) *ConflictError {
+	return Conflict(CodeBulletinNoFormat, fmt.Sprintf("station %d has no bulletin format", stationID),
+		"Set the station's format with PUT /stations/{id}/format")
 }
 
-// NoStories creates a NoStoriesError for the given station ID.
-func NoStories(stationID int64) *NoStoriesError {
-	return &NoStoriesError{StationID: stationID}
+// MissingAsset is the conflict of a format asset that is missing at
+// generation or of another kind; detail names the slot and its owner.
+func MissingAsset(detail string) *ConflictError {
+	return Conflict(CodeBulletinMissingAsset, detail, "Upload the asset, or change the station's format")
+}
+
+// InvalidTiming is the conflict of a format that does not fit its audio;
+// detail says why.
+func InvalidTiming(detail string) *ConflictError {
+	return Conflict(CodeBulletinInvalidTiming, detail, "Change the station's format, or the bed asset's loop cues")
 }

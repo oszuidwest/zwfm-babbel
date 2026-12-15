@@ -9,16 +9,16 @@ describe('Stations', () => {
   // index.
   const setupQueryTestData = async () => {
     const fixtures = [
-      // [name, max_stories_per_block, pause_seconds, created_at, updated_at]
-      ['B', 5, 2, 3, 4],
-      ['A', 3, 4, 0, 6],
-      ['D', 6, 1, 2, 7],
-      ['C', 4, 3, 1, 5]
+      // [name, pause_seconds, created_at, updated_at]
+      ['B', 2, 3, 4],
+      ['A', 4, 0, 6],
+      ['D', 1, 2, 7],
+      ['C', 3, 1, 5]
     ];
     const ids = [];
     const timestamps = [];
-    for (const [index, [letter, maxStories, pauseSeconds, createdAt, updatedAt]] of fixtures.entries()) {
-      const station = await global.helpers.createStation(global.resources, `QuerySort${letter}_${index < 3 ? 'querykeep' : 'querydrop'}`, maxStories, pauseSeconds);
+    for (const [index, [letter, pauseSeconds, createdAt, updatedAt]] of fixtures.entries()) {
+      const station = await global.helpers.createStation(global.resources, `QuerySort${letter}_${index < 3 ? 'querykeep' : 'querydrop'}`, pauseSeconds);
       ids.push(station.id);
       timestamps.push([station.id, { created_at: createdAt, updated_at: updatedAt }]);
     }
@@ -38,7 +38,6 @@ describe('Stations', () => {
       const station = await global.helpers.createStation(
         global.resources,
         'DependencyTestStation',
-        5,
         2.0
       );
       stationId = station.id;
@@ -50,8 +49,7 @@ describe('Stations', () => {
     test('when deleting station with station-voices, then returns dependency conflict', async () => {
       const svResponse = await global.api.apiCall('POST', '/station-voices', {
         station_id: stationId,
-        voice_id: voiceId,
-        mix_point: 3.0
+        voice_id: voiceId
       });
       expect(svResponse.status).toBe(201);
 
@@ -65,26 +63,9 @@ describe('Stations', () => {
   });
 
   describe('Station Configuration Limits', () => {
-    test('when max_stories_per_block at maximum, then accepted', async () => {
-      const data = {
-        name: `MaxStoriesTest_${Date.now()}`,
-        max_stories_per_block: 50,
-        pause_seconds: 2.0
-      };
-
-      const response = await global.api.apiCall('POST', '/stations', data);
-
-      expect(response.status).toBe(201);
-
-      if (response.data?.id) {
-        global.resources.track('stations', response.data.id);
-      }
-    });
-
     test('when pause_seconds at maximum, then accepted', async () => {
       const data = {
         name: `MaxPauseTest_${Date.now()}`,
-        max_stories_per_block: 5,
         pause_seconds: 60.0
       };
 
@@ -97,10 +78,9 @@ describe('Stations', () => {
       }
     });
 
-    test('when values at minimum, then accepted', async () => {
+    test('when pause_seconds at minimum, then accepted', async () => {
       const data = {
         name: `MinValuesTest_${Date.now()}`,
-        max_stories_per_block: 1,
         pause_seconds: 0
       };
 

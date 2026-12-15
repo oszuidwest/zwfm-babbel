@@ -64,23 +64,53 @@ var audioUploadExtensions = []string{".wav", ".mp3", ".m4a", ".aac", ".ogg", ".f
 // unsupported extension, 408 when the body exceeds the read deadline, and 500
 // when the file cannot be stored.
 func SaveAudioUpload(c *gin.Context, tempDir, field, prefix string) (tempPath string, cleanup func() error, ok bool) {
+	tempPath, _, cleanup, ok = SaveAudioUploadWithFields(c, tempDir, field, prefix)
+	return tempPath, cleanup, ok
+}
+
+// maxUploadFieldBytes caps a text field read by SaveAudioUploadWithFields.
+const maxUploadFieldBytes = 64
+
+// SaveAudioUploadWithFields is SaveAudioUpload that also returns the first
+// value of each text field in names that the form sends. A longer value than
+// 64 bytes is a 400.
+func SaveAudioUploadWithFields(c *gin.Context, tempDir, field, prefix string, names ...string) (tempPath string,
+	values map[string]string, cleanup func() error, ok bool,
+) {
 	// Allow form overhead around a file at the size limit.
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAudioUploadBytes+1<<20)
 	// MultipartReader also accepts multipart/mixed, which FormFile rejected.
 	if mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type")); err != nil || mediaType != binding.MIMEMultipartPOSTForm {
 		problemAudioUpload(c, http.ErrNotMultipart)
-		return "", nil, false
+		return "", nil, nil, false
 	}
 	reader, err := c.Request.MultipartReader()
 	if err != nil {
 		problemAudioUpload(c, err)
-		return "", nil, false
+		return "", nil, nil, false
 	}
 
-	return saveAudioUploadParts(c, reader, tempDir, field, prefix)
+	values = map[string]string{}
+	tempPath, cleanup, ok = saveAudioUploadParts(c, reader, tempDir, field, prefix, func(part *multipart.Part) error {
+		_, seen := values[part.FormName()]
+		if part.FileName() != "" || seen || !slices.Contains(names, part.FormName()) {
+			return nil
+		}
+		value, err := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes+1))
+		if len(value) > maxUploadFieldBytes {
+			return fmt.Errorf("field %s is longer than %d bytes", part.FormName(), maxUploadFieldBytes)
+		}
+		values[part.FormName()] = string(value)
+		return err
+	})
+	return tempPath, values, cleanup, ok
 }
 
-func saveAudioUploadParts(c *gin.Context, reader *multipart.Reader, tempDir, field, prefix string) (tempPath string, cleanup func() error, ok bool) {
+// saveAudioUploadParts stores the first file in field and passes every part
+// to readField.
+func saveAudioUploadParts(c *gin.Context, reader *multipart.Reader, tempDir, field, prefix string,
+	readField func(*multipart.Part) error,
+) (tempPath string, cleanup func() error, ok bool) {
 	var storedPath, ext string
 	var found, tooLarge bool
 	defer func() {
@@ -101,6 +131,9 @@ func saveAudioUploadParts(c *gin.Context, reader *multipart.Reader, tempDir, fie
 			found = true
 			ext = strings.ToLower(filepath.Ext(part.FileName()))
 			storedPath, tooLarge, err = readAudioPart(part, tempDir, prefix, ext)
+		}
+		if err == nil {
+			err = readField(part)
 		}
 		if err == nil {
 			// Discard other parts and the rest of an oversized file here:
@@ -206,13 +239,11 @@ func WriteTempFile(dir string, r io.Reader, pattern string) (string, error) {
 }
 
 // StationRequest is the JSON body for creating or replacing radio station
-// settings. Pointers distinguish omitted fields from explicit zeros: a missing
-// MaxStoriesPerBlock is required, a missing PauseSeconds falls back to the
-// default pause.
+// settings. A pointer distinguishes an omitted PauseSeconds, which falls back
+// to the default pause, from an explicit zero.
 type StationRequest struct {
-	Name               string   `json:"name" binding:"required,notblank,max=255"`
-	MaxStoriesPerBlock *int     `json:"max_stories_per_block" binding:"required,gte=1,lte=50"`
-	PauseSeconds       *float64 `json:"pause_seconds" binding:"omitempty,gte=0,lte=60"`
+	Name         string   `json:"name" binding:"required,notblank,max=255"`
+	PauseSeconds *float64 `json:"pause_seconds" binding:"omitempty,gte=0,lte=60"`
 }
 
 // VoiceRequest is the JSON body for creating a newsreader voice. The service
@@ -232,20 +263,14 @@ type VoiceUpdateRequest struct {
 // StationVoiceRequest is the JSON body for linking a station to a voice.
 // Pointer IDs distinguish a missing ID from an explicit 0.
 type StationVoiceRequest struct {
-	StationID  *int64  `json:"station_id" binding:"required,min=1"`
-	VoiceID    *int64  `json:"voice_id" binding:"required,min=1"`
-	MixPoint   float64 `json:"mix_point" binding:"gte=0,lte=300"`
-	BedLoop    bool    `json:"bed_loop"`
-	BedFadeOut float64 `json:"bed_fade_out" binding:"gte=0,lte=30"`
+	StationID *int64 `json:"station_id" binding:"required,min=1"`
+	VoiceID   *int64 `json:"voice_id" binding:"required,min=1"`
 }
 
 // StationVoiceUpdateRequest is the JSON body for partial station-voice updates.
 type StationVoiceUpdateRequest struct {
-	StationID  *int64   `json:"station_id,omitempty" binding:"omitempty,min=1"`
-	VoiceID    *int64   `json:"voice_id,omitempty" binding:"omitempty,min=1"`
-	MixPoint   *float64 `json:"mix_point,omitempty" binding:"omitempty,gte=0,lte=300"`
-	BedLoop    *bool    `json:"bed_loop,omitempty"`
-	BedFadeOut *float64 `json:"bed_fade_out,omitempty" binding:"omitempty,gte=0,lte=30"`
+	StationID *int64 `json:"station_id,omitempty" binding:"omitempty,min=1"`
+	VoiceID   *int64 `json:"voice_id,omitempty" binding:"omitempty,min=1"`
 }
 
 // UserCreateRequest is the JSON body for creating local user accounts. The

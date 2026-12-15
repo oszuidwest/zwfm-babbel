@@ -189,13 +189,13 @@ func TestMigrateAppliesStepsAndStopsAtAFailure(t *testing.T) {
 		migration{next + 2, []string{"ALTER TABLE stations ADD COLUMN migrate_never INT NULL"}},
 	)
 
-	_, err := migrate(t.Context(), conn, steps, false, testLockWait)
+	_, err := migrate(t.Context(), conn, steps, nil, false, testLockWait)
 	wantError(t, err, fmt.Sprintf("apply migration %d", next+1))
 	if got := recorded(t, conn); !slices.Contains(got, next) || !slices.Contains(got, -(next+1)) || slices.Contains(got, next+1) || slices.Contains(got, next+2) {
 		t.Errorf("recorded %v, want %d and %d, not %d or %d", got, next, -(next + 1), next+1, next+2)
 	}
 	// The next start does not run the half step again.
-	_, err = migrate(t.Context(), conn, steps, false, testLockWait)
+	_, err = migrate(t.Context(), conn, steps, nil, false, testLockWait)
 	wantError(t, err, fmt.Sprintf("migration %d started and did not finish", next+1))
 	columns, err := querySet[string](t.Context(), conn, `SELECT COLUMN_NAME FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stations'`)
@@ -214,13 +214,13 @@ func TestMigrateWaitsForAnotherInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := migrate(t.Context(), conn, migrations, false, testLockWait)
+	_, err := migrate(t.Context(), conn, migrations, nil, false, testLockWait)
 	wantError(t, err, "another Babbel instance")
 
 	if err := unlockMigrations(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := migrate(t.Context(), conn, migrations, false, testLockWait); err != nil {
+	if _, err := migrate(t.Context(), conn, migrations, nil, false, testLockWait); err != nil {
 		t.Errorf("migrate() after the other released the lock: %v", err)
 	}
 }
@@ -247,7 +247,7 @@ func TestMigratePlanChangesNothing(t *testing.T) {
 	conn := openMigrationConn(t)
 	next := len(migrations) + 1
 	steps := append(slices.Clone(migrations), migration{next, []string{"DROP TABLE audit_events"}})
-	report, err := migrate(t.Context(), conn, steps, true, testLockWait)
+	report, err := migrate(t.Context(), conn, steps, nil, true, testLockWait)
 	if err != nil {
 		t.Fatal(err)
 	}

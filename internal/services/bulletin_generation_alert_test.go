@@ -40,8 +40,8 @@ func TestBulletinGenerationAlertsOnlyRealFailures(t *testing.T) {
 		{"commit failure after the budget expired", expired, apperrors.Database("Bulletin", "create", errors.New("invalid connection")), true},
 		{"shutdown", canceled, apperrors.Database("Bulletin", "create", errors.New("connection closed during shutdown")), false},
 		{"job state conflict", t.Context(), apperrors.Database("Bulletin", "create", repository.ErrBulletinJobStateConflict), false},
+		{"story removed during rendering", t.Context(), apperrors.TranslateRepoError("Bulletin", apperrors.OpCreate, repository.ErrForeignKeyViolation), false},
 		{"unknown station", t.Context(), apperrors.NotFoundWithID("Station", 7), false},
-		{"no stories", t.Context(), apperrors.NoStories(7), true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -110,5 +110,39 @@ func TestBulletinCreateAlertsOnQueryFailure(t *testing.T) {
 	svc := NewBulletinService(BulletinServiceDeps{StationRepo: repository.NewStationRepository(db), Alerts: alerts})
 	if _, err := svc.Create(t.Context(), 7); err == nil || len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:station:7" {
 		t.Fatalf("err = %v, events = %+v; want the station's bulletin alert", err, alerts.events)
+	}
+}
+
+// A missing format and a shortage each raise their own alert with the
+// counts, also for zero; neither touches the station's bulletin alert. A
+// missing asset raises the bulletin alert with its detail.
+func TestBulletinRefusalsRaiseTheirOwnAlert(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		err         error
+		wantKey     string
+		wantDetails string
+	}{
+		{apperrors.NoFormat(7), "bulletin_format:7", "no bulletin format"},
+		{apperrors.Shortage(2, 3), "bulletin_shortage:7", "2 playable stories for 3 story blocks"},
+		{apperrors.Shortage(0, 3), "bulletin_shortage:7", "0 playable stories for 3 story blocks"},
+		{apperrors.MissingAsset(`Required sound asset "opener" of station 7 is missing`), "bulletin:station:7", `asset "opener" of station 7`},
+	} {
+		alerts := &capturingAlerter{}
+		(&BulletinService{alerts: alerts}).ReportOutcome(t.Context(), 7, tt.err)
+		if len(alerts.events) != 1 || alerts.events[0].Key != tt.wantKey || alerts.events[0].RequiresThreshold ||
+			!strings.Contains(alerts.events[0].Details, tt.wantDetails) || len(alerts.resolved) != 0 {
+			t.Errorf("%v: events = %+v, resolved = %v; want one immediate %s alert", tt.err, alerts.events, alerts.resolved, tt.wantKey)
+		}
+	}
+}
+
+// Serving a cached bulletin resolves only the station's bulletin alert.
+func TestServedBulletinResolvesOnlyTheBulletinAlert(t *testing.T) {
+	t.Parallel()
+	alerts := &capturingAlerter{}
+	(&BulletinService{alerts: alerts}).ReportOutcome(t.Context(), 7, nil)
+	if !slices.Equal(alerts.resolved, []string{"bulletin:station:7"}) {
+		t.Fatalf("resolved = %v, want only the bulletin alert", alerts.resolved)
 	}
 }
