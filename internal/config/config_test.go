@@ -170,6 +170,7 @@ func TestValidateRejectsUnsafeSettings(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty database password", mutate: func(cfg *Config) { cfg.Database.Password = "" }, wantErr: "BABBEL_DB_PASSWORD is required"},
+		{name: "frontend URL without scheme", mutate: func(cfg *Config) { cfg.FrontendURL = "your-frontend.com" }, wantErr: "invalid BABBEL_FRONTEND_URL"},
 		{name: "zero retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = 0 }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "negative retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = -time.Hour }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "trim threshold too high", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(-10.0) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
@@ -296,29 +297,6 @@ func TestValidateAllowedOrigins(t *testing.T) {
 			assertErrorContains(t, err, "BABBEL_ALLOWED_ORIGINS", tt.wantErr)
 		})
 	}
-}
-
-func TestAllowedOriginsAddsFrontendOrigin(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		frontend, extra, origin string
-		want                    bool
-	}{
-		{"https://App.example.com/login", "", "https://app.example.com", true},
-		{"https://app.example.com/", "http://localhost:5173", "http://localhost:5173", true},
-		{"https://app.example.com/", "http://localhost:5173", "https://app.example.com", true},
-		{"http://[::1]:5173/", "", "http://[::1]:5173", true},
-		{"", "", "https://app.example.com", false},
-	} {
-		cfg := &Config{FrontendURL: tt.frontend, Server: ServerConfig{AllowedOrigins: tt.extra}}
-		if got := NewOriginChecker(cfg.AllowedOrigins()).Allowed(tt.origin); got != tt.want {
-			t.Errorf("frontend %q, extra %q: Allowed(%q) = %v, want %v", tt.frontend, tt.extra, tt.origin, got, tt.want)
-		}
-	}
-
-	cfg := validTestConfig(t)
-	cfg.FrontendURL = "your-frontend.com"
-	assertErrorContains(t, cfg.Validate(), "BABBEL_FRONTEND_URL", "missing scheme")
 }
 
 func validTestConfig(t *testing.T) *Config {

@@ -601,6 +601,7 @@ paths:
             format: uri
           description: |
             Frontend URL to redirect to after successful authentication.
+            Its origin must match the origin of BABBEL_FRONTEND_URL or an entry in BABBEL_ALLOWED_ORIGINS.
             If not provided, uses BABBEL_FRONTEND_URL environment variable.
           example: "https://your-frontend.com/dashboard"
       responses:

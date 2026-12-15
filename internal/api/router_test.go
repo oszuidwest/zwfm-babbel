@@ -16,6 +16,20 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 )
 
+func TestOAuthFrontendOrigins(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{
+		FrontendURL: "http://[::1]:5173/login",
+		Server:      config.ServerConfig{AllowedOrigins: "https://staging.example.com"},
+	}
+	origins := buildAuthConfig(cfg).AllowedOrigins
+	for _, target := range []string{"http://[::1]:5173/dashboard", "https://staging.example.com/dashboard"} {
+		if !config.IsURLAllowedByOrigin(target, origins) {
+			t.Errorf("OAuth frontend URL %q rejected by %q", target, origins)
+		}
+	}
+}
+
 func TestCORSMiddlewareAllowOriginHeader(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
