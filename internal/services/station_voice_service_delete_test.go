@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -20,9 +21,15 @@ func newDeleteTestService(t *testing.T, row models.StationVoice) (*StationVoiceS
 	return &StationVoiceService{
 		txManager:        txManager,
 		stationVoiceRepo: repo,
+		assetRepo:        noAssets{},
 		config:           &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}},
 	}, repo, txManager
 }
+
+// noAssets is an owner without assets.
+type noAssets struct{}
+
+func (noAssets) Files(context.Context, models.AssetScope, int64) ([]string, error) { return nil, nil }
 
 // A failed upload commit can leave canonical audio that the row never recorded,
 // so Delete removes every file of the pair. A file that cannot be removed, here

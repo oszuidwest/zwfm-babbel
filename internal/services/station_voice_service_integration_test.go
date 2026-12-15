@@ -238,6 +238,7 @@ func newJingleDeleteFixture(t *testing.T) jingleDeleteFixture {
 		StationVoiceRepo: repository.NewStationVoiceRepository(db),
 		StationRepo:      repository.NewStationRepository(db),
 		VoiceRepo:        repository.NewVoiceRepository(db),
+		AssetRepo:        repository.NewAssetRepository(db),
 		AudioSvc:         audio.NewService(cfg),
 		Config:           cfg,
 	})
@@ -457,6 +458,7 @@ func newStationVoiceTestService(db *gorm.DB) *StationVoiceService {
 		StationVoiceRepo: repository.NewStationVoiceRepository(db),
 		StationRepo:      repository.NewStationRepository(db),
 		VoiceRepo:        repository.NewVoiceRepository(db),
+		AssetRepo:        repository.NewAssetRepository(db),
 	})
 }
 

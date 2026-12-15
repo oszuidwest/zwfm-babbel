@@ -55,11 +55,15 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 	if config.FromOutput {
 		baseDir = h.config.Audio.OutputPath
 	}
-	audioPath := filepath.Join(baseDir, filePath)
+	serveStoredAudio(c, config.TableName, id, filepath.Join(baseDir, filePath), fmt.Sprintf("%s_%d.wav", config.FilePrefix, id))
+}
 
+// serveStoredAudio streams the WAV file at audioPath, with Range support, as
+// downloadName. resource and id identify it in logs.
+func serveStoredAudio(c *gin.Context, resource string, id int64, audioPath, downloadName string) {
 	file, err := os.Open(audioPath) //nolint:gosec // Configured storage root and stored filename.
 	if err != nil {
-		audioFileError(c, config.TableName, id, audioPath, err)
+		audioFileError(c, resource, id, audioPath, err)
 		return
 	}
 	defer func() { _ = file.Close() }() // Read-only; closing cannot change the response.
@@ -68,18 +72,17 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 		err = errors.New("not a regular audio file")
 	}
 	if err != nil {
-		audioFileError(c, config.TableName, id, audioPath, err)
+		audioFileError(c, resource, id, audioPath, err)
 		return
 	}
 	w := newRangeProblemWriter(c, fileInfo.Size())
 	c.Header("Content-Type", "audio/wav")
-	c.Header("Content-Disposition",
-		fmt.Sprintf("inline; filename=\"%s_%d.wav\"", config.FilePrefix, id))
+	c.Header("Content-Disposition", fmt.Sprintf("inline; filename=\"%s\"", downloadName))
 
 	reader := &audioReadTracker{source: file, size: fileInfo.Size()}
 	http.ServeContent(w, c.Request, fileInfo.Name(), fileInfo.ModTime(), reader)
 	if err := reader.failure(); err != nil {
-		logger.Error("Failed to read audio file", "resource", config.TableName, "id", id, "path", audioPath, "error", err)
+		logger.Error("Failed to read audio file", "resource", resource, "id", id, "path", audioPath, "error", err)
 	}
 }
 

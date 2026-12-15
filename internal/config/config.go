@@ -9,6 +9,7 @@ import (
 	"net/mail"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -200,6 +201,12 @@ type AudioConfig struct {
 	TrimSilenceDB *float64 `env:"AUDIO_TRIM_SILENCE_DB"`
 }
 
+// AssetsPath is the directory of station and station-voice assets, inside
+// ProcessedPath so a converted file moves there with an atomic rename.
+func (a AudioConfig) AssetsPath() string {
+	return filepath.Join(a.ProcessedPath, "assets")
+}
+
 // Load reads configuration from environment variables.
 func Load() (*Config, error) {
 	cfg := fixedConfig()
@@ -241,6 +248,7 @@ func fixedConfig() Config {
 func (c *Config) EnsureDirectories() error {
 	dirs := []string{
 		c.Audio.ProcessedPath,
+		c.Audio.AssetsPath(),
 		c.Audio.OutputPath,
 		c.Audio.TempPath,
 	}

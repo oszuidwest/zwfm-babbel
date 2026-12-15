@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 )
@@ -11,14 +12,18 @@ import (
 // StationService enforces station invariants before delegating persistence to
 // the repository layer.
 type StationService struct {
-	repo *repository.StationRepository
+	txManager repository.TxManager
+	repo      *repository.StationRepository
+	assetRepo *repository.AssetRepository
+	config    *config.Config
 }
 
-// NewStationService returns a station service backed by repo.
-func NewStationService(repo *repository.StationRepository) *StationService {
-	return &StationService{
-		repo: repo,
-	}
+// NewStationService returns a station service backed by repo. A delete also
+// removes the files of the station's assets, which live under cfg.
+func NewStationService(txManager repository.TxManager, repo *repository.StationRepository,
+	assetRepo *repository.AssetRepository, cfg *config.Config,
+) *StationService {
+	return &StationService{txManager: txManager, repo: repo, assetRepo: assetRepo, config: cfg}
 }
 
 // UpdateStationRequest carries PATCH-style station fields.
@@ -82,24 +87,36 @@ func (s *StationService) Exists(ctx context.Context, id int64) (bool, error) {
 	return exists, nil
 }
 
-// Delete removes a station only when no station-voice relationships depend on it.
+// Delete removes a station only when no station-voice relationships depend on
+// it. Its assets go with it, and their files are removed after the commit.
+// A share lock on the station makes a concurrent asset upload finish first or
+// find the station gone, while a station-voice added after the dependency
+// check still makes the delete fail.
 func (s *StationService) Delete(ctx context.Context, id int64) error {
-	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
+	var files []string
+	err := inTransaction(ctx, s.txManager, "Station", apperrors.OpDelete, func(txCtx context.Context) error {
+		if err := s.assetRepo.ShareOwner(txCtx, models.AssetScopeStation, id); err != nil {
+			return apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpQuery, err)
+		}
+		hasDeps, err := s.repo.HasDependencies(txCtx, id)
+		if err != nil {
+			return apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
+		}
+		if hasDeps {
+			return apperrors.Dependency("Station", "station_voices")
+		}
+		if files, err = s.assetRepo.Files(txCtx, models.AssetScopeStation, id); err != nil {
+			return apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
+		}
+		if err := s.repo.Delete(txCtx, id); err != nil {
+			return apperrors.TranslateRepoError("Station", apperrors.OpDelete, err)
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-
-	hasDeps, err := s.repo.HasDependencies(ctx, id)
-	if err != nil {
-		return apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
-	}
-	if hasDeps {
-		return apperrors.Dependency("Station", "station_voices")
-	}
-
-	if err := s.repo.Delete(ctx, id); err != nil {
-		return apperrors.TranslateRepoError("Station", apperrors.OpDelete, err)
-	}
-
+	removeAssetFiles(s.config, files)
 	return nil
 }
 

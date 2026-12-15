@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -958,4 +959,59 @@ func (failingReadCloser) Read(_ []byte) (int, error) {
 
 func (failingReadCloser) Close() error {
 	return nil
+}
+
+// The named text fields reach the caller from before and after the file; the
+// first value wins and other fields are ignored. A long value is refused, not
+// cut, which could change a number.
+func TestSaveAudioUploadWithFields(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		mixPoint string
+		want     map[string]string
+	}{
+		{"fits", strings.Repeat("1", maxUploadFieldBytes), map[string]string{"kind": "sound", "mix_point": strings.Repeat("1", maxUploadFieldBytes)}},
+		{"too long", strings.Repeat("0", maxUploadFieldBytes) + "1", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			for _, field := range [][2]string{{"kind", "sound"}, {"kind", "speech"}, {"other", "x"}} {
+				if err := writer.WriteField(field[0], field[1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			part, err := writer.CreateFormFile("audio", "a.wav")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write([]byte("RIFF")); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.WriteField("mix_point", tt.mixPoint); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			c, w := newTestContext(t, "")
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			c.Request.Body = io.NopCloser(&body)
+
+			_, values, cleanup, ok := SaveAudioUploadWithFields(c, t.TempDir(), "audio", "asset", "kind", "mix_point", "loop_end")
+			if tt.want == nil {
+				if ok || w.Code != http.StatusBadRequest {
+					t.Fatalf("SaveAudioUploadWithFields() = %v, %d; want 400", ok, w.Code)
+				}
+				return
+			}
+			if !ok {
+				t.Fatalf("SaveAudioUploadWithFields() failed: %s", w.Body.String())
+			}
+			t.Cleanup(func() { _ = cleanup() })
+			if !maps.Equal(values, tt.want) {
+				t.Fatalf("values = %v, want %v", values, tt.want)
+			}
+		})
+	}
 }
