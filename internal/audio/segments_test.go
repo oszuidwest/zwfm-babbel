@@ -197,8 +197,10 @@ func TestService_CreateBulletinFadeWithoutLoopUsesTheRestOfTheJingle(t *testing.
 	ffmpegPath, path, seconds := renderBulletin(t, []float64{4}, repository.BulletinMix{MixPoint: 1, BedFadeOut: 5},
 		"sine=frequency=3400:duration=8,volume=18dB,pan=stereo|c0=c0|c1=-1*c0")
 	assertFrames(t, seconds, frames(8))
-	if peak := tonePeak(t, ffmpegPath, path, 3400, 5.5, 6.5); peak.silent() {
-		t.Fatal("bed is silent in the tail, want it to fade out over the rest of the jingle")
+	tail := tonePeak(t, ffmpegPath, path, 3400, 5.5, 6.5)
+	end := tonePeak(t, ffmpegPath, path, 3400, 7.8, 8)
+	if tail.silent() || end.TruePeak > tail.TruePeak-15 {
+		t.Fatalf("bed peaks %.1f dBTP in the tail and %.1f dBTP at the end, want it faded", tail.TruePeak, end.TruePeak)
 	}
 }
 
@@ -210,8 +212,9 @@ func TestService_CreateBulletinFadesAfterRealSpeech(t *testing.T) {
 	assertFrames(t, seconds, frames(5))
 	during := bedPeak(t, ffmpegPath, path, 2, 2.9)
 	tail := bedPeak(t, ffmpegPath, path, 3.1, 3.5)
-	if during.silent() || tail.silent() {
-		t.Fatalf("bed peaks %.1f dBTP under the story and %.1f dBTP in the tail, want it audible in both",
+	// At 3.1 s the two-second linear fade is only 0.1 s in.
+	if during.silent() || tail.TruePeak < during.TruePeak-3 {
+		t.Fatalf("bed peaks %.1f dBTP under the story and %.1f dBTP at the start of the fade",
 			during.TruePeak, tail.TruePeak)
 	}
 	if end := bedPeak(t, ffmpegPath, path, 4.95, 5); !end.silent() && end.TruePeak > tail.TruePeak-20 {
