@@ -16,7 +16,7 @@ import (
 // station and counts the write.
 func TestStationService_SetFormat(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
-	service := NewStationService(nil, repository.NewStationRepository(db), nil, nil)
+	service := NewStationService(repository.NewStationRepository(db))
 	station := createTestStation(t, db)
 	voice := createNamedVoice(t, db, t.Name())
 	stationVoice := models.StationVoice{StationID: station.ID, VoiceID: voice.ID}
@@ -56,7 +56,7 @@ func TestStationService_SetFormat(t *testing.T) {
 // A station created with a format starts at revision 1.
 func TestStationService_CreateWithFormat(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
-	service := NewStationService(nil, repository.NewStationRepository(db), nil, nil)
+	service := NewStationService(repository.NewStationRepository(db))
 	created, err := service.Create(t.Context(), t.Name(), 1,
 		&models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}}})
 	if err != nil {

@@ -16,6 +16,28 @@ const (
 	AssetScopeStationVoice AssetScope = "station_voice"
 )
 
+// AssetOwner describes the owner of a scope's assets. The fixed table and
+// column names keep SQL identifiers out of requests.
+type AssetOwner struct {
+	Route      string // API route of the owners
+	Permission string // permission resource of the owners and their assets
+	Name       string // owner in messages
+	Resource   string // owner in errors
+	Table      string // asset table
+	Column     string // owner column of Table
+	OwnerTable string
+}
+
+var assetOwners = map[AssetScope]AssetOwner{
+	AssetScopeStation: {Route: "/stations", Permission: "stations", Name: "station", Resource: "Station",
+		Table: "station_assets", Column: "station_id", OwnerTable: "stations"},
+	AssetScopeStationVoice: {Route: "/station-voices", Permission: "voices", Name: "station-voice", Resource: "StationVoice",
+		Table: "station_voice_assets", Column: "station_voice_id", OwnerTable: "station_voices"},
+}
+
+// Owner describes the owner of the scope's assets.
+func (s AssetScope) Owner() AssetOwner { return assetOwners[s] }
+
 // AssetKind is how an asset's audio is processed and where it can play.
 type AssetKind string
 
@@ -50,9 +72,5 @@ type Asset struct {
 
 // AssetAudioURL returns the API URL of the audio of slot of an owner in scope.
 func AssetAudioURL(scope AssetScope, ownerID int64, slot string) string {
-	route := "/stations"
-	if scope == AssetScopeStationVoice {
-		route = "/station-voices"
-	}
-	return fmt.Sprintf("%s/%d/assets/%s/audio", route, ownerID, slot)
+	return fmt.Sprintf("%s/%d/assets/%s/audio", scope.Owner().Route, ownerID, slot)
 }

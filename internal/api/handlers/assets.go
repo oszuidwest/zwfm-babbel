@@ -15,12 +15,12 @@ import (
 // assetCueFields are the optional multipart fields of an asset upload.
 var assetCueFields = []string{"mix_point", "loop_start", "loop_end", "fade_seconds"}
 
-// assetParams parses the owner id and, with slot, the slot path parameter.
-// On failure it writes a 422 and returns false.
-func assetParams(c *gin.Context, slot bool) (int64, string, bool) {
+// assetParams parses the owner id and the slot path parameter. On failure
+// it writes a 422 and returns false.
+func assetParams(c *gin.Context) (int64, string, bool) {
 	id, ok := utils.IDParam(c)
-	if !ok || !slot {
-		return id, "", ok
+	if !ok {
+		return 0, "", false
 	}
 	name := c.Param("slot")
 	if !models.AssetSlotPattern.MatchString(name) {
@@ -40,7 +40,7 @@ func withAudioURL(asset *models.Asset, scope models.AssetScope, id int64) {
 
 // ListAssets returns every asset of a station or station-voice.
 func (h *Handlers) ListAssets(c *gin.Context, scope models.AssetScope) {
-	id, _, ok := assetParams(c, false)
+	id, ok := utils.IDParam(c)
 	if !ok || !utils.RejectQueryParams(c) {
 		return
 	}
@@ -57,7 +57,7 @@ func (h *Handlers) ListAssets(c *gin.Context, scope models.AssetScope) {
 
 // GetAsset returns one asset of a station or station-voice.
 func (h *Handlers) GetAsset(c *gin.Context, scope models.AssetScope) {
-	id, slot, ok := assetParams(c, true)
+	id, slot, ok := assetParams(c)
 	if !ok || !utils.RejectQueryParams(c) {
 		return
 	}
@@ -74,7 +74,7 @@ func (h *Handlers) GetAsset(c *gin.Context, scope models.AssetScope) {
 // kind and the optional cues. It answers 201 for a new asset and 200 for a
 // replaced one.
 func (h *Handlers) UploadAsset(c *gin.Context, scope models.AssetScope) {
-	id, slot, ok := assetParams(c, true)
+	id, slot, ok := assetParams(c)
 	if !ok {
 		return
 	}
@@ -133,9 +133,9 @@ func assetUpload(c *gin.Context, values map[string]string) (services.AssetUpload
 	return upload, true
 }
 
-// DeleteAsset removes an asset and its file.
+// DeleteAsset removes an asset.
 func (h *Handlers) DeleteAsset(c *gin.Context, scope models.AssetScope) {
-	id, slot, ok := assetParams(c, true)
+	id, slot, ok := assetParams(c)
 	if !ok {
 		return
 	}
@@ -148,7 +148,7 @@ func (h *Handlers) DeleteAsset(c *gin.Context, scope models.AssetScope) {
 
 // ServeAssetAudio streams the audio of an asset, with Range support.
 func (h *Handlers) ServeAssetAudio(c *gin.Context, scope models.AssetScope) {
-	id, slot, ok := assetParams(c, true)
+	id, slot, ok := assetParams(c)
 	if !ok {
 		return
 	}
@@ -157,5 +157,5 @@ func (h *Handlers) ServeAssetAudio(c *gin.Context, scope models.AssetScope) {
 		handleServiceError(c, err, "Audio file")
 		return
 	}
-	serveStoredAudio(c, string(scope)+"_assets", id, h.assetSvc.Path(asset), fmt.Sprintf("%s_%d_%s.wav", scope, id, slot))
+	serveStoredAudio(c, scope.Owner().Table, id, utils.AssetPath(h.config, asset.File), fmt.Sprintf("%s_%d_%s.wav", scope, id, slot))
 }

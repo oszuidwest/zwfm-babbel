@@ -123,9 +123,6 @@ func TestAssetService_ReplaceRevalidatesCues(t *testing.T) {
 	if err != nil || created || replaced.File == sound.File || replaced.MixPoint != nil {
 		t.Fatalf("Upload(replace) = %+v, %v, %v; want a new file without cues", replaced, created, err)
 	}
-	if files := f.assetFiles(t); len(files) != 1 || files[0] != replaced.File {
-		t.Fatalf("asset files = %v, want only %s", files, replaced.File)
-	}
 }
 
 func TestAssetService_Delete(t *testing.T) {
@@ -140,9 +137,6 @@ func TestAssetService_Delete(t *testing.T) {
 	}
 	if _, err := f.repo.ResolveAsset(t.Context(), models.AssetScopeStation, station.ID, "sting"); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("ResolveAsset after delete = %v, want ErrNotFound", err)
-	}
-	if files := f.assetFiles(t); len(files) != 0 {
-		t.Fatalf("asset files = %v, want none", files)
 	}
 	err := f.service.Delete(t.Context(), models.AssetScopeStation, station.ID, "sting")
 	if _, ok := errors.AsType[*apperrors.NotFoundError](err); !ok {
@@ -161,7 +155,7 @@ func TestAssetService_UploadForMissingOwner(t *testing.T) {
 	}
 }
 
-func TestOwnerDeleteRemovesAssetFiles(t *testing.T) {
+func TestOwnerDeleteRemovesAssets(t *testing.T) {
 	f := newAssetFixture(t)
 	station := createTestStation(t, f.db)
 	stationVoice := createStationVoiceFixture(t, f.db)
@@ -172,22 +166,19 @@ func TestOwnerDeleteRemovesAssetFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stations := NewStationService(repository.NewTxManager(f.db), repository.NewStationRepository(f.db), f.repo, f.cfg)
-	if err := stations.Delete(t.Context(), station.ID); err != nil {
+	if err := NewStationService(repository.NewStationRepository(f.db)).Delete(t.Context(), station.ID); err != nil {
 		t.Fatalf("delete station: %v", err)
 	}
-	stationVoices := newStationVoiceTestService(f.db)
-	stationVoices.config = f.cfg
-	if err := stationVoices.Delete(t.Context(), stationVoice.ID); err != nil {
+	if err := newStationVoiceTestService(f.db).Delete(t.Context(), stationVoice.ID); err != nil {
 		t.Fatalf("delete station-voice: %v", err)
 	}
 
-	if files := f.assetFiles(t); len(files) != 0 {
-		t.Fatalf("asset files = %v, want none", files)
-	}
-	var rows int64
-	if err := f.db.Table("station_voice_assets").Where("station_voice_id = ?", stationVoice.ID).Count(&rows).Error; err != nil || rows != 0 {
-		t.Fatalf("station-voice asset rows = %d, %v; want 0", rows, err)
+	for scope, owner := range map[models.AssetScope]int64{
+		models.AssetScopeStation: station.ID, models.AssetScopeStationVoice: stationVoice.ID,
+	} {
+		if assets, err := f.repo.List(t.Context(), scope, owner); err != nil || len(assets) != 0 {
+			t.Fatalf("%s assets = %v, %v; want none", scope, assets, err)
+		}
 	}
 }
 

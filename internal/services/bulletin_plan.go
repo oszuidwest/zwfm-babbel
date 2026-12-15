@@ -28,11 +28,7 @@ func (o assetOwners) id(scope models.AssetScope) int64 {
 
 // name gives slot and its owner, as in `"opener" of station 3`.
 func (o assetOwners) name(scope models.AssetScope, slot string) string {
-	owner := "station"
-	if scope == models.AssetScopeStationVoice {
-		owner = "station-voice"
-	}
-	return fmt.Sprintf("%q of %s %d", slot, owner, o.id(scope))
+	return fmt.Sprintf("%q of %s %d", slot, scope.Owner().Name, o.id(scope))
 }
 
 // buildPlan fills the format's story blocks from left to right with the

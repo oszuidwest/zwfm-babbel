@@ -240,32 +240,27 @@ func (s *BulletinService) resolvePlan(
 
 // pinAsset resolves the asset in ref's slot of owner and pins its file in
 // dir, with the cues of the same row. It returns nil when there is no asset
-// or its file is missing. A replace or delete removes the old file after
-// its commit, so a vanished file reads the row once more.
+// or its file is missing.
 func (s *BulletinService) pinAsset(ctx context.Context, dir string, ref AssetRef, owner int64) (*models.Asset, error) {
-	for retried := false; ; retried = true {
-		asset, err := s.assetRepo.ResolveAsset(ctx, ref.Scope, owner, ref.Slot)
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
-		}
-		path := utils.AssetPath(s.config, asset.File)
-		pinned, err := audio.Pin(dir, path)
-		if err == nil {
-			asset.File = pinned
-			return asset, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return nil, apperrors.Audio("Bulletin", "pin", fmt.Errorf("%s asset %q: %w", ref.Scope, ref.Slot, err))
-		}
-		if retried {
-			logger.Error("Bulletin asset file is missing", "scope", ref.Scope, "owner_id", owner,
-				"slot", ref.Slot, "path", path, "error", err)
-			return nil, nil
-		}
+	asset, err := s.assetRepo.ResolveAsset(ctx, ref.Scope, owner, ref.Slot)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
 	}
+	if err != nil {
+		return nil, apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
+	}
+	path := utils.AssetPath(s.config, asset.File)
+	pinned, err := audio.Pin(dir, path)
+	if errors.Is(err, os.ErrNotExist) {
+		logger.Error("Bulletin asset file is missing", "scope", ref.Scope, "owner_id", owner,
+			"slot", ref.Slot, "path", path, "error", err)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, apperrors.Audio("Bulletin", "pin", fmt.Errorf("%s asset %q: %w", ref.Scope, ref.Slot, err))
+	}
+	asset.File = pinned
+	return asset, nil
 }
 
 // generateBulletinAudio renders to a temporary file and publishes the completed

@@ -122,15 +122,19 @@ func NewService(cfg *config.Config) *Service {
 	return &Service{config: cfg}
 }
 
-// ConvertJingleToWAV converts a jingle to stereo WAV without changing its level.
-// It returns [ErrUndecodable] when the input is not decodable audio.
-func (s *Service) ConvertJingleToWAV(ctx context.Context, inputPath, outputPath string) error {
+// ConvertSoundToWAV converts a sound to stereo WAV without changing its level.
+// It returns the output duration in seconds, and [ErrUndecodable] when the
+// input is not decodable audio.
+func (s *Service) ConvertSoundToWAV(ctx context.Context, inputPath, outputPath string) (float64, error) {
 	ctx, cancel := context.WithTimeout(ctx, conversionTimeout)
 	defer cancel()
 	if err := s.probeAudio(ctx, inputPath); err != nil {
-		return err
+		return 0, err
 	}
-	return s.convertToWAV(ctx, inputPath, outputPath, Stereo, "")
+	if err := s.convertToWAV(ctx, inputPath, outputPath, Stereo, ""); err != nil {
+		return 0, err
+	}
+	return s.wavLength(ctx, outputPath)
 }
 
 // ConvertStoryToWAV converts story audio to mono WAV, targeting -16 LUFS with

@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
-	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 )
@@ -19,13 +18,6 @@ type StationVoiceServiceDeps struct {
 	StationVoiceRepo *repository.StationVoiceRepository
 	StationRepo      *repository.StationRepository
 	VoiceRepo        *repository.VoiceRepository
-	AssetRepo        *repository.AssetRepository
-	Config           *config.Config
-}
-
-// assetFileLister lists the asset files of an owner.
-type assetFileLister interface {
-	Files(context.Context, models.AssetScope, int64) ([]string, error)
 }
 
 type stationVoiceRepository interface {
@@ -44,8 +36,6 @@ type StationVoiceService struct {
 	stationVoiceRepo stationVoiceRepository
 	stationRepo      *repository.StationRepository
 	voiceRepo        *repository.VoiceRepository
-	assetRepo        assetFileLister
-	config           *config.Config
 }
 
 // NewStationVoiceService returns a station-voice service wired to deps.
@@ -55,8 +45,6 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 		stationVoiceRepo: deps.StationVoiceRepo,
 		stationRepo:      deps.StationRepo,
 		voiceRepo:        deps.VoiceRepo,
-		assetRepo:        deps.AssetRepo,
-		config:           deps.Config,
 	}
 }
 
@@ -151,26 +139,12 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 	return stationVoice, nil
 }
 
-// Delete removes a relationship. Its assets go with it, and their files are
-// removed after the commit. The row lock makes a concurrent asset upload
-// finish first or find the station-voice gone.
+// Delete removes a relationship. Its assets go with it; the cleanup sweeps
+// their files.
 func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
-	var assetFiles []string
-	err := inTransaction(ctx, s.txManager, "StationVoice", apperrors.OpDelete, func(txCtx context.Context) error {
-		if _, err := s.stationVoiceRepo.GetForUpdate(txCtx, id); err != nil {
-			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
-		}
-		files, err := s.assetRepo.Files(txCtx, models.AssetScopeStationVoice, id)
-		if err != nil {
-			return err
-		}
-		assetFiles = files
-		return s.stationVoiceRepo.Delete(txCtx, id)
-	})
-	if err != nil {
-		return err
+	if err := s.stationVoiceRepo.Delete(ctx, id); err != nil {
+		return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpDelete, err)
 	}
-	removeAssetFiles(s.config, assetFiles)
 	return nil
 }
 

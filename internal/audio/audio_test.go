@@ -396,7 +396,10 @@ func conversions(svc *Service) map[string]func(ctx context.Context, inputPath, o
 			_, err := svc.ConvertStoryToWAV(ctx, inputPath, outputPath)
 			return err
 		},
-		"jingle": svc.ConvertJingleToWAV,
+		"sound": func(ctx context.Context, inputPath, outputPath string) error {
+			_, err := svc.ConvertSoundToWAV(ctx, inputPath, outputPath)
+			return err
+		},
 	}
 }
 
@@ -529,7 +532,7 @@ func TestService_ConvertAcceptsSupportedFormatsAndShortJingles(t *testing.T) {
 		if err := os.WriteFile(input, wavFixture(1, 1), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.ConvertJingleToWAV(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
+		if _, err := svc.ConvertSoundToWAV(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -633,7 +636,7 @@ func TestService_ConvertProcessingFailureIsNotUndecodable(t *testing.T) {
 	}
 }
 
-func TestService_ConvertJingleToWAVPreservesLevels(t *testing.T) {
+func TestService_ConvertSoundToWAVPreservesLevels(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
 
@@ -652,8 +655,8 @@ func TestService_ConvertJingleToWAVPreservesLevels(t *testing.T) {
 		"-y", inputPath,
 	)
 
-	if err := svc.ConvertJingleToWAV(t.Context(), inputPath, outputPath); err != nil {
-		t.Fatalf("ConvertJingleToWAV error: %v", err)
+	if _, err := svc.ConvertSoundToWAV(t.Context(), inputPath, outputPath); err != nil {
+		t.Fatalf("ConvertSoundToWAV error: %v", err)
 	}
 
 	for _, trimFilter := range []string{"atrim=end=0.9", "atrim=start=1.1"} {

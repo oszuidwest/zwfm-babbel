@@ -89,7 +89,10 @@ func TestConversionTimeoutStopsHungFFmpeg(t *testing.T) {
 			_, err := svc.ConvertStoryToWAV(t.Context(), "input", "output")
 			return err
 		},
-		"jingle": func() error { return svc.ConvertJingleToWAV(t.Context(), "input", "output") },
+		"sound": func() error {
+			_, err := svc.ConvertSoundToWAV(t.Context(), "input", "output")
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()

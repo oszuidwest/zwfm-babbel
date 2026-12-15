@@ -16,7 +16,6 @@ func newStationVoiceTestService(db *gorm.DB) *StationVoiceService {
 		StationVoiceRepo: repository.NewStationVoiceRepository(db),
 		StationRepo:      repository.NewStationRepository(db),
 		VoiceRepo:        repository.NewVoiceRepository(db),
-		AssetRepo:        repository.NewAssetRepository(db),
 	})
 }
 

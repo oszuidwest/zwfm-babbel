@@ -42,19 +42,11 @@ func NewAssetService(txManager repository.TxManager, repo *repository.AssetRepos
 	return &AssetService{txManager: txManager, repo: repo, audioSvc: audioSvc, config: cfg}
 }
 
-// ownerResource names the owner of scope in errors.
-func ownerResource(scope models.AssetScope) string {
-	if scope == models.AssetScopeStationVoice {
-		return "StationVoice"
-	}
-	return "Station"
-}
-
 // RequireOwner returns NotFound when the owner ownerID in scope is missing.
 func (s *AssetService) RequireOwner(ctx context.Context, scope models.AssetScope, ownerID int64) error {
 	return requireExists(ctx, func(ctx context.Context, id int64) (bool, error) {
 		return s.repo.OwnerExists(ctx, scope, id)
-	}, ownerResource(scope), ownerID)
+	}, scope.Owner().Resource, ownerID)
 }
 
 // List returns the assets of the owner ownerID in scope.
@@ -81,16 +73,11 @@ func (s *AssetService) Get(ctx context.Context, scope models.AssetScope, ownerID
 	return asset, nil
 }
 
-// Path returns the absolute path of the file of asset.
-func (s *AssetService) Path(asset *models.Asset) string {
-	return utils.AssetPath(s.config, asset.File)
-}
-
 // Upload converts the audio at tempPath for slot and publishes it with u,
 // creating or replacing the asset. It reports whether it created the asset.
 // The cues are checked before the conversion and again against the length of
 // the converted audio. An existing asset keeps its file and metadata when the
-// upload fails; its old file is removed after the replacement commits.
+// upload fails. A replaced file stays until the cleanup sweeps it.
 func (s *AssetService) Upload(ctx context.Context, scope models.AssetScope, ownerID int64, slot string,
 	u AssetUpload, tempPath string,
 ) (*models.Asset, bool, error) {
@@ -128,14 +115,7 @@ func (s *AssetService) Upload(ctx context.Context, scope models.AssetScope, owne
 		Slot: slot, Kind: u.Kind, File: file, DurationSeconds: duration,
 		MixPoint: u.MixPoint, LoopStart: u.LoopStart, LoopEnd: u.LoopEnd, FadeSeconds: u.FadeSeconds,
 	}
-	stored, oldFile, err := s.publish(ctx, scope, ownerID, asset, convertedPath)
-	if err != nil {
-		return nil, false, err
-	}
-	if oldFile != "" {
-		removeAssetFiles(s.config, []string{oldFile})
-	}
-	return stored, oldFile == "", nil
+	return s.publish(ctx, scope, ownerID, asset, convertedPath)
 }
 
 // convert converts speech like story audio and keeps the level of a sound.
@@ -144,36 +124,30 @@ func (s *AssetService) convert(ctx context.Context, kind models.AssetKind, input
 	if kind == models.AssetSpeech {
 		return s.audioSvc.ConvertStoryToWAV(ctx, inputPath, outputPath)
 	}
-	if err := s.audioSvc.ConvertJingleToWAV(ctx, inputPath, outputPath); err != nil {
-		return 0, err
-	}
-	return s.audioSvc.Duration(ctx, outputPath)
+	return s.audioSvc.ConvertSoundToWAV(ctx, inputPath, outputPath)
 }
 
 // publish stores asset under the owner's row lock and renames the converted
-// file onto its path before the commit. It returns the stored asset and the
-// file of the asset it replaced. Publication ignores request cancellation
-// and has its own deadline, so a disconnect cannot roll back a live file. A
-// failed commit leaves the new file and the old one, since the outcome is
-// unknown.
+// file onto its path before the commit. It returns the stored asset and
+// whether it created one. Publication ignores request cancellation and has
+// its own deadline, so a disconnect cannot roll back a live file.
 func (s *AssetService) publish(ctx context.Context, scope models.AssetScope, ownerID int64, asset *models.Asset,
 	convertedPath string,
-) (*models.Asset, string, error) {
-	finalPath := s.Path(asset)
+) (*models.Asset, bool, error) {
+	finalPath := utils.AssetPath(s.config, asset.File)
 	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
 	defer cancel()
 	var stored *models.Asset
-	var oldFile string
+	var existingID int64
 	renamed := false
 	err := inTransaction(publishCtx, s.txManager, "Asset", apperrors.OpUpdate, func(txCtx context.Context) error {
 		if err := s.repo.LockOwner(txCtx, scope, ownerID); err != nil {
-			return apperrors.TranslateRepoErrorWithID(ownerResource(scope), ownerID, apperrors.OpQuery, err)
+			return apperrors.TranslateRepoErrorWithID(scope.Owner().Resource, ownerID, apperrors.OpQuery, err)
 		}
-		var existingID int64
 		existing, err := s.repo.ResolveAsset(txCtx, scope, ownerID, asset.Slot)
 		switch {
 		case err == nil:
-			existingID, oldFile = existing.ID, existing.File
+			existingID = existing.ID
 		case !errors.Is(err, repository.ErrNotFound):
 			return apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
 		}
@@ -195,49 +169,30 @@ func (s *AssetService) publish(ctx context.Context, scope models.AssetScope, own
 			logger.Error("Asset audio is live but its database record may be missing",
 				"scope", scope, "owner_id", ownerID, "slot", asset.Slot, "path", finalPath, "error", err)
 		}
-		return nil, "", err
+		return nil, false, err
 	}
 	logger.Info("Published asset", "scope", scope, "owner_id", ownerID, "slot", asset.Slot, "path", finalPath)
-	return stored, oldFile, nil
+	return stored, existingID == 0, nil
 }
 
-// Delete removes the asset in slot of the owner ownerID in scope, then its
-// file. The delete ignores request cancellation; audioPublishTimeout
-// bounds it.
+// Delete removes the asset in slot of the owner ownerID in scope; the
+// cleanup sweeps its file. The delete ignores request cancellation;
+// audioPublishTimeout bounds it.
 func (s *AssetService) Delete(ctx context.Context, scope models.AssetScope, ownerID int64, slot string) error {
 	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
 	defer cancel()
-	var file string
-	err := inTransaction(deleteCtx, s.txManager, "Asset", apperrors.OpDelete, func(txCtx context.Context) error {
+	return inTransaction(deleteCtx, s.txManager, "Asset", apperrors.OpDelete, func(txCtx context.Context) error {
 		if err := s.repo.LockOwner(txCtx, scope, ownerID); err != nil {
-			return apperrors.TranslateRepoErrorWithID(ownerResource(scope), ownerID, apperrors.OpQuery, err)
+			return apperrors.TranslateRepoErrorWithID(scope.Owner().Resource, ownerID, apperrors.OpQuery, err)
 		}
-		asset, err := s.Get(txCtx, scope, ownerID, slot)
-		if err != nil {
+		if _, err := s.Get(txCtx, scope, ownerID, slot); err != nil {
 			return err
 		}
-		file = asset.File
 		if err := s.repo.Delete(txCtx, scope, ownerID, slot); err != nil {
 			return apperrors.TranslateRepoError("Asset", apperrors.OpDelete, err)
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	removeAssetFiles(s.config, []string{file})
-	return nil
-}
-
-// removeAssetFiles removes the asset files of committed deletes and logs a
-// failure, which leaves an unused file.
-func removeAssetFiles(cfg *config.Config, files []string) {
-	for _, file := range files {
-		path := utils.AssetPath(cfg, file)
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			logger.Error("Failed to remove asset file", "path", path, "error", err)
-		}
-	}
 }
 
 // roundMillis rounds seconds to whole milliseconds, as the DECIMAL columns do.

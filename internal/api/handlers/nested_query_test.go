@@ -30,7 +30,7 @@ func TestNestedListsLookUpParentForValidQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &Handlers{
-		stationSvc:  services.NewStationService(nil, repository.NewStationRepository(db), nil, nil),
+		stationSvc:  services.NewStationService(repository.NewStationRepository(db)),
 		bulletinSvc: services.NewBulletinService(services.BulletinServiceDeps{BulletinRepo: repository.NewBulletinRepository(db)}),
 		storySvc: services.NewStoryService(services.StoryServiceDeps{StoryRepo: repository.NewStoryRepository(db),
 			PronunciationInjector: &services.PronunciationInjector{}, TxManager: repository.NewTxManager(db)}),

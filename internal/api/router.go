@@ -106,7 +106,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		Alerts:                alerts,
 		TxManager:             txManager,
 	})
-	stationSvc := services.NewStationService(txManager, stationRepo, assetRepo, cfg)
+	stationSvc := services.NewStationService(stationRepo)
 	voiceSvc := services.NewVoiceService(voiceRepo)
 	userSvc := services.NewUserService(userRepo, txManager, passwordPolicy)
 	stationVoiceSvc := services.NewStationVoiceService(services.StationVoiceServiceDeps{
@@ -114,8 +114,6 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		StationVoiceRepo: stationVoiceRepo,
 		StationRepo:      stationRepo,
 		VoiceRepo:        voiceRepo,
-		AssetRepo:        assetRepo,
-		Config:           cfg,
 	})
 
 	h := handlers.NewHandlers(handlers.HandlersDeps{
@@ -323,19 +321,14 @@ func registerAssetRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 	h := deps.handlers
 	perm := deps.authService.RequirePermission
 
-	for _, owner := range []struct {
-		route    string
-		scope    models.AssetScope
-		resource auth.Resource
-	}{
-		{"/stations", models.AssetScopeStation, auth.ResourceStations},
-		{"/station-voices", models.AssetScopeStationVoice, auth.ResourceVoices},
-	} {
-		read, write := perm(owner.resource, auth.ActionRead), perm(owner.resource, auth.ActionWrite)
+	for _, scope := range []models.AssetScope{models.AssetScopeStation, models.AssetScopeStationVoice} {
+		owner := scope.Owner()
+		resource := auth.Resource(owner.Permission)
+		read, write := perm(resource, auth.ActionRead), perm(resource, auth.ActionWrite)
 		scoped := func(handle func(*gin.Context, models.AssetScope)) gin.HandlerFunc {
-			return func(c *gin.Context) { handle(c, owner.scope) }
+			return func(c *gin.Context) { handle(c, scope) }
 		}
-		base := owner.route + "/:id/assets"
+		base := owner.Route + "/:id/assets"
 		protected.GET(base, read, scoped(h.ListAssets))
 		protected.GET(base+"/:slot", read, scoped(h.GetAsset))
 		protected.POST(base+"/:slot", write, extendUploadReadDeadline, scoped(h.UploadAsset))

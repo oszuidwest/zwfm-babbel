@@ -34,7 +34,7 @@ func TestAutomationQueryFailuresUseSharedErrorHandling(t *testing.T) {
 				db := failingAutomationQueryDB(t, cause)
 				alerts := &automationAlertRecorder{}
 				h := NewAutomationHandler(services.NewBulletinService(services.BulletinServiceDeps{BulletinRepo: repository.NewBulletinRepository(db), Alerts: alerts}),
-					services.NewStationService(nil, repository.NewStationRepository(db), nil, nil), &config.Config{Automation: config.AutomationConfig{Key: "expected"}})
+					services.NewStationService(repository.NewStationRepository(db)), &config.Config{Automation: config.AutomationConfig{Key: "expected"}})
 				c, rec := newProblemContext(t)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
