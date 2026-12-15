@@ -447,7 +447,7 @@ paths:
                     detail: "0 playable stories for 3 story blocks"
                     instance: "/public/stations/1/bulletin.wav"
                     code: "bulletin.no_stories"
-                    hint: "Add playable stories, or remove story blocks from the station format"
+                    hint: "Add playable stories for this station"
                 insufficient_stories:
                   summary: Too few playable stories
                   value:
@@ -5935,7 +5935,7 @@ components:
                 detail: "0 playable stories for 3 story blocks"
                 instance: "/public/stations/1/bulletin.wav"
                 code: "bulletin.no_stories"
-                hint: "Add playable stories, or remove story blocks from the station format"
+                hint: "Add playable stories for this station"
     RequestTimeout:
       description: Upload did not complete within the time limit
       content:

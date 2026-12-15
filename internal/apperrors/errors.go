@@ -329,12 +329,11 @@ const (
 // stories and bulletin.insufficient_stories otherwise. The message gives both
 // counts, for example "2 playable stories for 3 story blocks".
 func Shortage(playable, required int) *ConflictError {
-	code := CodeBulletinInsufficientStories
+	code, hint := CodeBulletinInsufficientStories, "Add playable stories, or remove story blocks from the station format"
 	if playable == 0 {
-		code = CodeBulletinNoStories
+		code, hint = CodeBulletinNoStories, "Add playable stories for this station"
 	}
-	return Conflict(code, fmt.Sprintf("%d playable stories for %d story blocks", playable, required),
-		"Add playable stories, or remove story blocks from the station format")
+	return Conflict(code, fmt.Sprintf("%d playable stories for %d story blocks", playable, required), hint)
 }
 
 // NoFormat is the conflict of a station without a bulletin format.
