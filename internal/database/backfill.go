@@ -83,7 +83,7 @@ func importStationVoiceAudio(ctx context.Context, conn *sql.Conn, cfg *config.Co
 // stationVoiceRecordings returns every recording the old columns configure.
 func stationVoiceRecordings(ctx context.Context, conn *sql.Conn, cfg *config.Config) ([]recording, error) {
 	rows, err := conn.QueryContext(ctx, `SELECT sv.id, sv.station_id, sv.voice_id, s.name, v.name,
-		sv.audio_file, sv.intro_file, sv.outro_file, COALESCE(sv.mix_point, 0), sv.bed_loop, sv.bed_fade_out
+		sv.audio_file, sv.intro_file, sv.outro_file, COALESCE(sv.mix_point, 0), sv.bed_loop <> 0, sv.bed_fade_out
 		FROM station_voices sv JOIN stations s ON s.id = sv.station_id JOIN voices v ON v.id = sv.voice_id
 		ORDER BY sv.id`)
 	if err != nil {
@@ -194,7 +194,8 @@ func assetPath(cfg *config.Config, file string) string {
 }
 
 // copyFile writes src to dst through a temporary file beside dst, so dst is
-// either absent or complete.
+// either absent or complete, and syncs the directory, so a row written after
+// it never outlives the name.
 func copyFile(src, dst string) (err error) {
 	// #nosec G301 - 0755 is appropriate for audio directories
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -214,8 +215,19 @@ func copyFile(src, dst string) (err error) {
 	if err = errors.Join(err, out.Sync(), out.Close()); err == nil {
 		err = os.Rename(tmp, dst)
 	}
+	if err == nil {
+		err = syncDir(filepath.Dir(dst))
+	}
 	if err != nil {
 		_ = os.Remove(tmp)
 	}
 	return err
+}
+
+func syncDir(path string) error {
+	dir, err := os.Open(path) // #nosec G304 - the assets directory Babbel builds from its config
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
