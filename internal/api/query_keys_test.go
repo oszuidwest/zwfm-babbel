@@ -41,7 +41,7 @@ func TestAuthSingletonGETsRejectQueryBeforeReadingSession(t *testing.T) {
 
 // Health checks may carry arbitrary probe parameters, so /health on the real
 // engine answers them instead of failing query validation. An active alert
-// is listed by key and keeps the 200.
+// is counted and keeps the 200.
 func TestHealthStillIgnoresQueryKeys(t *testing.T) {
 	cfg := &config.Config{Auth: config.AuthConfig{Method: config.AuthMethodLocal}}
 	authService, err := auth.NewService(buildAuthConfig(cfg), nil)

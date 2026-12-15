@@ -488,7 +488,7 @@ func assertSilentTTSFailure(t *testing.T, err error, alerts *capturingAlerter) {
 		t.Fatalf("upstream cause = %v, want the loudness measurements", cause)
 	}
 	if len(alerts.events) != 1 || alerts.events[0].Key != ttsAlertKey || !alerts.events[0].RequiresThreshold {
-		t.Fatalf("alerts = %+v, want tts:upstream requiring a threshold", alerts.events)
+		t.Fatalf("alerts = %+v, want tts requiring a threshold", alerts.events)
 	}
 	if len(alerts.resolved) != 0 {
 		t.Fatalf("resolved alerts = %v, want none for silent audio", alerts.resolved)

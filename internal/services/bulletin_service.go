@@ -101,8 +101,19 @@ func (s *BulletinService) create(
 	ctx context.Context,
 	stationID int64,
 	finalize func(context.Context, int64) error,
-) (id int64, err error) {
-	defer func() { s.ReportOutcome(ctx, stationID, err) }()
+) (int64, error) {
+	id, err := s.build(ctx, stationID, finalize)
+	s.ReportOutcome(ctx, stationID, err)
+	return id, err
+}
+
+// build is create without the report, so a panic reports nothing: its
+// recovery logs it.
+func (s *BulletinService) build(
+	ctx context.Context,
+	stationID int64,
+	finalize func(context.Context, int64) error,
+) (int64, error) {
 	station, err := s.stationRepo.GetByID(ctx, stationID)
 	if err != nil {
 		return 0, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)

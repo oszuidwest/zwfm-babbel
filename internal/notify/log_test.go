@@ -21,9 +21,9 @@ func TestAlertLogRecordsTransitions(t *testing.T) {
 	threshold := Event{Key: "database", Summary: "Database down", RequiresThreshold: true}
 	svc.Alert(t.Context(), threshold)
 	svc.Resolve(t.Context(), threshold.Key, "Database recovered", "")
-	svc.Alert(t.Context(), Event{Key: "tts", Summary: "ElevenLabs credentials are invalid or expired"})
-	svc.Alert(t.Context(), Event{Key: "tts", Summary: "ElevenLabs credentials are invalid or expired"})
-	svc.Resolve(t.Context(), "tts", "ElevenLabs TTS recovered", "")
+	svc.Alert(t.Context(), Event{Key: "tts:credentials", Summary: "ElevenLabs credentials are invalid or expired"})
+	svc.Alert(t.Context(), Event{Key: "tts:credentials", Summary: "ElevenLabs credentials are invalid or expired"})
+	svc.Resolve(t.Context(), "tts:credentials", "ElevenLabs TTS recovered", "")
 
 	data, err := os.ReadFile(path) //nolint:gosec // Test temp file.
 	if err != nil {
@@ -38,8 +38,8 @@ func TestAlertLogRecordsTransitions(t *testing.T) {
 		got = append(got, logRecord{Type: r.Type, Key: r.Key, Summary: r.Summary})
 	}
 	want := []logRecord{
-		{Type: "alert", Key: "tts", Summary: "ElevenLabs credentials are invalid or expired"},
-		{Type: "resolved", Key: "tts", Summary: "ElevenLabs TTS recovered"},
+		{Type: "alert", Key: "tts:credentials", Summary: "ElevenLabs credentials are invalid or expired"},
+		{Type: "resolved", Key: "tts:credentials", Summary: "ElevenLabs TTS recovered"},
 	}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("records = %+v, want %+v", got, want)
