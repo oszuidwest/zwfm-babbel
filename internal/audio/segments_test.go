@@ -359,7 +359,7 @@ func TestService_CreateBulletinPlaysPinnedFiles(t *testing.T) {
 	outputPath := filepath.Join(t.TempDir(), "bulletin.wav")
 	seconds, err := svc.CreateBulletin(t.Context(), Plan{
 		Blocks: []Block{{Path: pinnedStory}},
-		Bed:    &Bed{Path: pinnedBed, LeadIn: 1, End: models.BedEndCut},
+		Bed:    &Bed{Path: pinnedBed, LeadIn: 1, Gain: -12, End: models.BedEndCut},
 	}, outputPath)
 	if err != nil {
 		t.Fatalf("CreateBulletin: %v", err)
@@ -373,8 +373,10 @@ func TestService_CreateBulletinPlaysPinnedFiles(t *testing.T) {
 		t.Fatal("the pinned story is silent")
 	}
 	assertQuiet(t, ffmpegPath, outputPath, 3000, 1.1, 2.9, pinned)
-	if bed := bedPeak(t, ffmpegPath, outputPath, 0.1, 0.9).TruePeak; bed < pinned.TruePeak-20 {
-		t.Fatalf("bed peaks %.1f dBTP, want the deleted bed still played", bed)
+	// The pinned tones have equal source levels and play in separate windows.
+	bed := bedPeak(t, ffmpegPath, outputPath, 0.1, 0.9)
+	if delta := bed.TruePeak - pinned.TruePeak; math.Abs(delta+12) > 1 {
+		t.Fatalf("pinned bed is %.1f dB relative to the story, want -12 dB", delta)
 	}
 }
 
