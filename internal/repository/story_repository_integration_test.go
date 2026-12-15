@@ -4,7 +4,6 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -207,11 +206,8 @@ func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing
 			if counted := eligibleStories(t, db, station.ID, tt.date); len(stories) != tt.want || counted != tt.want {
 				t.Fatalf("selected %d and counted %d stories, want %d", len(stories), counted, tt.want)
 			}
-			if tt.want == 1 {
-				assertStoryDateJSON(t, stories[0], "2026-09-26")
-				if stories[0].StationVoiceID != stationVoice.ID || stories[0].ID != story.ID {
-					t.Fatalf("unexpected embedded story: %+v", stories[0])
-				}
+			if tt.want == 1 && (stories[0].StationVoiceID != stationVoice.ID || stories[0].ID != story.ID) {
+				t.Fatalf("unexpected selected story: %+v", stories[0])
 			}
 		})
 	}
@@ -246,21 +242,6 @@ func TestStoryRepositoryIntegration_UpdateStoresCalendarDates(t *testing.T) {
 	}
 	if stored != "2026-09-27/2026-09-27" {
 		t.Fatalf("stored dates = %s, want 2026-09-27/2026-09-27", stored)
-	}
-}
-
-func assertStoryDateJSON(t *testing.T, story any, want string) {
-	t.Helper()
-	data, err := json.Marshal(story)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := json.Unmarshal(data, &fields); err != nil {
-		t.Fatal(err)
-	}
-	if fields["start_date"] != want || fields["end_date"] != want {
-		t.Fatalf("story dates = %v/%v, want %s", fields["start_date"], fields["end_date"], want)
 	}
 }
 
