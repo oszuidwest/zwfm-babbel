@@ -472,12 +472,12 @@ type block struct {
 // bed plays its file from timeline frame start: the head before loopFrom
 // once, then, when loopLen is positive, the loopLen frames from loopFrom
 // repeated, for body frames when body is positive, then the file from frame
-// ending on when ending is positive. It fades out from fadeFrom and stops at
+// endFrom on when endFrom is positive. It fades out from fadeFrom and stops at
 // end, both counted from the bed's start.
 type bed struct {
-	path                                                  string
-	start, loopFrom, loopLen, body, ending, fadeFrom, end int64
-	gain                                                  float64
+	path                                                   string
+	start, loopFrom, loopLen, body, endFrom, fadeFrom, end int64
+	gain                                                   float64
 }
 
 // frames converts seconds to whole bulletin frames.
@@ -536,7 +536,7 @@ func placeBed(p Bed, blocks []block, length int64) (bed, error) {
 	window := blocks[p.Last].end - start
 	b := bed{path: p.Path, start: start, gain: p.Gain, fadeFrom: window, end: window}
 	var loopFrom, loopTo int64
-	if p.LoopStart != nil && p.LoopEnd != nil {
+	if p.LoopEnd != nil { // Uploads set both loop cues or neither.
 		loopFrom, loopTo = frames(*p.LoopStart), frames(*p.LoopEnd)
 	}
 
@@ -582,7 +582,7 @@ func (b bed) backtime(loop bool, loopFrom, loopTo, length int64) (bed, error) {
 		return bed{}, &BacktimeError{fmt.Sprintf("the %.3f s loop region plays once and cannot fill %.3f s",
 			seconds(region), seconds(fill))}
 	}
-	b.loopFrom, b.ending = loopFrom, loopTo
+	b.loopFrom, b.endFrom = loopFrom, loopTo
 	if fill > 0 {
 		b.loopLen, b.body = region, fill
 	}
@@ -658,8 +658,8 @@ func (t timeline) graph() (inputs, filters []string) {
 			}
 			parts = append(parts, body)
 		}
-		if b.ending > 0 {
-			parts = append(parts, fmt.Sprintf("atrim=start_sample=%d,asetpts=PTS-STARTPTS", b.ending))
+		if b.endFrom > 0 {
+			parts = append(parts, fmt.Sprintf("atrim=start_sample=%d,asetpts=PTS-STARTPTS", b.endFrom))
 		}
 		shaped := source
 		switch len(parts) {

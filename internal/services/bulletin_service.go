@@ -195,54 +195,43 @@ func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle f
 	return stationVoiceID
 }
 
-// resolvePlan pins the assets the station's format references, station
-// assets on the station and station-voice assets on stationVoiceID, and
-// builds the plan from them and the pinned stories in playback order. A
-// missing required asset or a wrong kind is a bulletin.missing_asset conflict,
-// which raises the station's bulletin alert.
+// resolvePlan builds the plan of the station's format from the pinned
+// stories in playback order. It pins each referenced asset once, on first
+// use: station assets on the station and station-voice assets on
+// stationVoiceID. A missing required asset or a wrong kind is a
+// bulletin.missing_asset conflict, which raises the station's bulletin alert.
 func (s *BulletinService) resolvePlan(
 	ctx context.Context, dir string, station *models.Station, stories []repository.BulletinStoryData, stationVoiceID int64,
 ) (audio.Plan, error) {
-	format := station.Format
-	refs := make([]AssetRef, 0, len(format.Elements)+1)
-	for _, e := range format.Elements {
-		if e.Scope != "" {
-			refs = append(refs, AssetRef{e.Scope, e.Slot})
-		}
-	}
-	if b := format.Bed; b != nil {
-		refs = append(refs, AssetRef{b.Scope, b.Slot})
-	}
-	assets := make(map[AssetRef]models.Asset, len(refs))
 	owners := assetOwners{station.ID, stationVoiceID}
-	for _, ref := range refs {
-		if _, ok := assets[ref]; ok {
-			continue
+	type ref struct {
+		scope models.AssetScope
+		slot  string
+	}
+	pinned := map[ref]*models.Asset{}
+	resolve := func(scope models.AssetScope, slot string) (*models.Asset, error) {
+		if asset, ok := pinned[ref{scope, slot}]; ok {
+			return asset, nil
 		}
-		asset, err := s.pinAsset(ctx, dir, ref, owners.id(ref.Scope))
-		if err != nil {
-			return audio.Plan{}, err
+		asset, err := s.pinAsset(ctx, dir, scope, slot, owners.id(scope))
+		if err == nil {
+			pinned[ref{scope, slot}] = asset
 		}
-		if asset != nil {
-			assets[ref] = *asset
-		}
+		return asset, err
 	}
 	paths := make([]string, len(stories))
 	for i, story := range stories {
 		paths[i] = story.Path
 	}
-	plan, err := buildPlan(format, paths, assets, owners, station.PauseSeconds)
-	if _, conflict := errors.AsType[*apperrors.ConflictError](err); err != nil && !conflict {
-		return audio.Plan{}, apperrors.Audio("Bulletin", "plan", err)
-	}
-	return plan, err
+	return buildPlan(station.Format, paths, resolve, owners, station.PauseSeconds)
 }
 
-// pinAsset resolves the asset in ref's slot of owner and pins its file in
-// dir, with the cues of the same row. It returns nil when there is no asset
-// or its file is missing.
-func (s *BulletinService) pinAsset(ctx context.Context, dir string, ref AssetRef, owner int64) (*models.Asset, error) {
-	asset, err := s.assetRepo.ResolveAsset(ctx, ref.Scope, owner, ref.Slot)
+// pinAsset resolves the asset in slot of the owner in scope and pins its
+// file in dir, with the cues of the same row. It returns nil when there is
+// no asset or its file is missing.
+func (s *BulletinService) pinAsset(ctx context.Context, dir string, scope models.AssetScope, slot string, owner int64,
+) (*models.Asset, error) {
+	asset, err := s.assetRepo.ResolveAsset(ctx, scope, owner, slot)
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil, nil
 	}
@@ -252,12 +241,12 @@ func (s *BulletinService) pinAsset(ctx context.Context, dir string, ref AssetRef
 	path := utils.AssetPath(s.config, asset.File)
 	pinned, err := audio.Pin(dir, path)
 	if errors.Is(err, os.ErrNotExist) {
-		logger.Error("Bulletin asset file is missing", "scope", ref.Scope, "owner_id", owner,
-			"slot", ref.Slot, "path", path, "error", err)
+		logger.Error("Bulletin asset file is missing", "scope", scope, "owner_id", owner,
+			"slot", slot, "path", path, "error", err)
 		return nil, nil
 	}
 	if err != nil {
-		return nil, apperrors.Audio("Bulletin", "pin", fmt.Errorf("%s asset %q: %w", ref.Scope, ref.Slot, err))
+		return nil, apperrors.Audio("Bulletin", "pin", fmt.Errorf("%s asset %q: %w", scope, slot, err))
 	}
 	asset.File = pinned
 	return asset, nil
@@ -475,7 +464,7 @@ func (s *BulletinService) selectStories(
 		return nil, err
 	}
 
-	if len(stories) > 0 && len(stories) == limit {
+	if len(stories) == limit {
 		breakingCount := 0
 		for _, story := range stories {
 			if story.IsBreaking {

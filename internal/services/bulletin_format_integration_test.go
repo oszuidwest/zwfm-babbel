@@ -231,9 +231,9 @@ func (f *formatFixture) saveAsset(t *testing.T, scope models.AssetScope, owner i
 }
 
 // A format plays the station's opener, the station-voice's intro over the
-// opener's end and its bed under the speech; a missing optional outro is
-// skipped, a missing required asset is bulletin.missing_asset with the
-// bulletin alert.
+// opener's end and its bed under the speech, and closes with the opener
+// again; a missing optional outro is skipped, a missing required asset is
+// bulletin.missing_asset with the bulletin alert.
 func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 	f := newFormatFixture(t, 2)
 	id := f.station.ID
@@ -249,6 +249,7 @@ func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 		{ID: "s1", Type: models.ElementStory},
 		{ID: "s2", Type: models.ElementStory},
 		{ID: "outro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "outro", Required: new(false)},
+		{ID: "closer", Type: models.ElementSound, Scope: models.AssetScopeStation, Slot: "opener"},
 	}, Bed: &models.FormatBed{Scope: models.AssetScopeStationVoice, Slot: "jingle", First: "intro", Last: "outro",
 		LeadIn: models.LeadIn{Cue: "mix_point"}, End: models.BedEndFade, FadeSeconds: new(1.0)}}
 	if _, err := f.stations.SetFormat(t.Context(), id, format); err != nil {
@@ -263,8 +264,9 @@ func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The opener ends at 2 s, the intro plays from 1.5 s, the stories of 1 s
-	// follow 0.5 s apart; the one-shot bed ends before the speech.
-	if want := 5.5; math.Abs(created.DurationSeconds-want) > 0.01 {
+	// follow 0.5 s apart and the opener closes; the one-shot bed ends before
+	// the speech.
+	if want := 7.5; math.Abs(created.DurationSeconds-want) > 0.01 {
 		t.Fatalf("duration = %.3f s, want %.3f s", created.DurationSeconds, want)
 	}
 

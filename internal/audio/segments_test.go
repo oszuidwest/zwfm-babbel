@@ -96,15 +96,15 @@ func TestLayout(t *testing.T) {
 		want: timeline{blocks: underBed, bed: &bed{fadeFrom: frames(5), end: frames(3)}, end: frames(5)},
 	}, {
 		name: "backtime repeats the loop",
-		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), loopLen: frames(1), body: frames(3), ending: frames(2),
+		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), loopLen: frames(1), body: frames(3), endFrom: frames(2),
 			fadeFrom: frames(5), end: frames(5)}, end: frames(5)},
 	}, {
 		name: "one-shot backtime uses part of the loop once",
-		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), loopLen: frames(3), body: frames(2.5), ending: frames(4),
+		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), loopLen: frames(3), body: frames(2.5), endFrom: frames(4),
 			fadeFrom: frames(5), end: frames(5)}, end: frames(5)},
 	}, {
 		name: "backtime with no room for the loop",
-		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), ending: frames(2), fadeFrom: frames(5), end: frames(5)}, end: frames(5)},
+		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), endFrom: frames(2), fadeFrom: frames(5), end: frames(5)}, end: frames(5)},
 	}, {
 		name:    "backtime of a loop to the end of the file",
 		wantErr: "bed cannot backtime: it has no recorded ending after the loop end",

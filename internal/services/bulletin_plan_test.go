@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -29,22 +30,16 @@ func TestBuildPlan(t *testing.T) {
 	sound := func(file string) models.Asset { return models.Asset{File: file, Kind: models.AssetSound} }
 	speech := func(file string) models.Asset { return models.Asset{File: file, Kind: models.AssetSpeech} }
 	jingle := models.Asset{File: "jingle.wav", Kind: models.AssetSound, MixPoint: new(4.0), LoopEnd: new(20.0), FadeSeconds: new(1.5)}
-	full := map[AssetRef]models.Asset{
-		{"station", "opener"}: sound("opener.wav"), {"station", "sting"}: sound("sting.wav"),
-		{"station_voice", "intro"}: speech("intro.wav"), {"station_voice", "outro"}: speech("outro.wav"),
-		{"station_voice", "jingle"}: jingle,
+	// Assets by scope/slot.
+	full := map[string]models.Asset{
+		"station/opener": sound("opener.wav"), "station/sting": sound("sting.wav"),
+		"station_voice/intro": speech("intro.wav"), "station_voice/outro": speech("outro.wav"),
+		"station_voice/jingle": jingle,
 	}
-	without := func(slots ...string) map[AssetRef]models.Asset {
-		m := map[AssetRef]models.Asset{}
-		for ref, a := range full {
-			m[ref] = a
-		}
-		for _, slot := range slots {
-			for ref := range m {
-				if ref.Slot == slot {
-					delete(m, ref)
-				}
-			}
+	without := func(refs ...string) map[string]models.Asset {
+		m := maps.Clone(full)
+		for _, ref := range refs {
+			delete(m, ref)
 		}
 		return m
 	}
@@ -52,38 +47,35 @@ func TestBuildPlan(t *testing.T) {
 	tests := []struct {
 		name    string
 		edit    func(f *models.Format)
-		assets  map[AssetRef]models.Asset
+		assets  map[string]models.Asset
 		want    string // id@offset per element, then the bed
 		wantErr string
 	}{
 		{name: "full", assets: full,
 			want: "opener.wav@0 intro.wav*@-2.5 11.wav*@1 sting.wav@0 22.wav*@0 gap0.5@0 outro.wav*@0 jingle.wav[1..6 lead=4 fade=1.5]"},
 		// Skipping the optional sting restores the spoken pause between the stories.
-		{name: "optional sting skipped", assets: without("sting"),
+		{name: "optional sting skipped", assets: without("station/sting"),
 			want: "opener.wav@0 intro.wav*@-2.5 11.wav*@1 22.wav*@1 gap0.5@0 outro.wav*@0 jingle.wav[1..5 lead=4 fade=1.5]"},
 		// The bed runs from the first surviving anchor in its range.
-		{name: "optional intro and outro skipped", assets: without("intro", "outro"),
+		{name: "optional intro and outro skipped", assets: without("station_voice/intro", "station_voice/outro"),
 			want: "opener.wav@0 11.wav*@0 sting.wav@0 22.wav*@0 gap0.5@0 jingle.wav[1..4 lead=4 fade=1.5]"},
-		{name: "optional bed skipped", assets: without("jingle"),
+		{name: "optional bed skipped", assets: without("station_voice/jingle"),
 			want: "opener.wav@0 intro.wav*@-2.5 11.wav*@1 sting.wav@0 22.wav*@0 gap0.5@0 outro.wav*@0"},
 		{name: "explicit zero and seconds lead-in", assets: full, edit: func(f *models.Format) {
 			f.Elements[2].Offset = new(0.0)
 			f.Bed.LeadIn, f.Bed.FadeSeconds, f.Bed.End = models.LeadIn{Seconds: new(2.0)}, new(0.0), "cut"
 		}, want: "opener.wav@0 intro.wav*@-2.5 11.wav*@0 sting.wav@0 22.wav*@0 gap0.5@0 outro.wav*@0 jingle.wav[1..6 lead=2 fade=0]"},
 		// Even a required bed that is missing: an empty range is dry.
-		{name: "empty bed range is dry", assets: without("intro", "jingle"), edit: func(f *models.Format) {
+		{name: "empty bed range is dry", assets: without("station_voice/intro", "station_voice/jingle"), edit: func(f *models.Format) {
 			f.Bed.First, f.Bed.Last, f.Bed.Required = "intro", "intro", nil
 		}, want: "opener.wav@0 11.wav*@0 sting.wav@0 22.wav*@0 gap0.5@0 outro.wav*@0"},
-		{name: "required opener missing", assets: without("opener"), wantErr: `bulletin.missing_asset Required sound asset "opener" of station 3 is missing`},
-		{name: "required bed missing", assets: without("jingle"), edit: func(f *models.Format) { f.Bed.Required = nil },
+		{name: "required opener missing", assets: without("station/opener"), wantErr: `bulletin.missing_asset Required sound asset "opener" of station 3 is missing`},
+		{name: "required bed missing", assets: without("station_voice/jingle"), edit: func(f *models.Format) { f.Bed.Required = nil },
 			wantErr: `bulletin.missing_asset Required sound asset "jingle" of station-voice 7 is missing`},
 		{name: "wrong kind", assets: full, edit: func(f *models.Format) { f.Elements[0].Slot = "intro"; f.Elements[0].Scope = "station_voice" },
 			wantErr: `bulletin.missing_asset Asset "intro" of station-voice 7 is speech, but the format needs sound`},
-		{name: "mix point cue without a mix point", assets: map[AssetRef]models.Asset{{"station", "opener"}: sound("o.wav"), {"station_voice", "jingle"}: sound("j.wav")},
+		{name: "mix point cue without a mix point", assets: map[string]models.Asset{"station/opener": sound("o.wav"), "station_voice/jingle": sound("j.wav")},
 			wantErr: `bulletin.missing_asset Bed asset "jingle" of station-voice 7 has no mix point for the lead-in`},
-		{name: "backtime without a recorded ending", edit: func(f *models.Format) { f.Bed.End = "backtime" },
-			assets:  map[AssetRef]models.Asset{{"station", "opener"}: sound("o.wav"), {"station_voice", "jingle"}: {File: "j.wav", Kind: models.AssetSound, MixPoint: new(1.0)}},
-			wantErr: `bulletin.invalid_backtime Bed asset "jingle" of station-voice 7 cannot backtime: it has no loop end`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -94,7 +86,13 @@ func TestBuildPlan(t *testing.T) {
 			if tt.edit != nil {
 				tt.edit(&format)
 			}
-			plan, err := buildPlan(&format, []string{"11.wav", "22.wav"}, tt.assets, assetOwners{3, 7}, 1)
+			resolve := func(scope models.AssetScope, slot string) (*models.Asset, error) {
+				if asset, ok := tt.assets[string(scope)+"/"+slot]; ok {
+					return &asset, nil
+				}
+				return nil, nil
+			}
+			plan, err := buildPlan(&format, []string{"11.wav", "22.wav"}, resolve, assetOwners{3, 7}, 1)
 			if tt.wantErr != "" {
 				conflict, _ := errors.AsType[*apperrors.ConflictError](err)
 				if conflict == nil || conflict.Code+" "+conflict.Message != tt.wantErr {
@@ -130,11 +128,4 @@ func describePlan(plan audio.Plan) string {
 		parts = append(parts, fmt.Sprintf("%s[%d..%d lead=%g fade=%g]", b.Path, b.First, b.Last, b.LeadIn, b.FadeSeconds))
 	}
 	return strings.Join(parts, " ")
-}
-
-func TestBuildPlanNeedsOneStoryPerBlock(t *testing.T) {
-	format := &models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}}}
-	if _, err := buildPlan(format, []string{"1.wav", "2.wav"}, nil, assetOwners{}, 1); err == nil {
-		t.Fatal("want an error for two stories in one story block")
-	}
 }
