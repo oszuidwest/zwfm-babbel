@@ -63,7 +63,7 @@ func TestValidateFormat(t *testing.T) {
 		{name: "gap duration", edit: func(f *models.Format) { f.Elements[5].Duration = new(0.0) },
 			want: []string{"elements[5].duration:out_of_range"}},
 		{name: "times past the cap", edit: func(f *models.Format) {
-			f.Elements[1].Offset, f.Elements[5].Duration = new(-3600.5), new(3600.5)
+			f.Elements[1].Offset, f.Elements[5].Duration = -3600.5, new(3600.5)
 			f.Bed.LeadIn, f.Bed.FadeSeconds = models.LeadIn{Seconds: new(3600.5)}, new(3600.5)
 		}, want: []string{"elements[1].offset:out_of_range", "elements[5].duration:out_of_range",
 			"bed.lead_in.seconds:out_of_range", "bed.fade_seconds:out_of_range"}},

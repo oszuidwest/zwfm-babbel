@@ -34,11 +34,10 @@ type assetResolver func(scope models.AssetScope, slot string) (*models.Asset, er
 // the bed, before offsets are applied; a missing required one or an asset of
 // the wrong kind fails with bulletin.missing_asset.
 func buildPlan(
-	format *models.Format, stories []string, resolve assetResolver, owners assetOwners, pauseSeconds float64,
+	format *models.Format, stories []string, resolve assetResolver, owners assetOwners,
 ) (audio.Plan, error) {
 	assets := planAssets{resolve, owners}
 	var plan audio.Plan
-	var previous models.ElementType
 	first, last := 0, -1 // indices in the surviving blocks
 	for _, e := range format.Elements {
 		if format.Bed != nil && e.ID == format.Bed.First {
@@ -53,13 +52,8 @@ func buildPlan(
 			return audio.Plan{}, err
 		}
 		if block != nil {
-			if e.Offset != nil {
-				block.Offset = *e.Offset
-			} else if spoken(previous) && spoken(e.Type) {
-				block.Offset = pauseSeconds
-			}
+			block.Offset = e.Offset
 			plan.Blocks = append(plan.Blocks, *block)
-			previous = e.Type
 		}
 		if format.Bed != nil && e.ID == format.Bed.Last {
 			last = len(plan.Blocks) - 1
@@ -144,9 +138,4 @@ func (a planAssets) bed(bed *models.FormatBed, first, last int) (*audio.Bed, err
 		planBed.FadeSeconds = *asset.FadeSeconds
 	}
 	return planBed, nil
-}
-
-// spoken reports whether a block is speech, which the station pause separates.
-func spoken(t models.ElementType) bool {
-	return t == models.ElementStory || t == models.ElementVoice
 }

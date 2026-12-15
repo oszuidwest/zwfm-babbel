@@ -48,19 +48,19 @@ func TestBuildPlan(t *testing.T) {
 		wantErr string
 	}{
 		{name: "full", assets: full,
-			want: "opener.wav@0 intro.wav@-2.5 11.wav@1 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0", wantBed: fadingBed(6)},
-		// Skipping the optional sting restores the spoken pause between the stories.
+			want: "opener.wav@0 intro.wav@-2.5 11.wav@0 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0", wantBed: fadingBed(6)},
+		// Skipping the optional sting closes up the stories: no pause appears.
 		{name: "optional sting skipped", assets: without("station/sting"),
-			want: "opener.wav@0 intro.wav@-2.5 11.wav@1 22.wav@1 gap0.5@0 outro.wav@0", wantBed: fadingBed(5)},
+			want: "opener.wav@0 intro.wav@-2.5 11.wav@0 22.wav@0 gap0.5@0 outro.wav@0", wantBed: fadingBed(5)},
 		// The bed runs from the first surviving anchor in its range.
 		{name: "optional intro and outro skipped", assets: without("station_voice/intro", "station_voice/outro"),
 			want: "opener.wav@0 11.wav@0 sting.wav@0 22.wav@0 gap0.5@0", wantBed: fadingBed(4)},
 		{name: "optional bed skipped", assets: without("station_voice/jingle"),
-			want: "opener.wav@0 intro.wav@-2.5 11.wav@1 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0"},
-		{name: "explicit zero and seconds lead-in", assets: full, edit: func(f *models.Format) {
-			f.Elements[2].Offset = new(0.0)
+			want: "opener.wav@0 intro.wav@-2.5 11.wav@0 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0"},
+		{name: "positive offset and seconds lead-in", assets: full, edit: func(f *models.Format) {
+			f.Elements[2].Offset = 1
 			f.Bed.LeadIn, f.Bed.FadeSeconds, f.Bed.End = models.LeadIn{Seconds: new(2.0)}, new(0.0), "cut"
-		}, want: "opener.wav@0 intro.wav@-2.5 11.wav@0 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0", wantBed: cutBed},
+		}, want: "opener.wav@0 intro.wav@-2.5 11.wav@1 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0", wantBed: cutBed},
 		// Even a required bed that is missing: an empty range is dry.
 		{name: "empty bed range is dry", assets: without("station_voice/intro", "station_voice/jingle"), edit: func(f *models.Format) {
 			f.Bed.First, f.Bed.Last, f.Bed.Required = "intro", "intro", nil
@@ -88,7 +88,7 @@ func TestBuildPlan(t *testing.T) {
 				}
 				return nil, nil
 			}
-			plan, err := buildPlan(&format, []string{"11.wav", "22.wav"}, resolve, assetOwners{3, 7}, 1)
+			plan, err := buildPlan(&format, []string{"11.wav", "22.wav"}, resolve, assetOwners{3, 7})
 			if tt.wantErr != "" {
 				conflict, _ := errors.AsType[*apperrors.ConflictError](err)
 				if conflict == nil || conflict.Code+" "+conflict.Message != tt.wantErr {

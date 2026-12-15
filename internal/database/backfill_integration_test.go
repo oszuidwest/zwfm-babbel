@@ -138,7 +138,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsImported(t *
 		if got := recorded(t, conn); slices.Contains(got, 5) != wantApplied || slices.Contains(got, 6) != wantApplied {
 			t.Errorf("recorded %v, want 5 and 6 applied: %v", got, wantApplied)
 		}
-		checkLegacyColumns(t, conn, !wantApplied, "stations", "max_stories_per_block")
+		checkLegacyColumns(t, conn, !wantApplied, "stations", "max_stories_per_block", "pause_seconds")
 		checkLegacyColumns(t, conn, !wantApplied, "station_voices", "audio_file", "intro_file", "intro_duration_seconds",
 			"outro_file", "outro_duration_seconds", "mix_point", "bed_loop", "bed_fade_out")
 		if got := notImported(t, logs); !slices.Equal(got, wantNotImported) {

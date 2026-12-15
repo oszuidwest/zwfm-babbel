@@ -26,8 +26,8 @@ describe('Bulletins', () => {
       ids: response.data.data.map(story => story.story_id)
     };
   };
-  const createStationVoiceFixture = async (stationName, voiceName, storyBlocks, pauseSeconds = 2.0) => {
-    const station = await global.helpers.createStation(global.resources, stationName, pauseSeconds, storyBlocks);
+  const createStationVoiceFixture = async (stationName, voiceName, storyBlocks) => {
+    const station = await global.helpers.createStation(global.resources, stationName, storyBlocks);
     const voice = await global.helpers.createVoice(global.resources, voiceName);
 
     const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);

@@ -14,10 +14,6 @@ import (
 type Station struct {
 	ID   int64  `gorm:"primaryKey;autoIncrement" json:"id"`
 	Name string `gorm:"size:255;not null;uniqueIndex" json:"name"`
-	// PauseSeconds is the pause duration between stories. No gorm default:
-	// the handler resolves omitted values, and a default tag would make GORM
-	// drop an explicit 0 from the INSERT so the database default wins.
-	PauseSeconds float64 `gorm:"not null" json:"pause_seconds"`
 	// Format is the bulletin format, nil until staff set one; the format
 	// routes read and write it.
 	Format    *Format   `gorm:"serializer:json" json:"-"`

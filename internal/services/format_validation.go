@@ -75,7 +75,7 @@ func (v *formatIssues) element(path string, e models.FormatElement) {
 	if e.Type != models.ElementGap && e.Duration != nil {
 		v.add(path+"duration", apperrors.CodeUnsupported, "only a gap takes a duration")
 	}
-	if e.Offset != nil && math.Abs(*e.Offset) > models.MaxFormatSeconds {
+	if math.Abs(e.Offset) > models.MaxFormatSeconds {
 		v.add(path+"offset", apperrors.CodeOutOfRange, "must be between -%d and %d seconds", models.MaxFormatSeconds, models.MaxFormatSeconds)
 	}
 }

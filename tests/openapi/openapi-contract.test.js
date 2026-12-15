@@ -138,60 +138,16 @@ describe('OpenAPI Contract', () => {
         }, 'GET /api/v1/users forbidden for viewer'),
       scenario('POST', '/api/v1/stations', async () => {
           const response = await apiCall('POST', '/api/v1/stations', '/stations', {
-            name: ctx.station.name,
-            pause_seconds: 1.5
+            name: ctx.station.name
           });
           expect(response.status).toBe(409);
           expect(response.data.type).toBe('https://babbel.api/problems/station.duplicate');
           expect(response.data.code).toBe('station.duplicate');
           return response;
         }, 'POST /api/v1/stations duplicate name'),
-      trackedApiScenario('POST', '/api/v1/stations', '/stations', () => stationBody('Contract Created Station'), 'stations'),
-      scenario('POST', '/api/v1/stations', async () => {
-          // Omitted pause_seconds applies the documented default of 1 second;
-          // an explicit 0 must be preserved.
-          const defaulted = await apiCall('POST', '/api/v1/stations', '/stations', {
-            name: uniqueName('Contract Default Pause')
-          });
-          expect(defaulted.status).toBe(201);
-          global.resources.track('stations', defaulted.data.id);
-          const defaultedStation = await apiCall('GET', '/api/v1/stations/{id}', `/stations/${defaulted.data.id}`);
-          expect(defaultedStation.data.pause_seconds).toBe(1);
-
-          const explicitZero = await apiCall('POST', '/api/v1/stations', '/stations', {
-            name: uniqueName('Contract Zero Pause'),
-            pause_seconds: 0
-          });
-          expect(explicitZero.status).toBe(201);
-          global.resources.track('stations', explicitZero.data.id);
-          const zeroStation = await apiCall('GET', '/api/v1/stations/{id}', `/stations/${explicitZero.data.id}`);
-          expect(zeroStation.data.pause_seconds).toBe(0);
-
-          // PUT applies the same semantics. Start from a non-default value so
-          // both update paths are observable.
-          const stationEndpoint = `/stations/${defaulted.data.id}`;
-          const name = defaultedStation.data.name;
-          const nonDefault = await apiCall('PUT', '/api/v1/stations/{id}', stationEndpoint, {
-            name,
-            pause_seconds: 5
-          });
-          expect(nonDefault.data.pause_seconds).toBe(5);
-
-          const putDefaulted = await apiCall('PUT', '/api/v1/stations/{id}', stationEndpoint, {
-            name
-          });
-          expect(putDefaulted.data.pause_seconds).toBe(1);
-
-          const putZero = await apiCall('PUT', '/api/v1/stations/{id}', stationEndpoint, {
-            name,
-            pause_seconds: 0
-          });
-          expect(putZero.data.pause_seconds).toBe(0);
-
-          return defaulted;
-        }, 'POST /api/v1/stations pause_seconds default'),
+      trackedApiScenario('POST', '/api/v1/stations', '/stations', () => ({ name: uniqueName('Contract Created Station') }), 'stations'),
       apiScenario('GET', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`),
-      apiScenario('PUT', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`, () => stationBody('Contract Updated Station')),
+      apiScenario('PUT', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`, () => ({ name: uniqueName('Contract Updated Station') })),
       apiScenario('GET', '/api/v1/stations/{id}/format', () => `/stations/${ctx.station.id}/format`),
       scenario('PUT', '/api/v1/stations/{id}/format', async () => {
           const station = await global.helpers.createStation(global.resources, 'Contract Format Station');
@@ -220,9 +176,9 @@ describe('OpenAPI Contract', () => {
           return response;
         }),
       sparseListScenario('GET', '/api/v1/voices', '/voices', ['id', 'name']),
-      trackedApiScenario('POST', '/api/v1/voices', '/voices', () => voiceBody('Contract Created Voice'), 'voices'),
+      trackedApiScenario('POST', '/api/v1/voices', '/voices', () => ({ name: uniqueName('Contract Created Voice') }), 'voices'),
       apiScenario('GET', '/api/v1/voices/{id}', () => `/voices/${ctx.voice.id}`),
-      apiScenario('PUT', '/api/v1/voices/{id}', () => `/voices/${ctx.voice.id}`, () => voiceBody('Contract Updated Voice')),
+      apiScenario('PUT', '/api/v1/voices/{id}', () => `/voices/${ctx.voice.id}`, () => ({ name: uniqueName('Contract Updated Voice') })),
       scenario('DELETE', '/api/v1/voices/{id}', async () => {
           const voice = await global.helpers.createVoice(global.resources, 'Contract Delete Voice');
           const response = await apiCall('DELETE', '/api/v1/voices/{id}', `/voices/${voice.id}`);
@@ -718,19 +674,6 @@ async function uploadFixture(endpoint, fileFieldName) {
   } finally {
     cleanupFile(audioPath);
   }
-}
-
-function stationBody(prefix) {
-  return {
-    name: uniqueName(prefix),
-    pause_seconds: 1.5
-  };
-}
-
-function voiceBody(prefix) {
-  return {
-    name: uniqueName(prefix)
-  };
 }
 
 function storyBody(prefix, voiceId = null) {

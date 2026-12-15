@@ -77,8 +77,9 @@ var migrations = []migration{
 }
 
 // dropOldStationVoiceColumns is migration 5. It drops the columns that held
-// the station-voice audio and the story count, and waits until
-// importStationVoiceAudio has imported every recording.
+// the station-voice audio, the story count and the pause between stories,
+// which a format now sets, and waits until importStationVoiceAudio has
+// imported every recording.
 var dropOldStationVoiceColumns = migration{5, []string{
 	`ALTER TABLE station_voices
     DROP COLUMN audio_file,
@@ -89,7 +90,9 @@ var dropOldStationVoiceColumns = migration{5, []string{
     DROP COLUMN mix_point,
     DROP COLUMN bed_loop,
     DROP COLUMN bed_fade_out`,
-	`ALTER TABLE stations DROP COLUMN max_stories_per_block`,
+	`ALTER TABLE stations
+    DROP COLUMN max_stories_per_block,
+    DROP COLUMN pause_seconds`,
 }}
 
 // baseSchema is the schema of Babbel 1.1.

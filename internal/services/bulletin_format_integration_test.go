@@ -228,17 +228,14 @@ func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 		models.Asset{Slot: "jingle", Kind: models.AssetSound, MixPoint: new(1.0)}, "sine=frequency=200:duration=4")
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{
 		{ID: "opener", Type: models.ElementSound, Scope: models.AssetScopeStation, Slot: "opener"},
-		{ID: "intro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "intro", Offset: new(-0.5)},
-		{ID: "s1", Type: models.ElementStory},
-		{ID: "s2", Type: models.ElementStory},
-		{ID: "outro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "outro", Required: new(false)},
+		{ID: "intro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "intro", Offset: -0.5},
+		{ID: "s1", Type: models.ElementStory, Offset: 0.5},
+		{ID: "s2", Type: models.ElementStory, Offset: 0.5},
+		{ID: "outro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "outro", Required: new(false), Offset: 0.5},
 		{ID: "closer", Type: models.ElementSound, Scope: models.AssetScopeStation, Slot: "opener"},
 	}, Bed: &models.FormatBed{Scope: models.AssetScopeStationVoice, Slot: "jingle", First: "intro", Last: "outro",
 		LeadIn: models.LeadIn{Cue: "mix_point"}, End: models.BedEndFade, FadeSeconds: new(1.0)}}
 	if err := f.stations.SetFormat(t.Context(), id, format); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.Model(&models.Station{}).Where("id = ?", id).Update("pause_seconds", 0.5).Error; err != nil {
 		t.Fatal(err)
 	}
 

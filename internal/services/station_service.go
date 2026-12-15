@@ -22,15 +22,8 @@ func NewStationService(repo *repository.StationRepository, assetRepo *repository
 	return &StationService{repo: repo, assetRepo: assetRepo}
 }
 
-// UpdateStationRequest carries PATCH-style station fields.
-// Nil pointers leave the corresponding field unchanged.
-type UpdateStationRequest struct {
-	Name         *string  `json:"name"`
-	PauseSeconds *float64 `json:"pause_seconds"`
-}
-
 // Create persists a station after rejecting duplicate names.
-func (s *StationService) Create(ctx context.Context, name string, pauseSeconds float64) (*models.Station, error) {
+func (s *StationService) Create(ctx context.Context, name string) (*models.Station, error) {
 	taken, err := s.repo.IsNameTaken(ctx, name, nil)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
@@ -39,7 +32,7 @@ func (s *StationService) Create(ctx context.Context, name string, pauseSeconds f
 		return nil, apperrors.Duplicate("Station", "name", name)
 	}
 
-	station, err := s.repo.Create(ctx, name, pauseSeconds)
+	station, err := s.repo.Create(ctx, name)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpCreate, err)
 	}
@@ -47,25 +40,17 @@ func (s *StationService) Create(ctx context.Context, name string, pauseSeconds f
 	return station, nil
 }
 
-// Update applies station changes after checking that any new name is still
-// unique outside the current row.
-func (s *StationService) Update(ctx context.Context, id int64, req *UpdateStationRequest) (*models.Station, error) {
-	if req.Name != nil {
-		taken, err := s.repo.IsNameTaken(ctx, *req.Name, &id)
-		if err != nil {
-			return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
-		}
-		if taken {
-			return nil, apperrors.Duplicate("Station", "name", *req.Name)
-		}
+// Update renames a station after checking that no other station has the name.
+func (s *StationService) Update(ctx context.Context, id int64, name string) (*models.Station, error) {
+	taken, err := s.repo.IsNameTaken(ctx, name, &id)
+	if err != nil {
+		return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
+	}
+	if taken {
+		return nil, apperrors.Duplicate("Station", "name", name)
 	}
 
-	updates := &repository.StationUpdate{
-		Name:         req.Name,
-		PauseSeconds: req.PauseSeconds,
-	}
-
-	if err := s.repo.Update(ctx, id, updates); err != nil {
+	if err := s.repo.Rename(ctx, id, name); err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpUpdate, err)
 	}
 

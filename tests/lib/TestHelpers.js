@@ -117,14 +117,13 @@ class TestHelpers {
   /**
    * @param {Object} resourceManager
    * @param {string} name
-   * @param {number} [pauseSeconds]
    * @param {number} [storyBlocks] story blocks in the station's bulletin format
    * @returns {Promise<{id: number, name: string}>}
    */
-  async createStation(resourceManager, name, pauseSeconds = 2.0, storyBlocks = 1) {
+  async createStation(resourceManager, name, storyBlocks = 1) {
     const uniqueName = this.uniqueName(name);
 
-    const response = await this.api.apiCall('POST', '/stations', { name: uniqueName, pause_seconds: pauseSeconds });
+    const response = await this.api.apiCall('POST', '/stations', { name: uniqueName });
     const { id } = this.fixtureResponse(response, 'POST', '/stations');
     resourceManager.track('stations', id);
 
@@ -263,11 +262,10 @@ class TestHelpers {
       voiceName = 'BroadcastVoice',
       storyTitle = 'BroadcastStory',
       storyText = 'Broadcast fixture story',
-      pauseSeconds = 2.0,
       storyOverrides = {}
     } = options;
 
-    const station = await this.createStation(resourceManager, stationName, pauseSeconds);
+    const station = await this.createStation(resourceManager, stationName);
 
     const voice = await this.createVoice(resourceManager, voiceName);
 

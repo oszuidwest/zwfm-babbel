@@ -225,7 +225,7 @@ func TestApplyFilterCondition_TypedValues(t *testing.T) {
 			invalid: []string{"abc", "false", "null", "", "1.5", "1e2", "1abc", "9223372036854775808", "-9223372036854775809"},
 		},
 		{
-			name: "number", mapping: stationFieldMapping, field: "pause_seconds", ranges: true,
+			name: "number", mapping: bulletinFieldMapping, field: "duration_seconds", ranges: true,
 			valid:   []string{"0", "-1.5", "1.25", "1e2"},
 			invalid: []string{"abc", "false", "null", "", "1.5abc", "NaN", "Inf", "-Inf", "1e999", "0x1p2", "1_000"},
 		},

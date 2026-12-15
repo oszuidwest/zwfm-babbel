@@ -212,11 +212,10 @@ describe('TestHelpers', () => {
       voiceName: 'Voice',
       storyTitle: 'Story',
       storyText: 'Story body',
-      pauseSeconds: 1.5,
       storyOverrides: { is_breaking: true }
     });
 
-    expect(helpers.createStation).toHaveBeenCalledWith(resourceManager, 'Station', 1.5);
+    expect(helpers.createStation).toHaveBeenCalledWith(resourceManager, 'Station');
     expect(helpers.createVoice).toHaveBeenCalledWith(resourceManager, 'Voice');
     expect(helpers.createStationVoice).toHaveBeenCalledWith(resourceManager, 10, 20);
     expect(helpers.createStoryWithAudio).toHaveBeenCalledWith(

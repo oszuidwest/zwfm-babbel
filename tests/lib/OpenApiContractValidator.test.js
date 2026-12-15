@@ -505,7 +505,7 @@ describe('openapi.yaml contract invariants', () => {
   ];
 
   const TYPED_FILTER_OPERATIONS = [
-    ['get', '/api/v1/stations', ['id', 'name', 'pause_seconds', 'created_at', 'updated_at']],
+    ['get', '/api/v1/stations', ['id', 'name', 'created_at', 'updated_at']],
     ['get', '/api/v1/voices', ['id', 'name', 'elevenlabs_voice_id', 'created_at', 'updated_at']],
     ['get', '/api/v1/stories', [
       'id', 'title', 'text', 'voice_id', 'audio_url', 'has_audio', 'status', 'start_date', 'end_date',
@@ -519,7 +519,7 @@ describe('openapi.yaml contract invariants', () => {
   ];
 
   const REQUIRED_SCHEMA_FIELDS = {
-    Station: ['id', 'name', 'pause_seconds', 'created_at', 'updated_at'],
+    Station: ['id', 'name', 'created_at', 'updated_at'],
     Voice: ['id', 'name', 'created_at', 'updated_at'],
     Story: [
       'id', 'title', 'text', 'voice_id', 'audio_file', 'audio_url', 'duration_seconds',

@@ -111,7 +111,7 @@ unset PASSWORD
 # Create your first radio station
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/stations \
   -H "Content-Type: application/json" \
-  -d '{"name":"My Radio Station","pause_seconds":1.0}'
+  -d '{"name":"My Radio Station"}'
 
 # Create your first voice
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/voices \
@@ -317,12 +317,13 @@ curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/assets
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices/1/assets/intro \
   -F "audio=@intro.wav" -F "kind=speech"
 
-# Play the intro and a story over the jingle, which fades out after the story
+# Play the intro and, a second after it, a story over the jingle, which fades
+# out after the story
 curl -b cookies.txt -X PUT http://localhost:8080/api/v1/stations/1/format \
   -H "Content-Type: application/json" \
   -d '{"version":1,
        "elements":[{"id":"intro","type":"voice","scope":"station_voice","slot":"intro","required":false},
-                   {"id":"s1","type":"story"}],
+                   {"id":"s1","type":"story","offset":1}],
        "bed":{"scope":"station_voice","slot":"jingle","required":false,"first":"intro","last":"s1",
               "lead_in":{"cue":"mix_point"},"gain":0,"loop":false,"end":"fade","fade_seconds":3}}'
 

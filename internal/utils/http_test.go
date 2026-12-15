@@ -428,18 +428,14 @@ func TestBindJSON_StationRequests(t *testing.T) {
 
 	t.Run("valid non-normalizer type", func(t *testing.T) {
 		t.Parallel()
-		req := bindCase[StationRequest](t, `{"name":"Test Station","pause_seconds":1.5}`, bindExpect{ok: true})
-		if req.Name != "Test Station" || req.PauseSeconds == nil || *req.PauseSeconds != 1.5 {
-			t.Errorf("got Name=%q PauseSeconds=%v", req.Name, req.PauseSeconds)
+		req := bindCase[StationRequest](t, `{"name":"Test Station"}`, bindExpect{ok: true})
+		if req.Name != "Test Station" {
+			t.Errorf("got Name=%q", req.Name)
 		}
-	})
-	t.Run("type mismatch", func(t *testing.T) {
-		t.Parallel()
-		bindCase[StationRequest](t, `{"name":"Test","pause_seconds":"five"}`, bindExpect{status: 400, field: "pause_seconds", code: "invalid_type"})
 	})
 	t.Run("missing name", func(t *testing.T) {
 		t.Parallel()
-		bindCase[StationRequest](t, `{"pause_seconds":1}`, bindExpect{status: 422, field: "name", code: "required"})
+		bindCase[StationRequest](t, `{}`, bindExpect{status: 422, field: "name", code: "required"})
 	})
 	t.Run("missing station id", func(t *testing.T) {
 		t.Parallel()

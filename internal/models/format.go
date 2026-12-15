@@ -30,7 +30,7 @@ type Format struct {
 
 // FormatElement is one block. Voice and sound blocks reference an asset slot
 // in a scope; a gap is silence of Duration seconds. Offset is the time from
-// the preceding block's end; nil applies the default rule.
+// the preceding block's end; negative overlaps it.
 type FormatElement struct {
 	ID       string      `json:"id"`
 	Type     ElementType `json:"type"`
@@ -38,7 +38,7 @@ type FormatElement struct {
 	Slot     string      `json:"slot,omitempty"`
 	Required *bool       `json:"required,omitempty"`
 	Duration *float64    `json:"duration,omitempty"`
-	Offset   *float64    `json:"offset,omitempty"`
+	Offset   float64     `json:"offset,omitempty"`
 }
 
 // FormatBed is a sound asset under the blocks from First through Last.
