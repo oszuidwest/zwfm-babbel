@@ -120,11 +120,10 @@ describe('TestHelpers', () => {
     await expect(helpers.createStation({ track: jest.fn() }, 'Station')).rejects.toThrow('HTTP 201; body {"name":"missing ID"}');
   });
 
-  test.each(['createStoryWithAudio', 'createStationVoiceWithJingle'])('%s reports missing FFmpeg explicitly', async method => {
+  test('createStoryWithAudio reports missing FFmpeg explicitly', async () => {
     execFileSync.mockImplementation(() => { throw new Error('spawn ffmpeg ENOENT'); });
     const helpers = new TestHelpers({});
-    const args = method === 'createStoryWithAudio' ? [{}] : [1, 2];
-    await expect(helpers[method]({ track: jest.fn() }, ...args)).rejects.toThrow(/FFmpeg.*ENOENT/);
+    await expect(helpers.createStoryWithAudio({ track: jest.fn() }, {})).rejects.toThrow(/FFmpeg.*ENOENT/);
   });
 
   test('story audio upload failure retains the response and cleans temporary audio', async () => {
@@ -198,28 +197,13 @@ describe('TestHelpers', () => {
     expect(stories).toEqual([{ id: 1 }, { id: 2 }]);
   });
 
-  test('when jingle upload fails, then station voice with jingle reports status and body', async () => {
-    const api = {
-      uploadFile: jest.fn().mockResolvedValue({ status: 500, data: { detail: 'read-only volume' } })
-    };
-    const helpers = new TestHelpers(api);
-
-    jest.spyOn(helpers, 'createTestAudioFile').mockImplementation(() => {});
-    jest.spyOn(helpers, 'createStationVoice').mockResolvedValue({ id: 30 });
-    jest.spyOn(helpers, 'cleanupTempFile').mockImplementation(() => {});
-
-    await expect(helpers.createStationVoiceWithJingle({ track: jest.fn() }, 10, 20, 2.5)).rejects.toThrow('POST /station-voices/30/audio failed: HTTP 500; body {"detail":"read-only volume"}');
-    expect(api.uploadFile).toHaveBeenCalledWith('/station-voices/30/audio', {}, expect.any(String), 'jingle');
-    expect(helpers.cleanupTempFile).toHaveBeenCalledTimes(1);
-  });
-
   test('when creating broadcast fixture, then dependencies and uploaded audio are created', async () => {
     const helpers = new TestHelpers({});
     const resourceManager = { track: jest.fn() };
 
     jest.spyOn(helpers, 'createStation').mockResolvedValue({ id: 10, name: 'Station' });
     jest.spyOn(helpers, 'createVoice').mockResolvedValue({ id: 20, name: 'Voice' });
-    jest.spyOn(helpers, 'createStationVoiceWithJingle').mockResolvedValue({ id: 30 });
+    jest.spyOn(helpers, 'createStationVoice').mockResolvedValue({ id: 30 });
     jest.spyOn(helpers, 'createStoryWithAudio').mockResolvedValue({ id: 40 });
     jest.spyOn(helpers, 'uniqueName').mockReturnValue('Unique Story');
 
@@ -228,15 +212,13 @@ describe('TestHelpers', () => {
       voiceName: 'Voice',
       storyTitle: 'Story',
       storyText: 'Story body',
-      maxStories: 3,
       pauseSeconds: 1.5,
-      mixPoint: 2.5,
       storyOverrides: { is_breaking: true }
     });
 
-    expect(helpers.createStation).toHaveBeenCalledWith(resourceManager, 'Station', 3, 1.5);
+    expect(helpers.createStation).toHaveBeenCalledWith(resourceManager, 'Station', 1.5);
     expect(helpers.createVoice).toHaveBeenCalledWith(resourceManager, 'Voice');
-    expect(helpers.createStationVoiceWithJingle).toHaveBeenCalledWith(resourceManager, 10, 20, 2.5);
+    expect(helpers.createStationVoice).toHaveBeenCalledWith(resourceManager, 10, 20);
     expect(helpers.createStoryWithAudio).toHaveBeenCalledWith(
       resourceManager,
       expect.objectContaining({

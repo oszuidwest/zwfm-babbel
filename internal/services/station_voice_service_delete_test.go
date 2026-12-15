@@ -3,21 +3,60 @@ package services
 import (
 	"context"
 	"errors"
-	"io/fs"
-	"os"
-	"slices"
 	"testing"
-	"testing/fstest"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
+	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 )
 
-func newDeleteTestService(t *testing.T, row models.StationVoice) (*StationVoiceService, *jingleAudioRepository, *jingleTxManager) {
+// fakeStationVoiceRepository holds one station-voice row, which only
+// queries inside the transaction can lock and delete. A zero row is missing.
+type fakeStationVoiceRepository struct {
+	stationVoiceRepository
+	row     models.StationVoice
+	deleted bool
+}
+
+func (r *fakeStationVoiceRepository) GetForUpdate(ctx context.Context, id int64) (*models.StationVoice, error) {
+	if ctx.Value(fakeTxKey{}) == nil {
+		return nil, errors.New("GetForUpdate ran outside the transaction")
+	}
+	if r.row.ID != id {
+		return nil, repository.ErrNotFound
+	}
+	row := r.row
+	return &row, nil
+}
+
+func (r *fakeStationVoiceRepository) Delete(ctx context.Context, _ int64) error {
+	if ctx.Value(fakeTxKey{}) == nil {
+		return errors.New("Delete ran outside the transaction")
+	}
+	r.deleted = true
+	return nil
+}
+
+type fakeTxKey struct{}
+
+// fakeTxManager marks the transaction context. A non-nil err fails the
+// commit after fn succeeds.
+type fakeTxManager struct {
+	err error
+}
+
+func (m *fakeTxManager) WithTransaction(ctx context.Context, fn func(context.Context) error) error {
+	if err := fn(context.WithValue(ctx, fakeTxKey{}, true)); err != nil {
+		return err
+	}
+	return m.err
+}
+
+func newDeleteTestService(t *testing.T, row models.StationVoice) (*StationVoiceService, *fakeStationVoiceRepository, *fakeTxManager) {
 	t.Helper()
-	repo := &jingleAudioRepository{row: row}
-	txManager := &jingleTxManager{}
+	repo := &fakeStationVoiceRepository{row: row}
+	txManager := &fakeTxManager{}
 	return &StationVoiceService{
 		txManager:        txManager,
 		stationVoiceRepo: repo,
@@ -30,36 +69,6 @@ func newDeleteTestService(t *testing.T, row models.StationVoice) (*StationVoiceS
 type noAssets struct{}
 
 func (noAssets) Files(context.Context, models.AssetScope, int64) ([]string, error) { return nil, nil }
-
-// A failed upload commit can leave canonical audio that the row never recorded,
-// so Delete removes every file of the pair. A file that cannot be removed, here
-// a non-empty directory, rolls the delete back until a file is removed.
-func TestStationVoiceService_DeleteRemovesUnrecordedFiles(t *testing.T) {
-	t.Parallel()
-	jingle, intro := models.PartJingle.Filename(1, 2), models.PartIntro.Filename(1, 2)
-	outro, other := models.PartOutro.Filename(1, 2), models.PartJingle.Filename(4, 2)
-	for stuck, want := range map[string][]string{
-		jingle: {intro, jingle, outro, other},
-		intro:  {intro, other},
-	} {
-		service, repo, tx := newDeleteTestService(t, models.StationVoice{ID: 3, StationID: 1, VoiceID: 2})
-		dir := service.config.Audio.ProcessedPath
-		files := fstest.MapFS{jingle: {}, intro: {}, outro: {}, other: {}, stuck + "/keep": {}}
-		delete(files, stuck)
-		if err := os.CopyFS(dir, files); err != nil {
-			t.Fatal(err)
-		}
-		wantRollback := stuck == jingle
-		err := service.Delete(t.Context(), 3)
-		if !repo.deleted || tx.rolledBack != wantRollback || (err != nil) != wantRollback {
-			t.Fatalf("stuck %s: Delete = %v, delete called = %v, rollback = %v; want rollback %v",
-				stuck, err, repo.deleted, tx.rolledBack, wantRollback)
-		}
-		if got, err := fs.Glob(os.DirFS(dir), "*"); err != nil || !slices.Equal(got, want) {
-			t.Fatalf("stuck %s: files = %v, %v; want %v", stuck, got, err, want)
-		}
-	}
-}
 
 func TestStationVoiceService_DeleteMissingRowIsNotFound(t *testing.T) {
 	t.Parallel()

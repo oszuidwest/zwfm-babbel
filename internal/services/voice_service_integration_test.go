@@ -18,7 +18,7 @@ import (
 // delete fail, instead of losing its reference or disappearing with the parent.
 func TestDeleteRefusesDependentAddedAfterCheck(t *testing.T) {
 	addStationVoice := func(db *gorm.DB, stationID, voiceID int64) error {
-		return db.Create(&models.StationVoice{StationID: stationID, VoiceID: voiceID, MixPoint: 1}).Error
+		return db.Create(&models.StationVoice{StationID: stationID, VoiceID: voiceID}).Error
 	}
 	tests := []struct {
 		name  string

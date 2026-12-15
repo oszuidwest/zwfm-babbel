@@ -163,7 +163,7 @@ func copyRecording(cfg *config.Config, rec recording) (*voiceAsset, error) {
 	// The name follows from the recording, so a retry after a copy whose row
 	// was never written overwrites that copy.
 	a.file = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "station_voice %d %s", rec.stationVoiceID, rec.slot)))[:32] + ".wav"
-	if err := copyFile(rec.path, assetPath(cfg, a.file)); err != nil {
+	if err := copyFile(rec.path, utils.AssetPath(cfg, a.file)); err != nil {
 		return nil, fmt.Errorf("copy %s: %w", rec.path, err)
 	}
 	return a, nil
@@ -172,7 +172,7 @@ func copyRecording(cfg *config.Config, rec recording) (*voiceAsset, error) {
 // verifyAsset checks that a's file is a readable WAV of the length its row
 // records and that its cues fall inside it.
 func verifyAsset(cfg *config.Config, a *voiceAsset) error {
-	length, err := audio.WAVDuration(assetPath(cfg, a.file))
+	length, err := audio.WAVDuration(utils.AssetPath(cfg, a.file))
 	if err != nil {
 		return fmt.Errorf("verify asset file: %w", err)
 	}
@@ -185,12 +185,6 @@ func verifyAsset(cfg *config.Config, a *voiceAsset) error {
 		}
 	}
 	return nil
-}
-
-// assetPath returns where an asset file lives: in assets beside the processed
-// audio directory.
-func assetPath(cfg *config.Config, file string) string {
-	return filepath.Join(filepath.Dir(filepath.Clean(cfg.Audio.ProcessedPath)), "assets", file)
 }
 
 // copyFile writes src to dst through a temporary file beside dst, so dst is

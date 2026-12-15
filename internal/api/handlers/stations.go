@@ -62,8 +62,7 @@ func (h *Handlers) CreateStation(c *gin.Context) {
 		return
 	}
 
-	station, err := h.stationSvc.Create(c.Request.Context(), req.Name, *req.MaxStoriesPerBlock,
-		resolvePauseSeconds(req.PauseSeconds), req.Format)
+	station, err := h.stationSvc.Create(c.Request.Context(), req.Name, resolvePauseSeconds(req.PauseSeconds), req.Format)
 	if err != nil {
 		handleServiceError(c, err, "Station")
 		return
@@ -86,9 +85,8 @@ func (h *Handlers) UpdateStation(c *gin.Context) {
 
 	pauseSeconds := resolvePauseSeconds(req.PauseSeconds)
 	updateReq := &services.UpdateStationRequest{
-		Name:               &req.Name,
-		MaxStoriesPerBlock: req.MaxStoriesPerBlock,
-		PauseSeconds:       &pauseSeconds,
+		Name:         &req.Name,
+		PauseSeconds: &pauseSeconds,
 	}
 
 	updated, err := h.stationSvc.Update(c.Request.Context(), id, updateReq)

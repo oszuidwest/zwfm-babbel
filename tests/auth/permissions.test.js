@@ -108,7 +108,6 @@ describe('Permissions', () => {
     test('when editor creates station, then succeeds', async () => {
       const stationData = {
         name: `Editor Test Station ${Date.now()}`,
-        max_stories_per_block: 5,
         pause_seconds: 2.0
       };
 
@@ -189,7 +188,6 @@ describe('Permissions', () => {
     test.each([
       ['when viewer creates station, then forbidden', 'POST', '/stations', () => ({
         name: `ViewerStation_${Date.now()}`,
-        max_stories_per_block: 5,
         pause_seconds: 2.0
       })],
       ['when viewer creates voice, then forbidden', 'POST', '/voices', () => ({

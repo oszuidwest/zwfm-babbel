@@ -142,7 +142,7 @@ Resources with full generator coverage: stations, voices, users, station-voices.
 | lockout | Manual login-lockout coverage |
 | stations | Generated CRUD, query, and validation plus business rules |
 | voices | Generated CRUD, query, and validation plus business rules |
-| station-voices | Generated CRUD, query, and validation plus jingle behavior |
+| station-voices | Generated CRUD, query, and validation plus pair changes |
 | stories | Generated query coverage plus manual scheduling, audio, metadata, and status behavior |
 | tts | Manual TTS validation chain |
 | settings | Manual TTS settings singleton, pronunciation rules, validation, and RBAC coverage |
@@ -160,7 +160,7 @@ Resources with full generator coverage: stations, voices, users, station-voices.
 - Role-based access control (admin, editor, viewer)
 - CRUD operations for all resources
 - Modern query parameters (search, sort, filter, pagination, field selection)
-- File uploads (stories, jingles) and audio processing
+- File uploads (stories) and audio processing
 - Text-to-speech generation via ElevenLabs
 - TTS settings and pronunciation-rule management
 - Bulletin generation and caching

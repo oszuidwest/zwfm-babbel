@@ -12,9 +12,8 @@ import (
 // StationUpdate contains optional fields for updating a station.
 // Nil pointer fields are not updated.
 type StationUpdate struct {
-	Name               *string  `gorm:"column:name"`
-	MaxStoriesPerBlock *int     `gorm:"column:max_stories_per_block"`
-	PauseSeconds       *float64 `gorm:"column:pause_seconds"`
+	Name         *string  `gorm:"column:name"`
+	PauseSeconds *float64 `gorm:"column:pause_seconds"`
 }
 
 // StationRepository provides station data access using GORM.
@@ -32,13 +31,12 @@ func NewStationRepository(db *gorm.DB) *StationRepository {
 // Create inserts a new station and returns the created record. A station
 // created with a format starts at format revision 1.
 func (r *StationRepository) Create(
-	ctx context.Context, name string, maxStories int, pauseSeconds float64, format *models.Format,
+	ctx context.Context, name string, pauseSeconds float64, format *models.Format,
 ) (*models.Station, error) {
 	station := &models.Station{
-		Name:               name,
-		MaxStoriesPerBlock: maxStories,
-		PauseSeconds:       pauseSeconds,
-		Format:             format,
+		Name:         name,
+		PauseSeconds: pauseSeconds,
+		Format:       format,
 	}
 	if format != nil {
 		station.FormatRevision = 1
@@ -132,12 +130,11 @@ func (r *StationRepository) Update(ctx context.Context, id int64, u *StationUpda
 }
 
 var stationFieldMapping = FieldMapping{
-	"id":                    {Column: "id", Type: filterInteger},
-	"name":                  {Column: "name", Type: filterString},
-	"max_stories_per_block": {Column: "max_stories_per_block", Type: filterInteger},
-	"pause_seconds":         {Column: "pause_seconds", Type: filterNumber},
-	"created_at":            {Column: "created_at", Type: filterDateTime},
-	"updated_at":            {Column: "updated_at", Type: filterDateTime},
+	"id":            {Column: "id", Type: filterInteger},
+	"name":          {Column: "name", Type: filterString},
+	"pause_seconds": {Column: "pause_seconds", Type: filterNumber},
+	"created_at":    {Column: "created_at", Type: filterDateTime},
+	"updated_at":    {Column: "updated_at", Type: filterDateTime},
 }
 
 var stationSearchFields = []string{"name"}

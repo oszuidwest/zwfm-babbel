@@ -57,7 +57,7 @@ func TestStationService_SetFormat(t *testing.T) {
 func TestStationService_CreateWithFormat(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := NewStationService(nil, repository.NewStationRepository(db), nil, nil)
-	created, err := service.Create(t.Context(), t.Name(), 4, 1,
+	created, err := service.Create(t.Context(), t.Name(), 1,
 		&models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}}})
 	if err != nil {
 		t.Fatal(err)

@@ -109,7 +109,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 	if err := os.MkdirAll(cfg.Audio.ProcessedPath, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := migrate(t.Context(), conn, migrations, nil, false, testLockWait); err != nil {
+	if _, err := migrate(t.Context(), conn, migrations[:4], nil, false, testLockWait); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,9 +138,9 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeWAV(t, assetPath(cfg, annaJingle.file)+".tmp", 1)
+	writeWAV(t, utils.AssetPath(cfg, annaJingle.file)+".tmp", 1)
 
-	steps := append(slices.Clone(migrations), dropOldStationVoiceColumns,
+	steps := append(slices.Clone(migrations),
 		migration{6, []string{"ALTER TABLE stations ADD COLUMN after_the_gate INT NULL"}})
 	gates := map[int]gate{5: func(ctx context.Context, conn *sql.Conn) (bool, error) {
 		return importStationVoiceAudio(ctx, conn, cfg)
@@ -177,7 +177,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 
 	start(false, "Cees jingle", "Dirk jingle")
 	// The import overwrote the copy of the stopped run with Anna's own jingle.
-	copied, _ := os.ReadFile(assetPath(cfg, annaJingle.file))
+	copied, _ := os.ReadFile(utils.AssetPath(cfg, annaJingle.file))
 	if source, _ := os.ReadFile(path(1, models.PartJingle)); !bytes.Equal(copied, source) {
 		t.Error("Anna's jingle asset is not a copy of her jingle")
 	}
@@ -190,7 +190,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 		if err := conn.QueryRowContext(t.Context(), "SELECT file FROM station_voice_assets WHERE station_voice_id = ? AND slot = ?", voiceID, slot).Scan(&file); err != nil {
 			t.Fatal(err)
 		}
-		return assetPath(cfg, file)
+		return utils.AssetPath(cfg, file)
 	}
 	writeWAV(t, path(3, models.PartJingle), 6)
 	mustExec(t, conn, "UPDATE station_voices SET mix_point = 2 WHERE id = 4")

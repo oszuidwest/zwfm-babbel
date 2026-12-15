@@ -75,13 +75,12 @@ var migrations = []migration{
 		`ALTER TABLE stations ADD COLUMN format JSON NULL, ADD COLUMN format_revision INT NOT NULL DEFAULT 0`,
 		`ALTER TABLE bulletins ADD COLUMN format_revision INT NULL`,
 	}},
+	dropOldStationVoiceColumns,
 }
 
 // dropOldStationVoiceColumns is migration 5. It drops the columns that held
 // the station-voice audio and the story count, and waits until
-// importStationVoiceAudio has imported and verified every recording. It is
-// not in migrations yet: generation and the station-voice API still read
-// these columns. Append it after migration 4 once nothing reads them.
+// importStationVoiceAudio has imported and verified every recording.
 var dropOldStationVoiceColumns = migration{5, []string{
 	`ALTER TABLE station_voices
     DROP COLUMN audio_file,
