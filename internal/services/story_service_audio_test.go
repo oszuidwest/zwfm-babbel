@@ -93,71 +93,34 @@ func TestStoryService_RejectsSilenceAndKeepsExistingAudio(t *testing.T) {
 	}
 }
 
-func TestUploadsRejectUndecodableAudioAndKeepExistingFiles(t *testing.T) {
+func TestStoryService_RejectsUndecodableUploadAndKeepsExistingAudio(t *testing.T) {
 	t.Parallel()
-	ffmpegPath, ffprobePath := requireAudioTools(t)
-	inputs := undecodableUploadFixtures(t, ffmpegPath)
-	story := storyForTTSTest("News bulletin")
-
-	for i, inputPath := range inputs {
-		t.Run(fmt.Sprintf("audio/%d", i), func(t *testing.T) {
-			t.Parallel()
-			cfg := &config.Config{Audio: config.AudioConfig{
-				FFmpegPath: ffmpegPath, FFprobePath: ffprobePath, ProcessedPath: t.TempDir(),
-			}}
-			finalPath := utils.StoryPath(cfg, story.ID)
-			existing := []byte("existing audio must stay intact")
-			if err := os.WriteFile(finalPath, existing, 0600); err != nil {
-				t.Fatal(err)
-			}
-
-			// Nil repositories make an unexpected database write panic.
-			service := newGenerateTTSTestService(story, &models.TTSSettings{}, nil, nil)
-			service.config = cfg
-			service.audioSvc = audio.NewService(cfg)
-			err := service.ProcessAudio(t.Context(), story.ID, inputPath, nil, nil)
-			invalid, ok := errors.AsType[*apperrors.ValidationError](err)
-			if !ok || len(invalid.Errors) != 1 || invalid.Errors[0].Field != "audio" ||
-				invalid.Errors[0].Code != apperrors.CodeUndecodable {
-				t.Fatalf("error = %v, want an audio field error with code %s", err, apperrors.CodeUndecodable)
-			}
-			// The handler logs the cause's message.
-			if !errors.Is(err, audio.ErrUndecodable) || !strings.Contains(invalid.Unwrap().Error(), audio.ErrUndecodable.Error()) {
-				t.Fatalf("cause = %v, want the audio.ErrUndecodable message", invalid.Unwrap())
-			}
-			// #nosec G304 - canonical path inside t.TempDir
-			if got, err := os.ReadFile(finalPath); err != nil || !bytes.Equal(got, existing) {
-				t.Fatalf("existing file = %q, %v; want %q", got, err, existing)
-			}
-		})
-	}
-}
-
-// undecodableUploadFixtures supplies non-audio bytes, an unknown-codec WAV
-// and a valid WAV header with no samples.
-func undecodableUploadFixtures(t *testing.T, ffmpegPath string) []string {
-	t.Helper()
-	text := filepath.Join(t.TempDir(), "not-audio.mp3")
-	if err := os.WriteFile(text, []byte("this is not audio\n"), 0600); err != nil {
+	service := newPublishAudioTestService(t)
+	inputPath := filepath.Join(t.TempDir(), "not-audio.mp3")
+	if err := os.WriteFile(inputPath, []byte("this is not audio\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	unknownCodec := lavfiFixture(t, ffmpegPath, "sine=frequency=440:duration=1")
-	// #nosec G304 - generated fixture inside t.TempDir.
-	data, err := os.ReadFile(unknownCodec)
-	if err != nil {
+	const storyID = 99
+	finalPath := utils.StoryPath(service.config, storyID)
+	existing := []byte("existing audio must stay intact")
+	if err := os.WriteFile(finalPath, existing, 0600); err != nil {
 		t.Fatal(err)
 	}
-	fmtOffset := bytes.Index(data, []byte("fmt ")) + 8
-	if fmtOffset < 8 || fmtOffset+2 > len(data) {
-		t.Fatal("generated WAV has no fmt chunk")
+
+	err := service.ProcessAudio(t.Context(), storyID, inputPath, nil, nil)
+	invalid, ok := errors.AsType[*apperrors.ValidationError](err)
+	if !ok || len(invalid.Errors) != 1 || invalid.Errors[0].Field != "audio" ||
+		invalid.Errors[0].Code != apperrors.CodeUndecodable {
+		t.Fatalf("error = %v, want an audio field error with code %s", err, apperrors.CodeUndecodable)
 	}
-	data[fmtOffset], data[fmtOffset+1] = 0x34, 0x12
-	// #nosec G703 - lavfiFixture returns input.wav inside a test-owned TempDir.
-	if err := os.WriteFile(unknownCodec, data, 0600); err != nil {
-		t.Fatal(err)
+	// The handler logs the cause's message.
+	if !errors.Is(err, audio.ErrUndecodable) || !strings.Contains(invalid.Unwrap().Error(), audio.ErrUndecodable.Error()) {
+		t.Fatalf("cause = %v, want the audio.ErrUndecodable message", invalid.Unwrap())
 	}
-	empty := lavfiFixture(t, ffmpegPath, "anullsrc=r=48000:cl=mono:d=0")
-	return []string{text, unknownCodec, empty}
+	// #nosec G304 - canonical path inside t.TempDir
+	if got, err := os.ReadFile(finalPath); err != nil || !bytes.Equal(got, existing) {
+		t.Fatalf("existing file = %q, %v; want %q", got, err, existing)
+	}
 }
 
 func requireAudioTools(t *testing.T) (string, string) {

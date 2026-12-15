@@ -84,19 +84,10 @@ func TestConversionTimeoutStopsHungFFmpeg(t *testing.T) {
 	}
 	svc := NewService(&config.Config{Audio: config.AudioConfig{FFmpegPath: ffmpeg, FFprobePath: ffprobe}})
 
-	for name, convert := range map[string]func() error{
-		"story": func() error {
-			_, err := svc.ConvertStoryToWAV(t.Context(), "input", "output")
-			return err
-		},
-		"sound": func() error {
-			_, err := svc.ConvertSoundToWAV(t.Context(), "input", "output")
-			return err
-		},
-	} {
+	for name, convert := range conversions(svc) {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
-			err := convert()
+			_, err := convert(t.Context(), "input", "output")
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("error = %v, want context.DeadlineExceeded", err)
 			}

@@ -389,17 +389,11 @@ func assertRejectedAsSilent(t *testing.T, svc *Service, inputPath string) {
 	}
 }
 
-// conversions adapts the story and jingle conversions to one signature.
-func conversions(svc *Service) map[string]func(ctx context.Context, inputPath, outputPath string) error {
-	return map[string]func(ctx context.Context, inputPath, outputPath string) error{
-		"story": func(ctx context.Context, inputPath, outputPath string) error {
-			_, err := svc.ConvertStoryToWAV(ctx, inputPath, outputPath)
-			return err
-		},
-		"sound": func(ctx context.Context, inputPath, outputPath string) error {
-			_, err := svc.ConvertSoundToWAV(ctx, inputPath, outputPath)
-			return err
-		},
+// conversions lists both audio conversions for their shared tests.
+func conversions(svc *Service) map[string]func(context.Context, string, string) (float64, error) {
+	return map[string]func(context.Context, string, string) (float64, error){
+		"story": svc.ConvertStoryToWAV,
+		"sound": svc.ConvertSoundToWAV,
 	}
 }
 
@@ -456,7 +450,7 @@ func TestService_ConvertRejectsUndecodableInput(t *testing.T) {
 		for _, input := range append([]string{text, imageUpload}, inputs...) {
 			t.Run(kind+" "+filepath.Base(input), func(t *testing.T) {
 				outputPath := filepath.Join(t.TempDir(), "output.wav")
-				if err := convert(t.Context(), input, outputPath); !errors.Is(err, ErrUndecodable) {
+				if _, err := convert(t.Context(), input, outputPath); !errors.Is(err, ErrUndecodable) {
 					t.Fatalf("error = %v, want ErrUndecodable", err)
 				}
 				if input == corrupt {
@@ -502,7 +496,7 @@ func TestService_ConvertAcceptsSupportedFormatsAndShortJingles(t *testing.T) {
 			runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=1", "-y", input)
 			for kind, convert := range conversions(svc) {
 				t.Run(kind, func(t *testing.T) {
-					if err := convert(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
+					if _, err := convert(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
 						t.Fatal(err)
 					}
 				})
@@ -532,7 +526,7 @@ func TestService_ConvertAcceptsAudioWithSideData(t *testing.T) {
 
 	for kind, convert := range conversions(svc) {
 		t.Run(kind, func(t *testing.T) {
-			if err := convert(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
+			if _, err := convert(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {
 				t.Fatalf("error = %v, want nil", err)
 			}
 		})
@@ -606,7 +600,7 @@ func TestService_ConvertProcessingFailureIsNotUndecodable(t *testing.T) {
 				if outputPath == "" {
 					outputPath = filepath.Join(t.TempDir(), "output.wav")
 				}
-				err := convert(tt.ctx, tt.inputPath, outputPath)
+				_, err := convert(tt.ctx, tt.inputPath, outputPath)
 				if err == nil || errors.Is(err, ErrUndecodable) {
 					t.Fatalf("error = %v, want a processing failure", err)
 				}

@@ -32,17 +32,17 @@ const createLedger = `CREATE TABLE IF NOT EXISTS schema_migrations (
 
 // Migrate brings the database schema up to the version this Babbel has.
 func Migrate(ctx context.Context, cfg *config.Config) error {
-	_, err := runMigrations(ctx, cfg, false)
+	_, err := runMigrations(ctx, cfg, migrations, false)
 	return err
 }
 
 // CheckMigrations reports what Migrate would do, without changing the
 // database. It fails where Migrate would refuse to start.
 func CheckMigrations(ctx context.Context, cfg *config.Config) ([]string, error) {
-	return runMigrations(ctx, cfg, true)
+	return runMigrations(ctx, cfg, migrations, true)
 }
 
-func runMigrations(ctx context.Context, cfg *config.Config, planOnly bool) ([]string, error) {
+func runMigrations(ctx context.Context, cfg *config.Config, steps []migration, planOnly bool) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, cfg.Database.MigrationTimeout)
 	defer cancel()
 
@@ -69,7 +69,7 @@ func runMigrations(ctx context.Context, cfg *config.Config, planOnly bool) ([]st
 		gates := map[int]gate{dropOldStationVoiceColumns.version: func(ctx context.Context, conn *sql.Conn) (bool, error) {
 			return importStationVoiceAudio(ctx, conn, cfg)
 		}}
-		return migrate(ctx, conn, migrations, gates, planOnly, migrationLockWait)
+		return migrate(ctx, conn, steps, gates, planOnly, migrationLockWait)
 	}()
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, fmt.Errorf("the migrations did not finish within %s: %w", cfg.Database.MigrationTimeout, err)

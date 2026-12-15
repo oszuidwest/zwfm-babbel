@@ -345,8 +345,8 @@ Everything else only goes to the log, for example a missing story audio file, a 
 Babbel writes one JSON line to `audio/alerts.jsonl` when a condition becomes active and one when it recovers. The file is in the audio volume, so it stays when the container is replaced.
 
 ```json
-{"ts":"2026-12-14T09:12:00Z","type":"alert","key":"bulletin:station:2","summary":"No stories available for station 2"}
-{"ts":"2026-12-14T09:40:31Z","type":"resolved","key":"bulletin:station:2","summary":"Bulletins recovered for station 2"}
+{"ts":"2026-12-14T09:12:00Z","type":"alert","key":"bulletin_shortage:2","summary":"Too few stories for station 2: 0 playable stories for 3 story blocks"}
+{"ts":"2026-12-14T09:40:31Z","type":"resolved","key":"bulletin_shortage:2","summary":"Enough stories for station 2"}
 ```
 
 The file records transitions even when e-mail is disabled. A repeated alert e-mail for a condition that is still active adds no line. At 10 MB the file moves to `alerts.jsonl.1`, which replaces the previous one. The process log also records each transition, at error level for an alert and at info level for a recovery.
@@ -381,7 +381,7 @@ Every minute Babbel sends one JSON snapshot to the trapper item `babbel.status`.
 ```json
 {
   "stations": [{"id": 1, "name": "Radio One", "eligible": 4, "last_bulletin_age": 1800}],
-  "alerts": [{"key": "bulletin:station:2", "summary": "No stories available for station 2"}]
+  "alerts": [{"key": "bulletin_shortage:2", "summary": "Too few stories for station 2: 0 playable stories for 3 story blocks"}]
 }
 ```
 

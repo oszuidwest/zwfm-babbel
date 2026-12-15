@@ -4,7 +4,6 @@ package database
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -118,11 +117,8 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsImported(t *
 	// Babbel 1.x leaves files of parts it no longer records.
 	writeWAV(t, path(2, "intro"), 1)
 
-	steps := append(slices.Clone(migrations),
+	steps := append(slices.Clone(migrations[:5]),
 		migration{6, []string{"ALTER TABLE stations ADD COLUMN after_the_gate INT NULL"}})
-	gates := map[int]gate{5: func(ctx context.Context, conn *sql.Conn) (bool, error) {
-		return importStationVoiceAudio(ctx, conn, cfg)
-	}}
 	logs := testutil.CaptureLogs(t, slog.LevelError)
 	want := map[string]string{
 		"Anna jingle": "sound 10 mix=2.5 loop=2.5-10 fade=1.5",
@@ -136,7 +132,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsImported(t *
 	// assets.
 	start := func(wantApplied bool, wantNotImported ...string) {
 		t.Helper()
-		if _, err := migrate(t.Context(), conn, steps, gates, false, testLockWait); err != nil {
+		if _, err := runMigrations(t.Context(), cfg, steps, false); err != nil {
 			t.Fatal(err)
 		}
 		if got := recorded(t, conn); slices.Contains(got, 5) != wantApplied || slices.Contains(got, 6) != wantApplied {
