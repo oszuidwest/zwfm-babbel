@@ -82,7 +82,7 @@ func (s *BulletinCleanupService) cleanup(ctx context.Context) error {
 
 	jobsDeleted, jobsErr := s.jobs.DeleteTerminalBefore(ctx, cutoff)
 	if jobsErr != nil {
-		logger.Error("Failed to prune bulletin job records", "error", jobsErr)
+		jobsErr = fmt.Errorf("prune bulletin job records: %w", jobsErr)
 	}
 
 	if stats.count > 0 || orphansRemoved > 0 || jobsDeleted > 0 {
@@ -177,8 +177,7 @@ func (s *BulletinCleanupService) cleanOrphanedFiles(ctx context.Context) (int, i
 
 	knownFiles, err := s.repo.GetAllAudioFiles(ctx)
 	if err != nil {
-		logger.Error("Failed to query audio files from database", "error", err)
-		return 0, 0, err
+		return 0, 0, fmt.Errorf("query recorded bulletin audio files: %w", err)
 	}
 
 	knownSet := make(map[string]struct{}, len(knownFiles))
