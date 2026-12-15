@@ -124,17 +124,15 @@ class TestHelpers {
   async createStation(resourceManager, name, pauseSeconds = 2.0, storyBlocks = 1) {
     const uniqueName = this.uniqueName(name);
 
-    const response = await this.api.apiCall('POST', '/stations', {
-      name: uniqueName,
-      pause_seconds: pauseSeconds,
-      format: {
-        version: 1,
-        elements: Array.from({ length: storyBlocks }, (_, i) => ({ id: `s${i + 1}`, type: 'story' }))
-      }
-    });
-
+    const response = await this.api.apiCall('POST', '/stations', { name: uniqueName, pause_seconds: pauseSeconds });
     const { id } = this.fixtureResponse(response, 'POST', '/stations');
     resourceManager.track('stations', id);
+
+    const format = await this.api.apiCall('PUT', `/stations/${id}/format`, {
+      version: 1,
+      elements: Array.from({ length: storyBlocks }, (_, i) => ({ id: `s${i + 1}`, type: 'story' }))
+    });
+    this.fixtureResponse(format, 'PUT', `/stations/${id}/format`, 200, false);
     return { id, name: uniqueName };
   }
 

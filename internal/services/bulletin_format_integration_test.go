@@ -84,18 +84,16 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 		})}
 }
 
-// setStoryBlocks stores a format of n story blocks and returns its revision.
-func (f *formatFixture) setStoryBlocks(t *testing.T, n int) int {
+// setStoryBlocks stores a format of n story blocks.
+func (f *formatFixture) setStoryBlocks(t *testing.T, n int) {
 	t.Helper()
 	format := &models.Format{Version: 1}
 	for i := range n {
 		format.Elements = append(format.Elements, models.FormatElement{ID: fmt.Sprintf("s%d", i+1), Type: models.ElementStory})
 	}
-	revision, err := f.stations.SetFormat(t.Context(), f.station.ID, format)
-	if err != nil {
+	if err := f.stations.SetFormat(t.Context(), f.station.ID, format); err != nil {
 		t.Fatal(err)
 	}
-	return revision
 }
 
 func (f *formatFixture) bulletinCount(t *testing.T) int64 {
@@ -124,8 +122,8 @@ func (f *formatFixture) alertKeys() []string {
 }
 
 // Generation needs a format and one playable story per story block; a
-// refusal stores nothing and raises its own alert, a stored bulletin keeps
-// the format revision and resolves both alerts.
+// refusal stores nothing and raises its own alert, a stored bulletin
+// resolves both alerts.
 func TestBulletinService_FormatAndShortage(t *testing.T) {
 	f := newFormatFixture(t, 2)
 	id := f.station.ID
@@ -139,9 +137,7 @@ func TestBulletinService_FormatAndShortage(t *testing.T) {
 		t.Fatalf("alerts = %v, want %s", f.alertKeys(), formatKey)
 	}
 
-	if revision := f.setStoryBlocks(t, 3); revision != 1 {
-		t.Fatalf("first revision = %d, want 1", revision)
-	}
+	f.setStoryBlocks(t, 3)
 	_, err = f.service.Create(t.Context(), id)
 	assertShortage(t, err, apperrors.CodeBulletinInsufficientStories, "2 playable stories for 3 story blocks")
 	if keys := f.alertKeys(); keys[len(keys)-1] != shortageKey || !strings.HasPrefix(f.alerts.events[len(keys)-1].Details, "2 playable stories for 3 story blocks") {
@@ -151,13 +147,13 @@ func TestBulletinService_FormatAndShortage(t *testing.T) {
 		t.Fatalf("bulletins = %d after refusals, want 0", n)
 	}
 
-	revision := f.setStoryBlocks(t, 2)
+	f.setStoryBlocks(t, 2)
 	created, err := f.service.Create(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.FormatRevision == nil || *created.FormatRevision != revision || created.StoryCount != 2 {
-		t.Fatalf("bulletin = %+v, want format revision %d and 2 stories", created, revision)
+	if created.StoryCount != 2 {
+		t.Fatalf("bulletin = %+v, want 2 stories", created)
 	}
 	if !slices.Contains(f.alerts.resolved, formatKey) || !slices.Contains(f.alerts.resolved, shortageKey) {
 		t.Fatalf("resolved = %v, want %s and %s", f.alerts.resolved, formatKey, shortageKey)
@@ -245,7 +241,7 @@ func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 		{ID: "closer", Type: models.ElementSound, Scope: models.AssetScopeStation, Slot: "opener"},
 	}, Bed: &models.FormatBed{Scope: models.AssetScopeStationVoice, Slot: "jingle", First: "intro", Last: "outro",
 		LeadIn: models.LeadIn{Cue: "mix_point"}, End: models.BedEndFade, FadeSeconds: new(1.0)}}
-	if _, err := f.stations.SetFormat(t.Context(), id, format); err != nil {
+	if err := f.stations.SetFormat(t.Context(), id, format); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.db.Model(&models.Station{}).Where("id = ?", id).Update("pause_seconds", 0.5).Error; err != nil {
@@ -284,9 +280,10 @@ func (f *formatFixture) assertConfigConflict(t *testing.T, err error, code, deta
 	}
 }
 
-// A backtime bed whose head and ending outlast its window is
-// bulletin.invalid_backtime with the bulletin alert.
-func TestBulletinService_ImpossibleBacktime(t *testing.T) {
+// A format that does not fit its audio, such as a backtime bed whose head and
+// ending outlast its window, is bulletin.invalid_timing with the bulletin
+// alert.
+func TestBulletinService_ImpossibleTiming(t *testing.T) {
 	f := newFormatFixture(t, 1)
 	id := f.station.ID
 	f.saveAsset(t, models.AssetScopeStation, id,
@@ -294,10 +291,10 @@ func TestBulletinService_ImpossibleBacktime(t *testing.T) {
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}},
 		Bed: &models.FormatBed{Scope: models.AssetScopeStation, Slot: "bed", First: "s1", Last: "s1",
 			LeadIn: models.LeadIn{Seconds: new(0.0)}, End: models.BedEndBacktime}}
-	if _, err := f.stations.SetFormat(t.Context(), id, format); err != nil {
+	if err := f.stations.SetFormat(t.Context(), id, format); err != nil {
 		t.Fatal(err)
 	}
 	_, err := f.service.Create(t.Context(), id)
-	f.assertConfigConflict(t, err, apperrors.CodeBulletinInvalidBacktime, fmt.Sprintf(
-		"The bed of station %d cannot backtime: the 1.000 s window cannot hold the 4.000 s head and the 2.000 s ending", id))
+	f.assertConfigConflict(t, err, apperrors.CodeBulletinInvalidTiming, fmt.Sprintf(
+		"The format of station %d does not fit its audio: the bed cannot backtime: the 1.000 s window cannot hold the 4.000 s head and the 2.000 s ending", id))
 }

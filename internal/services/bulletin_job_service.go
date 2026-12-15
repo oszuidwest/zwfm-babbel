@@ -239,7 +239,7 @@ func bulletinConflict(err error) *apperrors.ConflictError {
 	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
 	if ok && slices.Contains([]string{
 		apperrors.CodeBulletinNoFormat, apperrors.CodeBulletinNoStories, apperrors.CodeBulletinInsufficientStories,
-		apperrors.CodeBulletinMissingAsset, apperrors.CodeBulletinInvalidBacktime,
+		apperrors.CodeBulletinMissingAsset, apperrors.CodeBulletinInvalidTiming,
 	}, conflict.Code) {
 		return conflict
 	}

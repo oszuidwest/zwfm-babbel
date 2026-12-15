@@ -171,12 +171,11 @@ func (s *BulletinService) build(
 	}
 
 	return s.saveBulletinToDatabase(ctx, saveBulletinParams{
-		StationID:      stationID,
-		BulletinPath:   bulletinPath,
-		Duration:       totalDuration,
-		FileSize:       fileSize,
-		Stories:        stories,
-		FormatRevision: station.FormatRevision,
+		StationID:    stationID,
+		BulletinPath: bulletinPath,
+		Duration:     totalDuration,
+		FileSize:     fileSize,
+		Stories:      stories,
 	}, finalize)
 }
 
@@ -264,8 +263,8 @@ func (s *BulletinService) generateBulletinAudio(
 	}()
 
 	duration, err := s.audioSvc.CreateBulletin(ctx, plan, temporaryPath)
-	if backtime, ok := errors.AsType[*audio.BacktimeError](err); ok {
-		return "", 0, apperrors.InvalidBacktime(fmt.Sprintf("The bed of station %d cannot backtime: %s", stationID, backtime.Reason))
+	if timing, ok := errors.AsType[*audio.TimingError](err); ok {
+		return "", 0, apperrors.InvalidTiming(fmt.Sprintf("The format of station %d does not fit its audio: %s", stationID, timing.Reason))
 	}
 	if err != nil {
 		return "", 0, apperrors.Audio("Bulletin", "generate", err)
@@ -278,12 +277,11 @@ func (s *BulletinService) generateBulletinAudio(
 }
 
 type saveBulletinParams struct {
-	StationID      int64
-	BulletinPath   string
-	Duration       float64
-	FileSize       int64
-	Stories        []repository.BulletinStoryData
-	FormatRevision int
+	StationID    int64
+	BulletinPath string
+	Duration     float64
+	FileSize     int64
+	Stories      []repository.BulletinStoryData
 }
 
 // saveBulletinToDatabase stores the bulletin and story links atomically.
@@ -312,13 +310,12 @@ func (s *BulletinService) saveBulletinToDatabase(
 	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
 		filename := filepath.Base(params.BulletinPath)
 		id, err := s.bulletinRepo.Create(txCtx, repository.CreateBulletinParams{
-			StationID:      params.StationID,
-			Filename:       filename,
-			AudioFile:      filename,
-			Duration:       params.Duration,
-			FileSize:       params.FileSize,
-			StoryCount:     len(params.Stories),
-			FormatRevision: params.FormatRevision,
+			StationID:  params.StationID,
+			Filename:   filename,
+			AudioFile:  filename,
+			Duration:   params.Duration,
+			FileSize:   params.FileSize,
+			StoryCount: len(params.Stories),
 		})
 		if err != nil {
 			return err
@@ -386,9 +383,9 @@ func (s *BulletinService) ReportUnservable(ctx context.Context, stationID, bulle
 
 // ReportOutcome reports how a request for a station's bulletin ended: a
 // stored or served bulletin resolves the station's bulletin alert, a database
-// or audio failure, a missing asset or an impossible backtime raises it. A
-// missing format or a shortage raises its own alert. A client error such as
-// an unknown station does neither.
+// or audio failure, a missing asset or a format that does not fit its audio
+// raises it. A missing format or a shortage raises its own alert. A client
+// error such as an unknown station does neither.
 func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, err error) {
 	if err == nil {
 		s.alerts.Resolve(ctx, bulletinAlertKey(stationID), fmt.Sprintf("Bulletins recovered for station %d", stationID),

@@ -313,8 +313,9 @@ paths:
         - If a required asset of the format is missing, an asset has the wrong kind, or the
           bed's lead-in needs a mix point its asset lacks: Returns 409 `bulletin.missing_asset`,
           with a detail that names the slot and its station or station-voice
-        - If the bed cannot backtime: Returns 409 `bulletin.invalid_backtime`, with a detail
-          that says why
+        - If the format does not fit its audio (a block before the start, a bed that ends
+          before it starts or cannot backtime, a bulletin over 3600 s): Returns 409
+          `bulletin.invalid_timing`, with a detail that says why
         - If a referenced resource disappears during generation: Returns 409 `bulletin.reference_missing`
 
         **Concurrency**: Only one bulletin can be generated per station at a time.
@@ -421,7 +422,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         '409':
-          description: The station has no format (`bulletin.no_format`), too few playable stories for its story blocks (`bulletin.no_stories`, `bulletin.insufficient_stories`), a required asset is missing or unusable (`bulletin.missing_asset`), the bed cannot backtime (`bulletin.invalid_backtime`), or a referenced resource disappeared during generation (`bulletin.reference_missing`)
+          description: The station has no format (`bulletin.no_format`), too few playable stories for its story blocks (`bulletin.no_stories`, `bulletin.insufficient_stories`), a required asset is missing or unusable (`bulletin.missing_asset`), the format does not fit its audio (`bulletin.invalid_timing`), or a referenced resource disappeared during generation (`bulletin.reference_missing`)
           content:
             application/problem+json:
               schema:
@@ -467,16 +468,16 @@ paths:
                     instance: "/public/stations/1/bulletin.wav"
                     code: "bulletin.missing_asset"
                     hint: "Upload the asset, or change the station's format"
-                invalid_backtime:
-                  summary: The bed cannot backtime
+                invalid_timing:
+                  summary: The format does not fit its audio
                   value:
-                    type: "https://babbel.api/problems/bulletin.invalid_backtime"
+                    type: "https://babbel.api/problems/bulletin.invalid_timing"
                     title: "Conflict"
                     status: 409
-                    detail: "The bed of station 1 cannot backtime: the 5.000 s window cannot hold the 4.000 s head and the 2.000 s ending"
+                    detail: "The format of station 1 does not fit its audio: the bed cannot backtime: the 5.000 s window cannot hold the 4.000 s head and the 2.000 s ending"
                     instance: "/public/stations/1/bulletin.wav"
-                    code: "bulletin.invalid_backtime"
-                    hint: "Fix the bed asset's loop cues, or change the station's format"
+                    code: "bulletin.invalid_timing"
+                    hint: "Change the station's format, or the bed asset's loop cues"
                 reference_missing:
                   summary: A resource disappeared during generation
                   value:
@@ -1000,16 +1001,16 @@ paths:
       operationId: getStationsIdFormat
       summary: Get the station's bulletin format
       description: |
-        Returns the station's bulletin format and its revision. The format is
-        null and the revision 0 until a format is set; a station without a
-        format makes no bulletins (`bulletin.no_format`).
+        Returns the station's bulletin format. The format is null until one
+        is set; a station without a format makes no bulletins
+        (`bulletin.no_format`).
       tags:
         - Stations
       parameters:
         - $ref: '#/components/parameters/id'
       responses:
         '200':
-          description: The format and its revision
+          description: The format
           content:
             application/json:
               schema:
@@ -1028,13 +1029,13 @@ paths:
       operationId: putStationsIdFormat
       summary: Replace the station's bulletin format
       description: |
-        Replaces the format whole and raises its revision by one. Besides the
-        document's own rules, every required `station` reference must name an
-        asset of the station, every required `station_voice` reference an
-        asset of each station-voice of the station, and any asset a reference
-        names must be of the kind it plays (`speech` for a voice block,
-        `sound` for a sound block and the bed). Errors name the field from
-        the request root, for example `elements[2].slot`.
+        Replaces the format whole. Besides the document's own rules, every
+        required `station` reference must name an asset of the station, every
+        required `station_voice` reference an asset of each station-voice of
+        the station, and any asset a reference names must be of the kind it
+        plays (`speech` for a voice block, `sound` for a sound block and the
+        bed). Errors name the field from the request root, for example
+        `elements[2].slot`.
       tags:
         - Stations
       parameters:
@@ -1047,7 +1048,7 @@ paths:
               $ref: '#/components/schemas/BulletinFormat'
       responses:
         '200':
-          description: The stored format and its new revision
+          description: The stored format
           content:
             application/json:
               schema:
@@ -2185,7 +2186,6 @@ paths:
                         duration_seconds: 185.4
                         file_size: 2965440
                         story_count: 4
-                        format_revision: null
                         created_at: "2024-01-20T14:05:00Z"
                       - id: 149
                         station_id: 1
@@ -2195,7 +2195,6 @@ paths:
                         duration_seconds: 178.2
                         file_size: 2845568
                         story_count: 3
-                        format_revision: null
                         created_at: "2024-01-20T14:02:00Z"
                     total: 2
                     limit: 20
@@ -2520,7 +2519,6 @@ paths:
                         duration_seconds: 185.4
                         file_size: 2965440
                         story_count: 4
-                        format_revision: null
                         created_at: "2024-01-20T14:05:00Z"
                       - id: 149
                         station_id: 1
@@ -2530,7 +2528,6 @@ paths:
                         duration_seconds: 178.2
                         file_size: 2845568
                         story_count: 3
-                        format_revision: null
                         created_at: "2024-01-20T14:02:00Z"
                     total: 2
                     limit: 20
@@ -2574,7 +2571,6 @@ paths:
                 duration_seconds: 185.4
                 file_size: 2965440
                 story_count: 4
-                format_revision: null
                 created_at: "2024-01-20T14:05:00Z"
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
@@ -2849,7 +2845,6 @@ paths:
                         duration_seconds: 185.4
                         file_size: 2965440
                         story_count: 4
-                        format_revision: null
                         created_at: "2024-01-20T14:05:00Z"
                       - id: 149
                         station_id: 1
@@ -2859,7 +2854,6 @@ paths:
                         duration_seconds: 178.2
                         file_size: 2845568
                         story_count: 3
-                        format_revision: null
                         created_at: "2024-01-20T14:02:00Z"
                     total: 2
                     limit: 20
@@ -4513,24 +4507,11 @@ components:
             Pause time in seconds between messages in bulletin. Omitting the
             field applies the default of 1 second; an explicit 0 disables the
             pause.
-        format:
-          oneOf:
-            - $ref: '#/components/schemas/BulletinFormat'
-            - type: 'null'
-          description: |
-            Optional bulletin format, validated as on PUT
-            /stations/{id}/format. A new station has no assets or
-            station-voices yet, so its `station` references can only be
-            optional. A format starts at revision 1.
 
     StationFormat:
       type: object
-      required: [revision, format]
+      required: [format]
       properties:
-        revision:
-          type: integer
-          minimum: 0
-          description: Counts the successful format writes; 0 before the first
         format:
           oneOf:
             - $ref: '#/components/schemas/BulletinFormat'
@@ -5226,7 +5207,6 @@ components:
         - duration_seconds
         - file_size
         - story_count
-        - format_revision
         - created_at
       properties:
         id:
@@ -5261,9 +5241,6 @@ components:
         story_count:
           type: integer
           description: Number of stories included in the bulletin
-        format_revision:
-          type: [integer, 'null']
-          description: Station format revision the bulletin was made with; null for bulletins made before formats
         file_purged_at:
           type: [string, 'null']
           format: date-time
@@ -5311,7 +5288,7 @@ components:
           description: |
             Stable failure code when status is failed: `bulletin.no_format`,
             `bulletin.no_stories`, `bulletin.insufficient_stories`,
-            `bulletin.missing_asset`, `bulletin.invalid_backtime`,
+            `bulletin.missing_asset`, `bulletin.invalid_timing`,
             `internal.timeout`, `audio.processing_failed`,
             `internal.retries_exhausted`, or `internal.generation_failed`
         error_detail:
@@ -5360,7 +5337,7 @@ components:
         - `bulletin.no_stories` - 409 no playable stories for the station's story blocks
         - `bulletin.insufficient_stories` - 409 fewer playable stories than story blocks
         - `bulletin.missing_asset` - 409 a required asset of the format is missing, an asset has the wrong kind, or the bed's lead-in needs a mix point its asset lacks
-        - `bulletin.invalid_backtime` - 409 the format's bed cannot backtime
+        - `bulletin.invalid_timing` - 409 the format does not fit its audio
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS.
           `story.no_voice` also applies to an audio upload.
@@ -5899,7 +5876,7 @@ components:
         - `bulletin.no_stories` - No playable stories for the station's story blocks
         - `bulletin.insufficient_stories` - Fewer playable stories than story blocks, for example "2 playable stories for 3 story blocks"
         - `bulletin.missing_asset` - A required asset of the format is missing, an asset has the wrong kind, or the bed's lead-in needs a mix point its asset lacks, for example "Required sound asset \"opener\" of station 1 is missing"
-        - `bulletin.invalid_backtime` - The format's bed cannot backtime; the detail says why
+        - `bulletin.invalid_timing` - The format does not fit its audio; the detail says why
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - The story or voice is not ready for TTS
         - `story.delete_event_mismatch` - A conditional restore named a delete audit event that is not the story's latest delete event

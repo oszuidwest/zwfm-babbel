@@ -54,15 +54,12 @@ func resolvePauseSeconds(pauseSeconds *float64) float64 {
 
 // CreateStation accepts a JSON station payload and persists a radio station.
 func (h *Handlers) CreateStation(c *gin.Context) {
-	var req struct {
-		utils.StationRequest
-		Format *models.Format `json:"format"`
-	}
+	var req utils.StationRequest
 	if !utils.BindJSON(c, &req) {
 		return
 	}
 
-	station, err := h.stationSvc.Create(c.Request.Context(), req.Name, resolvePauseSeconds(req.PauseSeconds), req.Format)
+	station, err := h.stationSvc.Create(c.Request.Context(), req.Name, resolvePauseSeconds(req.PauseSeconds))
 	if err != nil {
 		handleServiceError(c, err, "Station")
 		return
@@ -113,7 +110,7 @@ func (h *Handlers) DeleteStation(c *gin.Context) {
 	utils.NoContent(c)
 }
 
-// GetStationFormat returns a station's bulletin format and its revision.
+// GetStationFormat returns a station's bulletin format, null until one is set.
 func (h *Handlers) GetStationFormat(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok || !utils.RejectQueryParams(c) {
@@ -125,7 +122,7 @@ func (h *Handlers) GetStationFormat(c *gin.Context) {
 		handleServiceError(c, err, "Station")
 		return
 	}
-	utils.Success(c, format)
+	utils.Success(c, gin.H{"format": format})
 }
 
 // SetStationFormat replaces a station's bulletin format whole.
@@ -140,10 +137,9 @@ func (h *Handlers) SetStationFormat(c *gin.Context) {
 		return
 	}
 
-	updated, err := h.stationSvc.SetFormat(c.Request.Context(), id, &format)
-	if err != nil {
+	if err := h.stationSvc.SetFormat(c.Request.Context(), id, &format); err != nil {
 		handleServiceError(c, err, "Station")
 		return
 	}
-	utils.Success(c, updated)
+	utils.Success(c, gin.H{"format": format})
 }

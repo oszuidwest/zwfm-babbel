@@ -70,10 +70,8 @@ var migrations = []migration{
 )`,
 	}},
 	{4, []string{
-		// The bulletin format per station, null until staff set one, and the
-		// format revision each bulletin was made with.
-		`ALTER TABLE stations ADD COLUMN format JSON NULL, ADD COLUMN format_revision INT NOT NULL DEFAULT 0`,
-		`ALTER TABLE bulletins ADD COLUMN format_revision INT NULL`,
+		// The bulletin format per station, null until staff set one.
+		`ALTER TABLE stations ADD COLUMN format JSON NULL`,
 	}},
 	dropOldStationVoiceColumns,
 }

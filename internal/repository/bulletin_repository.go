@@ -16,8 +16,6 @@ type CreateBulletinParams struct {
 	Duration   float64
 	FileSize   int64
 	StoryCount int
-	// FormatRevision is the station format revision the bulletin was made with.
-	FormatRevision int
 }
 
 // BulletinRepository provides bulletin data access using GORM.
@@ -41,7 +39,6 @@ func (r *BulletinRepository) Create(ctx context.Context, params CreateBulletinPa
 		DurationSeconds: params.Duration,
 		FileSize:        params.FileSize,
 		StoryCount:      params.StoryCount,
-		FormatRevision:  &params.FormatRevision,
 	}
 
 	db := DBFromContext(ctx, r.db)

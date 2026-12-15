@@ -202,7 +202,7 @@ describe('OpenAPI Contract', () => {
           };
           const response = await apiCall('PUT', '/api/v1/stations/{id}/format', endpoint, format);
           expect(response.status).toBe(200);
-          expect(response.data).toEqual({ revision: 2, format });
+          expect(response.data).toEqual({ format });
 
           // A required station asset the station lacks is named by its path.
           const missing = await apiCall('PUT', '/api/v1/stations/{id}/format', endpoint, {

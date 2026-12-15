@@ -60,12 +60,14 @@ var ErrSilent = errors.New("audio is silent or too quiet")
 // decode, such as a corrupt, empty or non-audio file.
 var ErrUndecodable = errors.New("input is not decodable audio")
 
-// BacktimeError reports a backtime bed that cannot end on its last anchor.
-type BacktimeError struct{ Reason string }
+// TimingError reports a plan that does not fit its files: a block before the
+// bulletin's start, a bed that ends before it starts or cannot backtime, or a
+// bulletin that is too long.
+type TimingError struct{ Reason string }
 
-// Error gives the reason, as in "bed cannot backtime: the 5.000 s window
+// Error gives the reason, as in "the bed cannot backtime: the 5.000 s window
 // cannot hold the 1.000 s head and the 5.000 s ending".
-func (e *BacktimeError) Error() string { return "bed cannot backtime: " + e.Reason }
+func (e *TimingError) Error() string { return e.Reason }
 
 // SilentError matches [ErrSilent] and names the loudness measurements. The
 // audio service does not log the rejection: a silent upload is a client
@@ -509,12 +511,12 @@ func layout(plan Plan, lengths []int64, bedLength int64) (timeline, error) {
 	}
 	for i, b := range t.blocks {
 		if b.start < 0 {
-			return timeline{}, fmt.Errorf("block %d starts %.3f s before the bulletin", i+1, seconds(-b.start))
+			return timeline{}, &TimingError{fmt.Sprintf("block %d starts %.3f s before the bulletin", i+1, seconds(-b.start))}
 		}
 		t.end = max(t.end, b.end)
 	}
 	if t.end > maxBulletinSeconds*bulletinSampleRate {
-		return timeline{}, fmt.Errorf("bulletin of %.3f s exceeds %d s", seconds(t.end), maxBulletinSeconds)
+		return timeline{}, &TimingError{fmt.Sprintf("the bulletin of %.3f s exceeds %d s", seconds(t.end), maxBulletinSeconds)}
 	}
 	return t, nil
 }
@@ -540,13 +542,13 @@ func placeBed(p Bed, blocks []block, length int64) (bed, error) {
 
 	if p.End == models.BedEndBacktime {
 		if p.LoopEnd == nil {
-			return bed{}, &BacktimeError{"it has no recorded ending after the loop end"}
+			return bed{}, &TimingError{"the bed cannot backtime: it has no recorded ending after the loop end"}
 		}
 		return b.backtime(p.Loop, loopFrom, loopTo, length)
 	}
 
 	if window < 0 {
-		return bed{}, fmt.Errorf("bed ends %.3f s before it starts", seconds(-window))
+		return bed{}, &TimingError{fmt.Sprintf("the bed ends %.3f s before it starts", seconds(-window))}
 	}
 
 	if p.End == models.BedEndFade {
@@ -571,12 +573,12 @@ func (b bed) backtime(loop bool, loopFrom, loopTo, length int64) (bed, error) {
 	switch {
 	// Compare at the precision used to store an EOF cue.
 	case seconds(loopTo) >= models.RoundMillis(seconds(length)):
-		return bed{}, &BacktimeError{"it has no recorded ending after the loop end"}
+		return bed{}, &TimingError{"the bed cannot backtime: it has no recorded ending after the loop end"}
 	case fill < 0:
-		return bed{}, &BacktimeError{fmt.Sprintf("the %.3f s window cannot hold the %.3f s head and the %.3f s ending",
+		return bed{}, &TimingError{fmt.Sprintf("the bed cannot backtime: the %.3f s window cannot hold the %.3f s head and the %.3f s ending",
 			seconds(b.end), seconds(loopFrom), seconds(ending))}
 	case fill > region && (!loop || region <= 0):
-		return bed{}, &BacktimeError{fmt.Sprintf("the %.3f s loop region plays once and cannot fill %.3f s",
+		return bed{}, &TimingError{fmt.Sprintf("the bed cannot backtime: the %.3f s loop region plays once and cannot fill %.3f s",
 			seconds(region), seconds(fill))}
 	}
 	b.loopFrom, b.endFrom = loopFrom, loopTo

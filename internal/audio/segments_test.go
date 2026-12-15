@@ -147,8 +147,7 @@ func TestLayout(t *testing.T) {
 			}
 			got, err := layout(tt.in.plan, lengths, frames(tt.in.bedLength))
 			if tt.wantErr != "" {
-				_, backtime := errors.AsType[*BacktimeError](err)
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || backtime != strings.HasPrefix(tt.wantErr, "bed cannot backtime") {
+				if _, timing := errors.AsType[*TimingError](err); !timing || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("layout error = %v, want %q", err, tt.wantErr)
 				}
 				return

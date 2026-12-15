@@ -28,18 +28,11 @@ func NewStationRepository(db *gorm.DB) *StationRepository {
 	}
 }
 
-// Create inserts a new station and returns the created record. A station
-// created with a format starts at format revision 1.
-func (r *StationRepository) Create(
-	ctx context.Context, name string, pauseSeconds float64, format *models.Format,
-) (*models.Station, error) {
+// Create inserts a new station and returns the created record.
+func (r *StationRepository) Create(ctx context.Context, name string, pauseSeconds float64) (*models.Station, error) {
 	station := &models.Station{
 		Name:         name,
 		PauseSeconds: pauseSeconds,
-		Format:       format,
-	}
-	if format != nil {
-		station.FormatRevision = 1
 	}
 
 	db := DBFromContext(ctx, r.db)
@@ -50,25 +43,13 @@ func (r *StationRepository) Create(
 	return station, nil
 }
 
-// SetFormat replaces a station's format and returns its new revision.
-func (r *StationRepository) SetFormat(ctx context.Context, id int64, format *models.Format) (int, error) {
+// SetFormat replaces a station's format.
+func (r *StationRepository) SetFormat(ctx context.Context, id int64, format *models.Format) error {
 	doc, err := json.Marshal(format)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	var revision int
-	err = NewTxManager(DBFromContext(ctx, r.db)).WithTransaction(ctx, func(txCtx context.Context) error {
-		updates := map[string]any{"format": string(doc), "format_revision": gorm.Expr("format_revision + 1")}
-		if err := r.UpdateByID(txCtx, id, updates); err != nil {
-			return err
-		}
-		// The update holds the row lock, so this reads this write's revision.
-		return DBFromContext(txCtx, r.db).Table("stations").Where("id = ?", id).Pluck("format_revision", &revision).Error
-	})
-	if err != nil {
-		return 0, ParseDBError(err)
-	}
-	return revision, nil
+	return r.UpdateByID(ctx, id, map[string]any{"format": string(doc)})
 }
 
 // Update updates an existing station. Nil pointer fields are skipped.

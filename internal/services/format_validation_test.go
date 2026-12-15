@@ -28,10 +28,9 @@ const validFormat = `{
 
 func TestValidateFormat(t *testing.T) {
 	tests := []struct {
-		name   string
-		edit   func(f *models.Format)
-		prefix string
-		want   []string // field:code
+		name string
+		edit func(f *models.Format)
+		want []string // field:code
 	}{
 		{name: "valid"},
 		{name: "dry with only stories", edit: func(f *models.Format) {
@@ -83,8 +82,6 @@ func TestValidateFormat(t *testing.T) {
 		{name: "gain end fade", edit: func(f *models.Format) {
 			f.Bed.Gain, f.Bed.End, f.Bed.FadeSeconds = 12.5, "stop", new(-0.1)
 		}, want: []string{"bed.gain:out_of_range", "bed.end:invalid_choice", "bed.fade_seconds:out_of_range"}},
-		{name: "prefix on station create", prefix: "format.", edit: func(f *models.Format) { f.Bed.Gain = -61 },
-			want: []string{"format.bed.gain:out_of_range"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,7 +93,7 @@ func TestValidateFormat(t *testing.T) {
 				tt.edit(&f)
 			}
 			var got []string
-			for _, issue := range validateFormat(&f, tt.prefix) {
+			for _, issue := range validateFormat(&f) {
 				got = append(got, issue.Field+":"+issue.Code)
 			}
 			if !slices.Equal(got, tt.want) {

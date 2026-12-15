@@ -317,7 +317,7 @@ const (
 	CodeBulletinInsufficientStories = "bulletin.insufficient_stories"
 	CodeBulletinNoFormat            = "bulletin.no_format"
 	CodeBulletinMissingAsset        = "bulletin.missing_asset"
-	CodeBulletinInvalidBacktime     = "bulletin.invalid_backtime"
+	CodeBulletinInvalidTiming       = "bulletin.invalid_timing"
 	CodeTimeout                     = "internal.timeout"
 	CodeAudioProcessingFailed       = "audio.processing_failed"
 	CodeGenerationFailed            = "internal.generation_failed"
@@ -349,8 +349,8 @@ func MissingAsset(detail string) *ConflictError {
 	return Conflict(CodeBulletinMissingAsset, detail, "Upload the asset, or change the station's format")
 }
 
-// InvalidBacktime is the conflict of a backtime bed that cannot work; detail
-// says why.
-func InvalidBacktime(detail string) *ConflictError {
-	return Conflict(CodeBulletinInvalidBacktime, detail, "Fix the bed asset's loop cues, or change the station's format")
+// InvalidTiming is the conflict of a format that does not fit its audio;
+// detail says why.
+func InvalidTiming(detail string) *ConflictError {
+	return Conflict(CodeBulletinInvalidTiming, detail, "Change the station's format, or the bed asset's loop cues")
 }

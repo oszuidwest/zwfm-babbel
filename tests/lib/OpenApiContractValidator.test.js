@@ -531,7 +531,7 @@ describe('openapi.yaml contract invariants', () => {
       'login_count', 'deleted_at', 'created_at', 'updated_at'
     ],
     StationVoice: ['id', 'station_id', 'voice_id', 'created_at', 'updated_at'],
-    BulletinResponse: ['id', 'station_id', 'filename', 'duration_seconds', 'file_size', 'story_count', 'format_revision', 'created_at'],
+    BulletinResponse: ['id', 'station_id', 'filename', 'duration_seconds', 'file_size', 'story_count', 'created_at'],
     BulletinJob: [
       'id', 'station_id', 'status', 'attempt', 'bulletin_id',
       'started_at', 'completed_at', 'created_at', 'updated_at'

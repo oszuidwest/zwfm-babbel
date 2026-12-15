@@ -60,7 +60,7 @@ func TestResolveJobOutcome(t *testing.T) {
 		{
 			name: "impossible backtime stays terminal during shutdown",
 			ctx:  shutdown,
-			err:  apperrors.InvalidBacktime("The bed of station 4 cannot backtime"),
+			err:  apperrors.InvalidTiming("The format of station 4 does not fit its audio"),
 			want: jobFailed,
 		},
 		{

@@ -12,10 +12,8 @@ import (
 var elementIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // validateFormat checks everything in f that does not depend on stored audio.
-// Field paths start with prefix, the format's path in the request ("" or
-// "format.").
-func validateFormat(f *models.Format, prefix string) []apperrors.FieldError {
-	v := &formatIssues{prefix: prefix}
+func validateFormat(f *models.Format) []apperrors.FieldError {
+	v := &formatIssues{}
 	if f.Version != models.FormatVersion {
 		v.add("version", apperrors.CodeInvalidChoice, "must be %d", models.FormatVersion)
 	}
@@ -46,12 +44,11 @@ func validateFormat(f *models.Format, prefix string) []apperrors.FieldError {
 }
 
 type formatIssues struct {
-	prefix string
 	issues []apperrors.FieldError
 }
 
 func (v *formatIssues) add(field, code, format string, args ...any) {
-	v.issues = append(v.issues, apperrors.FieldError{Field: v.prefix + field, Code: code, Message: fmt.Sprintf(format, args...)})
+	v.issues = append(v.issues, apperrors.FieldError{Field: field, Code: code, Message: fmt.Sprintf(format, args...)})
 }
 
 func (v *formatIssues) element(path string, e models.FormatElement) {
@@ -73,7 +70,7 @@ func (v *formatIssues) element(path string, e models.FormatElement) {
 	if !reference {
 		v.unsupported(path+"scope", e.Scope != "")
 		v.unsupported(path+"slot", e.Slot != "")
-		v.unsupported(path+apperrors.CodeRequired, e.Required != nil)
+		v.unsupported(path+"required", e.Required != nil)
 	}
 	if e.Type != models.ElementGap && e.Duration != nil {
 		v.add(path+"duration", apperrors.CodeUnsupported, "only a gap takes a duration")

@@ -29,17 +29,8 @@ type UpdateStationRequest struct {
 	PauseSeconds *float64 `json:"pause_seconds"`
 }
 
-// Create persists a station after rejecting duplicate names. A format is
-// optional; it is checked as on PUT, against a station without assets.
-func (s *StationService) Create(
-	ctx context.Context, name string, pauseSeconds float64, format *models.Format,
-) (*models.Station, error) {
-	if format != nil {
-		if err := checkFormat(format, "format.", nil, nil); err != nil {
-			return nil, err
-		}
-	}
-
+// Create persists a station after rejecting duplicate names.
+func (s *StationService) Create(ctx context.Context, name string, pauseSeconds float64) (*models.Station, error) {
 	taken, err := s.repo.IsNameTaken(ctx, name, nil)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
@@ -48,7 +39,7 @@ func (s *StationService) Create(
 		return nil, apperrors.Duplicate("Station", "name", name)
 	}
 
-	station, err := s.repo.Create(ctx, name, pauseSeconds, format)
+	station, err := s.repo.Create(ctx, name, pauseSeconds)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpCreate, err)
 	}
@@ -132,48 +123,38 @@ func (s *StationService) List(ctx context.Context, query *repository.ListQuery) 
 	return result, nil
 }
 
-// StationFormat is a station's format with the revision that counts its
-// writes; Format is nil until one is set.
-type StationFormat struct {
-	Revision int            `json:"revision"`
-	Format   *models.Format `json:"format"`
-}
-
-// GetFormat returns a station's format and revision.
-func (s *StationService) GetFormat(ctx context.Context, id int64) (*StationFormat, error) {
+// GetFormat returns a station's format, nil until one is set.
+func (s *StationService) GetFormat(ctx context.Context, id int64) (*models.Format, error) {
 	station, err := s.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return &StationFormat{Revision: station.FormatRevision, Format: station.Format}, nil
+	return station.Format, nil
 }
 
 // SetFormat validates and stores a station's format whole. Required assets
 // must exist on the station, and required station-voice slots on every
 // station-voice a bulletin for it can select.
-func (s *StationService) SetFormat(ctx context.Context, id int64, format *models.Format) (*StationFormat, error) {
+func (s *StationService) SetFormat(ctx context.Context, id int64, format *models.Format) error {
 	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
-		return nil, err
+		return err
 	}
 	station, voices, err := s.assetRepo.FormatAssets(ctx, id)
 	if err != nil {
-		return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
+		return apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
 	}
-	if err := checkFormat(format, "", station, voices); err != nil {
-		return nil, err
+	if err := checkFormat(format, station, voices); err != nil {
+		return err
 	}
-	revision, err := s.repo.SetFormat(ctx, id, format)
-	if err != nil {
-		return nil, apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpUpdate, err)
-	}
-	return &StationFormat{Revision: revision, Format: format}, nil
+	err = s.repo.SetFormat(ctx, id, format)
+	return apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpUpdate, err)
 }
 
 // checkFormatAssets checks the format's asset references against the stored
 // asset kind by slot: a required reference must exist, and any stored asset
 // must be of the kind the reference plays.
 func checkFormatAssets(
-	format *models.Format, prefix string, station map[string]models.AssetKind, voices []repository.StationVoiceSlots,
+	format *models.Format, station map[string]models.AssetKind, voices []repository.StationVoiceSlots,
 ) []apperrors.FieldError {
 	var issues []apperrors.FieldError
 	check := func(field string, scope models.AssetScope, slot string, kind models.AssetKind, required bool) {
@@ -189,10 +170,10 @@ func checkFormatAssets(
 			got, ok := owner.Kinds[slot]
 			switch {
 			case !ok && required:
-				issues = append(issues, apperrors.FieldError{Field: prefix + field, Code: apperrors.CodeNotFound,
+				issues = append(issues, apperrors.FieldError{Field: field, Code: apperrors.CodeNotFound,
 					Message: fmt.Sprintf("%s has no %q asset", name, slot)})
 			case ok && got != kind:
-				issues = append(issues, apperrors.FieldError{Field: prefix + field, Code: apperrors.CodeInvalidChoice,
+				issues = append(issues, apperrors.FieldError{Field: field, Code: apperrors.CodeInvalidChoice,
 					Message: fmt.Sprintf("%s has %s audio in %q, this reference plays %s", name, got, slot, kind)})
 			}
 		}
@@ -210,12 +191,10 @@ func checkFormatAssets(
 
 // checkFormat validates a format, then its asset references, and returns
 // the issues as one validation error.
-func checkFormat(
-	format *models.Format, prefix string, station map[string]models.AssetKind, voices []repository.StationVoiceSlots,
-) error {
-	issues := validateFormat(format, prefix)
+func checkFormat(format *models.Format, station map[string]models.AssetKind, voices []repository.StationVoiceSlots) error {
+	issues := validateFormat(format)
 	if len(issues) == 0 {
-		issues = checkFormatAssets(format, prefix, station, voices)
+		issues = checkFormatAssets(format, station, voices)
 	}
 	if len(issues) == 0 {
 		return nil

@@ -18,12 +18,11 @@ type Station struct {
 	// the handler resolves omitted values, and a default tag would make GORM
 	// drop an explicit 0 from the INSERT so the database default wins.
 	PauseSeconds float64 `gorm:"not null" json:"pause_seconds"`
-	// Format is the bulletin format, nil until staff set one. The format
-	// routes read and write it with FormatRevision, which counts its writes.
-	Format         *Format   `gorm:"serializer:json" json:"-"`
-	FormatRevision int       `gorm:"not null;default:0" json:"-"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	// Format is the bulletin format, nil until staff set one; the format
+	// routes read and write it.
+	Format    *Format   `gorm:"serializer:json" json:"-"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 
 	StationVoices []StationVoice `gorm:"foreignKey:StationID" json:"-"`
 	Bulletins     []Bulletin     `gorm:"foreignKey:StationID" json:"-"`
@@ -154,9 +153,6 @@ type Bulletin struct {
 	DurationSeconds float64 `gorm:"not null;default:0" json:"duration_seconds"`
 	FileSize        int64   `gorm:"not null;default:0" json:"file_size"`
 	StoryCount      int     `gorm:"not null;default:0" json:"story_count"`
-	// FormatRevision is the station format revision the bulletin was made
-	// with; nil for bulletins from before formats.
-	FormatRevision *int `json:"format_revision"`
 	// FilePurgedAt is when the audio file was cleaned up (nil means no purge is recorded).
 	FilePurgedAt *time.Time         `gorm:"index" json:"file_purged_at,omitempty"`
 	Metadata     *datatypes.JSONMap `gorm:"type:json" json:"metadata,omitempty"`

@@ -123,7 +123,7 @@ Each station has a format: the ordered blocks of its bulletin and an optional be
 
 A `voice` or `sound` block and the bed name a slot of the station (scope `station`) or of the station-voice of the bulletin's newsreader (scope `station_voice`). Upload the audio of a slot with `POST /api/v1/stations/{id}/assets/{slot}` or `POST /api/v1/station-voices/{id}/assets/{slot}`, with the file in `audio` and its `kind` (`speech` or `sound`). A sound asset can carry a `mix_point`, a loop (`loop_start`, `loop_end`) and a default `fade_seconds`. A missing optional asset is skipped; a missing required asset fails the bulletin with `bulletin.missing_asset`, as does any asset of the wrong kind or a bed whose lead-in needs a mix point its asset lacks.
 
-The stories play in random order. A block starts where the previous one ends, plus its `offset` in seconds; without one, two spoken blocks are `pause_seconds` of the station apart. The bed runs from its `first` to its `last` block and ends with a cut, a fade or a backtimed ending. A backtimed ending that cannot work fails with `bulletin.invalid_backtime`, for example when the head and the recorded ending do not fit between the bed's anchors. See `openapi.yaml` for every field.
+The stories play in random order. A block starts where the previous one ends, plus its `offset` in seconds; without one, two spoken blocks are `pause_seconds` of the station apart. The bed runs from its `first` to its `last` block and ends with a cut, a fade or a backtimed ending. A format that does not fit its audio fails with `bulletin.invalid_timing`, for example a block that would start before the bulletin, or a backtimed ending whose head and recorded ending do not fit between the bed's anchors. See `openapi.yaml` for every field.
 
 ## Loudness Normalization
 
@@ -327,7 +327,7 @@ Babbel sends alerts for these conditions only. Zabbix, `/health` and the alert l
 | Key | Condition | Policy | Recovery |
 |---|---|---|---|
 | `database` | The database ping that Babbel does every minute fails. | Thresholded | The next ping that succeeds. |
-| `bulletin:station:<id>` | A bulletin for the station cannot be made: a database or audio step fails or times out, a required asset is missing (`bulletin.missing_asset`) or the bed cannot backtime (`bulletin.invalid_backtime`). Or the radio automation endpoint cannot find or read the bulletin file it serves. | Immediate | The next bulletin that is stored or served to the radio automation. |
+| `bulletin:station:<id>` | A bulletin for the station cannot be made: a database or audio step fails or times out, a required asset is missing (`bulletin.missing_asset`) or the format does not fit its audio (`bulletin.invalid_timing`). Or the radio automation endpoint cannot find or read the bulletin file it serves. | Immediate | The next bulletin that is stored or served to the radio automation. |
 | `bulletin_format:<id>` | The station has no format, so generation fails with `bulletin.no_format`. | Immediate | The next bulletin that is stored. |
 | `bulletin_shortage:<id>` | The station has fewer playable stories than story blocks, for example "2 playable stories for 3 story blocks". | Immediate | The next selection that fills every story block. |
 | `tts` | ElevenLabs fails, rate limits or cannot be reached. | Thresholded | The next TTS generation that succeeds. |

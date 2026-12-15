@@ -40,12 +40,12 @@ func TestCheckFormatAssets(t *testing.T) {
 			`elements[3].slot:invalid_choice:the station has speech audio in "sting", this reference plays sound`,
 			`bed.slot:invalid_choice:station-voice "Anna" has speech audio in "jingle", this reference plays sound`,
 		}},
-		{name: "new station", want: []string{`elements[0].slot:not_found:the station has no "opener" asset`}},
+		{name: "no assets", want: []string{`elements[0].slot:not_found:the station has no "opener" asset`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got []string
-			for _, issue := range checkFormatAssets(format, "", tt.station, tt.voices) {
+			for _, issue := range checkFormatAssets(format, tt.station, tt.voices) {
 				got = append(got, issue.Field+":"+issue.Code+":"+issue.Message)
 			}
 			if !slices.Equal(got, tt.want) {
