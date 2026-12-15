@@ -34,7 +34,7 @@ Refer to [QUICKSTART.md](QUICKSTART.md) for the installation instructions.
 ## Newsroom Workflow
 
 1. **Setup**: Configure the stations, the newsreaders, and the optional ElevenLabs TTS settings.
-2. **Upload jingles**: Add a jingle for each station and newsreader, and optionally a spoken intro and outro.
+2. **Set formats and upload assets**: Give each station a format, the order of its bulletin, and upload the sounds and spoken parts it uses.
 3. **Create stories**: Upload audio files, or use text-to-speech to make them.
 4. **Generate**: The API makes bulletins with the correct jingles.
 5. **Broadcast**: The automation systems get the bulletins through HTTP.
@@ -59,7 +59,7 @@ After the selection, Babbel puts the stories in a random sequence. This gives a 
 - **Daily reset** - The rotation starts again at midnight (the local timezone of the server).
 - **Per-station isolation** - Each station has its own rotation. The airtime of a story on station A has no effect on its priority for station B.
 - **Automatic balance** - Manual work is not necessary. Babbel divides the airtime across all stories that are not breaking news.
-- **Breaking stories use slots** - The `max_stories_per_block` limit of a station applies to all stories. If breaking stories fill all slots, Babbel does not include the other stories.
+- **Breaking stories use slots** - The `story` blocks in the format of a station hold all stories. If breaking stories fill all blocks, Babbel does not include the other stories.
 
 ### Example (fair rotation for non-breaking stories)
 
@@ -112,24 +112,18 @@ Each bulletin WAV file uses approximately 15 MB. A background service deletes th
 
 ## Bulletin Structure
 
-A bulletin uses the jingle, intro and outro of the station-voice of its highest-priority story, chosen before the stories are shuffled. All stories in a bulletin should use the same voice.
+Each station has a format: the ordered blocks of its bulletin and an optional bed. Read it with `GET /api/v1/stations/{id}/format` and replace it whole with `PUT`. A station without a format makes no bulletins: generation fails with `bulletin.no_format` (409) and raises a station alert.
 
-1. The jingle starts. It is the bed under the whole bulletin.
-2. At the `mix_point` of the station-voice, the spoken audio starts: the intro, the stories, and the outro, with the `pause_seconds` of the station between every two parts.
-3. The bulletin ends with the last spoken audio, or after the fade-out when `bed_fade_out` is set.
+| Block | What plays |
+|---|---|
+| `story` | One selected story. A bulletin needs a playable story for every `story` block, or generation fails with `bulletin.insufficient_stories` (or `bulletin.no_stories` for none). |
+| `voice` | A speech asset, such as the newsreader's intro or outro. |
+| `sound` | A sound asset, such as an opener or a sting. |
+| `gap` | Silence of a set duration. |
 
-The intro and the outro are optional. Upload them with `POST /api/v1/station-voices/{id}/intro` and `/outro`, and remove them with `DELETE`.
+A `voice` or `sound` block and the bed name a slot of the station (scope `station`) or of the station-voice of the bulletin's newsreader (scope `station_voice`). Upload the audio of a slot with `POST /api/v1/stations/{id}/assets/{slot}` or `POST /api/v1/station-voices/{id}/assets/{slot}`, with the file in `audio` and its `kind` (`speech` or `sound`). A sound asset can carry a `mix_point`, a loop (`loop_start`, `loop_end`) and a default `fade_seconds`. A missing optional asset is skipped; a missing required asset fails the bulletin.
 
-Two station-voice settings change how the bed ends:
-
-| Setting | Default | Effect |
-|---|---|---|
-| `bed_loop` | `false` | The jingle repeats from the `mix_point` when it is shorter than the bulletin, so a sting before the voice starts is heard once. Without it, a short jingle stops and the rest of the bulletin has no bed. |
-| `bed_fade_out` | `0` | The jingle plays on for this many seconds (0 to 30) after the last spoken audio and fades out. Without `bed_loop`, the fade-out ends where the jingle ends, so a jingle shorter than the bulletin gets no fade-out and leaves no silence. With `0`, the bed stops with the last spoken audio. |
-
-Babbel times the fade-out from the real length of the audio files, and stores the length of the rendered bulletin as its `duration_seconds`.
-
-If the station-voice records no jingle, or the file of a recorded jingle, intro or outro is missing, Babbel makes the bulletin without it and logs a warning.
+The stories play in random order. A block starts where the previous one ends, plus its `offset` in seconds; without one, two spoken blocks are `pause_seconds` of the station apart. The bed runs from its `first` to its `last` block and ends with a cut, a fade or a backtimed ending. See `openapi.yaml` for every field.
 
 ## Loudness Normalization
 
@@ -142,10 +136,10 @@ Babbel normalizes audio to [EBU R128](https://tech.ebu.ch/docs/r/r128.pdf) with 
 | Loudness Range | 11 LU |
 
 Babbel normalizes:
-- Story audio during upload or TTS, and station-voice intros and outros during upload. Two-pass `loudnorm` measures the mono downmix, then applies linear gain when possible to preserve dynamics while targeting -16 LUFS with a -1 dBTP ceiling. It uses dynamic mode when linear gain would breach that ceiling or its loudness-range constraints. Ungated clips use single-pass `loudnorm` and remain true-peak-limited. An uploaded file that is silent, or below -50 LUFS, is rejected with `422` (`errors[].field` `audio`, `intro` or `outro`, `errors[].code` `silent_audio`), and existing audio is kept. Silent TTS output returns `502 tts.upstream_failed`.
-- The final bulletin mix, after Babbel adds the jingle. This also runs in two passes, measured on the stereo mix, so the balance between jingle and voice survives normalization.
+- Story audio during upload or TTS, and speech assets during upload. Two-pass `loudnorm` measures the mono downmix, then applies linear gain when possible to preserve dynamics while targeting -16 LUFS with a -1 dBTP ceiling. It uses dynamic mode when linear gain would breach that ceiling or its loudness-range constraints. Ungated clips use single-pass `loudnorm` and remain true-peak-limited. An uploaded file that is silent, or below -50 LUFS, is rejected with `422` (`errors[].field` `audio`, `intro` or `outro`, `errors[].code` `silent_audio`), and existing audio is kept. Silent TTS output returns `502 tts.upstream_failed`.
+- The final bulletin mix, after Babbel adds the sound assets. This also runs in two passes, measured on the stereo mix, so the balance between jingle and voice survives normalization.
 
-Babbel does not normalize uploaded jingles. It converts them to stereo 48 kHz 16-bit PCM WAV as-is, so the level balance between intro and bed survives until the bulletin mix.
+Babbel does not normalize sound assets. It converts them to stereo 48 kHz 16-bit PCM WAV as-is, so the level balance between speech and bed survives until the bulletin mix.
 
 The target is -16 LUFS, not the usual -23 LUFS. Low audio levels can cause a radio automation system to start a mix point at the incorrect time. The -16 LUFS target prevents this.
 
@@ -159,7 +153,7 @@ Recordings often start and end with a moment of silence. Babbel keeps that silen
 
 Babbel trims the mono downmix before both `loudnorm` passes, so the measurement covers only the audio that stays. It compares the RMS level over 10 ms windows with the threshold, at the start and, on the reversed audio, at the end. The reversal buffers the whole story, roughly 25 MB per minute of audio during a conversion. Silence inside a story stays. Babbel inserts `pause_seconds` of silence between stories. Quiet audio left at either edge adds to that gap.
 
-Trimming applies to story uploads, TTS output and station-voice intros and outros, not to jingles. A file with less than 100 ms of audio left after trimming is rejected as `silent_audio`. Babbel does not trim audio that it already stored: upload the audio again, or generate it again, to trim it.
+Trimming applies to story uploads, TTS output and speech assets, not to sound assets. A file with less than 100 ms of audio left after trimming is rejected as `silent_audio`. Babbel does not trim audio that it already stored: upload the audio again, or generate it again, to trim it.
 
 ## Radio Automation Integration
 
@@ -232,6 +226,17 @@ A migration cannot be undone. Once a newer version has applied one, an older ver
 At startup Babbel waits up to 2 minutes for the database to accept connections, so a database that comes up after Babbel does not stop it. A second instance waits up to 1 minute for the lock. If the first is still migrating then, the second stops with an error; with a restart policy such as `restart: always` it starts again and waits once more, until the migration has finished.
 
 Babbel 1.1 recorded no migrations. Update a database of Babbel 1.1 with Babbel 1.2 first, which records its schema as migration 1, and then with this version. Babbel refuses, without changing anything, a database that has tables other than `schema_migrations` but records no migrations.
+
+### Upgrading to 2.0
+
+Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with formats and assets.
+
+- Formats are required. The upgrade creates none, so a station makes no bulletins until staff set its format. Until then, generation fails with `bulletin.no_format` and automation returns 409 when it has to generate.
+- The number of `story` blocks replaces `max_stories_per_block`, which is gone from the station API. A format with five story blocks needs five playable stories for every bulletin.
+- The upgrade imports the jingle, intro and outro of every station-voice as its assets `jingle`, `intro` and `outro`, with the mix point, loop and fade-out of the jingle, so nothing has to be uploaded again. Copy the old behaviour with a format that uses them: the intro and outro as `voice` blocks and the jingle as the bed.
+- The routes `/api/v1/station-voices/{id}/audio`, `/intro` and `/outro` are gone, and so are the station-voice fields for their files, URLs and durations, `mix_point`, `bed_loop` and `bed_fade_out`, with their list filters and sort keys. A request that still sends a removed field gets 400 `unknown_field`.
+
+The import runs at startup, before migration 5 drops the old columns. If a configured file is missing or a cue falls outside its recording, Babbel logs the station, voice and slot, keeps the old columns and starts without migration 5. Restore the file, upload the slot to `/api/v1/station-voices/{id}/assets/{slot}` or remove the station-voice, then restart. `-check-migrations` reports whether migration 5 is still waiting.
 
 ### Audio tools
 
@@ -331,7 +336,7 @@ An immediate condition becomes active the first time it occurs, a thresholded on
 
 Babbel also sends an e-mail straight away when it cannot start, when the HTTP server stops unexpectedly, or when a part of it does not shut down cleanly. These e-mails have no recovery and do not show in Zabbix or the alert log.
 
-Everything else only goes to the log, for example a missing story audio file, jingle, intro or outro, a bulletin with stories of different voices, a failed scheduler job, a broken transfer to the radio automation, a bad automation key and a locked user account. These log at warn or error level.
+Everything else only goes to the log, for example a missing story audio file or optional asset, a bulletin with stories of different voices, a failed scheduler job, a broken transfer to the radio automation, a bad automation key and a locked user account. These log at warn or error level.
 
 ### Alert log
 
@@ -437,11 +442,16 @@ PUT    /api/v1/settings/tts/pronunciations # Replace managed pronunciation rules
 
 # Station-Voices
 GET    /api/v1/station-voices              # List station-voice links
-POST   /api/v1/station-voices/{id}/audio   # Upload the jingle
-POST   /api/v1/station-voices/{id}/intro   # Upload the spoken intro
-DELETE /api/v1/station-voices/{id}/intro   # Remove the intro
-POST   /api/v1/station-voices/{id}/outro   # Upload the spoken outro
-DELETE /api/v1/station-voices/{id}/outro   # Remove the outro
+GET    /api/v1/station-voices/{id}/assets         # List the newsreader's assets
+POST   /api/v1/station-voices/{id}/assets/{slot}  # Upload or replace an asset
+DELETE /api/v1/station-voices/{id}/assets/{slot}  # Remove an asset
+
+# Station formats and assets
+GET    /api/v1/stations/{id}/format               # Get the bulletin format
+PUT    /api/v1/stations/{id}/format               # Replace the bulletin format
+GET    /api/v1/stations/{id}/assets               # List the station's assets
+POST   /api/v1/stations/{id}/assets/{slot}        # Upload or replace an asset
+DELETE /api/v1/stations/{id}/assets/{slot}        # Remove an asset
 
 # Bulletin Generation
 POST   /api/v1/stations/{id}/bulletins         # Queue bulletin generation (202 + polling URL)

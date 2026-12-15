@@ -26,11 +26,11 @@ describe('Bulletins', () => {
       ids: response.data.data.map(story => story.story_id)
     };
   };
-  const createStationVoiceFixture = async (stationName, voiceName, maxStories, pauseSeconds = 2.0, mixPoint = 3.0) => {
-    const station = await global.helpers.createStation(global.resources, stationName, maxStories, pauseSeconds, maxStories);
+  const createStationVoiceFixture = async (stationName, voiceName, storyBlocks, pauseSeconds = 2.0) => {
+    const station = await global.helpers.createStation(global.resources, stationName, pauseSeconds, storyBlocks);
     const voice = await global.helpers.createVoice(global.resources, voiceName);
 
-    const stationVoice = await global.helpers.createStationVoiceWithJingle(global.resources, station.id, voice.id, mixPoint);
+    const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
 
     return { station, voice, stationVoice };
   };
@@ -48,9 +48,9 @@ describe('Bulletins', () => {
       storyText: 'Query test story'
     });
     const second = await global.helpers.createStation(global.resources, 'QueryBulletinStation2');
-    await global.helpers.createStationVoiceWithJingle(global.resources, second.id, voice.id);
+    await global.helpers.createStationVoice(global.resources, second.id, voice.id);
     const third = await global.helpers.createStation(global.resources, 'QueryBulletinStation3');
-    await global.helpers.createStationVoiceWithJingle(global.resources, third.id, voice.id);
+    await global.helpers.createStationVoice(global.resources, third.id, voice.id);
 
     const ids = [];
     for (const stationId of [second.id, station.id, third.id, station.id]) {

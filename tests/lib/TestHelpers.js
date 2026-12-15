@@ -117,17 +117,15 @@ class TestHelpers {
   /**
    * @param {Object} resourceManager
    * @param {string} name
-   * @param {number} [maxStories]
    * @param {number} [pauseSeconds]
    * @param {number} [storyBlocks] story blocks in the station's bulletin format
    * @returns {Promise<{id: number, name: string}>}
    */
-  async createStation(resourceManager, name, maxStories = 4, pauseSeconds = 2.0, storyBlocks = 1) {
+  async createStation(resourceManager, name, pauseSeconds = 2.0, storyBlocks = 1) {
     const uniqueName = this.uniqueName(name);
 
     const response = await this.api.apiCall('POST', '/stations', {
       name: uniqueName,
-      max_stories_per_block: maxStories,
       pause_seconds: pauseSeconds,
       format: {
         version: 1,
@@ -242,51 +240,17 @@ class TestHelpers {
    * @param {Object} resourceManager
    * @param {string|number} stationId
    * @param {string|number} voiceId
-   * @param {number} [mixPoint]
    * @returns {Promise<{id: number}>}
    */
-  async createStationVoice(resourceManager, stationId, voiceId, mixPoint = 3.0) {
+  async createStationVoice(resourceManager, stationId, voiceId) {
     const response = await this.api.apiCall('POST', '/station-voices', {
       station_id: parseSafeInteger(stationId, 'station ID'),
-      voice_id: parseSafeInteger(voiceId, 'voice ID'),
-      mix_point: parseFiniteNumber(mixPoint, 'mix point')
+      voice_id: parseSafeInteger(voiceId, 'voice ID')
     });
 
     const { id } = this.fixtureResponse(response, 'POST', '/station-voices');
     resourceManager.track('stationVoices', id);
     return { id };
-  }
-
-  /**
-   * @param {Object} resourceManager
-   * @param {string|number} stationId
-   * @param {string|number} voiceId
-   * @param {number} [mixPoint]
-   * @returns {Promise<{id: number}>}
-   */
-  async createStationVoiceWithJingle(resourceManager, stationId, voiceId, mixPoint = 3.0) {
-    const safeStationId = parseSafeInteger(stationId, 'station ID');
-    const safeVoiceId = parseSafeInteger(voiceId, 'voice ID');
-
-    const jingleFile = `/tmp/test_jingle_${safeStationId}_${safeVoiceId}_${Date.now()}.wav`;
-
-    try {
-      this.createTestAudioFile(jingleFile, 5, 440);
-      const stationVoice = await this.createStationVoice(resourceManager, safeStationId, safeVoiceId, mixPoint);
-
-      const uploadResponse = await this.api.uploadFile(
-        `/station-voices/${stationVoice.id}/audio`,
-        {},
-        jingleFile,
-        'jingle'
-      );
-
-      this.fixtureResponse(uploadResponse, 'POST', `/station-voices/${stationVoice.id}/audio`, 201, false);
-
-      return stationVoice;
-    } finally {
-      this.cleanupTempFile(jingleFile);
-    }
   }
 
   /**
@@ -301,20 +265,15 @@ class TestHelpers {
       voiceName = 'BroadcastVoice',
       storyTitle = 'BroadcastStory',
       storyText = 'Broadcast fixture story',
-      maxStories = 4,
       pauseSeconds = 2.0,
-      mixPoint = 3.0,
-      jingle = true,
       storyOverrides = {}
     } = options;
 
-    const station = await this.createStation(resourceManager, stationName, maxStories, pauseSeconds);
+    const station = await this.createStation(resourceManager, stationName, pauseSeconds);
 
     const voice = await this.createVoice(resourceManager, voiceName);
 
-    const stationVoice = jingle
-      ? await this.createStationVoiceWithJingle(resourceManager, station.id, voice.id, mixPoint)
-      : await this.createStationVoice(resourceManager, station.id, voice.id, mixPoint);
+    const stationVoice = await this.createStationVoice(resourceManager, station.id, voice.id);
 
     const storyData = {
       title: this.uniqueName(storyTitle),

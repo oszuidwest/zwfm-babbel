@@ -42,7 +42,6 @@ describe('Bulletin Cleanup', () => {
       voiceName: 'Cleanup Test Voice',
       storyTitle: 'CleanupTestStory',
       storyText: 'Story for testing bulletin cleanup behavior.',
-      maxStories: 3,
       pauseSeconds: 2.0
     });
     testStationId = station.id;
@@ -141,7 +140,6 @@ describe('Bulletin Cleanup', () => {
         voiceName: 'Automation Purge Voice',
         storyTitle: 'AutomationPurgeStory',
         storyText: 'Story for testing automation after purge.',
-        maxStories: 3,
         pauseSeconds: 2.0
       });
 
