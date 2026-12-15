@@ -33,6 +33,9 @@ func TestDatabaseHealthDeadlineStillNotifies(t *testing.T) {
 	if err := NewDatabaseHealthService(offlineDB(t), alerts).check(ctx); err != nil || len(alerts.events) != 1 {
 		t.Fatalf("check = %v, events = %+v; want a deadline to count", err, alerts.events)
 	}
+	if got := alerts.events[0]; got.Key != "database" || !got.RequiresThreshold {
+		t.Fatalf("event = %+v, want a thresholded database alert", got)
+	}
 }
 
 func TestDatabaseHealthCancellationWithLiveContextNotifies(t *testing.T) {

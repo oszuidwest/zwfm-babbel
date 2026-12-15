@@ -345,14 +345,14 @@ Everything else only goes to the log, for example a missing story audio file, ji
 
 ### Alert log
 
-Babbel writes each alert and each recovery as one JSON line to `audio/alerts.jsonl`. The file is in the audio volume, so it stays when the container is replaced.
+Babbel writes one JSON line to `audio/alerts.jsonl` when a condition becomes active and one when it recovers. The file is in the audio volume, so it stays when the container is replaced.
 
 ```json
 {"ts":"2026-12-14T09:12:00Z","type":"alert","key":"bulletin:station:2","summary":"No stories available for station 2"}
 {"ts":"2026-12-14T09:40:31Z","type":"resolved","key":"bulletin:station:2","summary":"Bulletins recovered for station 2"}
 ```
 
-A line is written when the condition meets its policy, whether or not e-mail is configured. At 10 MB the file moves to `alerts.jsonl.1`, which replaces the previous one. The same lines go to the process log, at error level for an alert and at info level for a recovery.
+The file records transitions even when e-mail is disabled. A repeated alert e-mail for a condition that is still active adds no line. At 10 MB the file moves to `alerts.jsonl.1`, which replaces the previous one. The process log also records each transition, at error level for an alert and at info level for a recovery.
 
 Babbel keeps the active conditions in memory. A condition that is still active when Babbel stops gets no `resolved` line, and after a restart Babbel starts without active conditions.
 

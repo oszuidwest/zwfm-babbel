@@ -90,7 +90,7 @@ zabbix_export:
                   expression: '{$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"}>0 and dayofweek()<={$BABBEL_BULLETIN_LAST_DAY:"{#STATION_ID}"} and time()>={$BABBEL_BULLETIN_FROM:"{#STATION_ID}"} and time()<{$BABBEL_BULLETIN_UNTIL:"{#STATION_ID}"} and (last(/Babbel by Zabbix trapper/babbel.station.last_bulletin_age[{#STATION_ID}])=-1 or last(/Babbel by Zabbix trapper/babbel.station.last_bulletin_age[{#STATION_ID}])>{$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"})'
                   name: 'Station {#STATION_NAME}: no bulletin for more than {$BABBEL_MAX_BULLETIN_AGE:"{#STATION_ID}"} seconds'
                   priority: AVERAGE
-                  description: 'Only between {$BABBEL_BULLETIN_FROM} and {$BABBEL_BULLETIN_UNTIL} (HHMMSS, Zabbix server time) on day 1 (Monday) up to {$BABBEL_BULLETIN_LAST_DAY}. A station without any bulletin reports -1 and fires too. Set the macros per station with the context {$BABBEL_MAX_BULLETIN_AGE:"<station id>"}; 0 turns the trigger off for that station.'
+                  description: 'Checks from {$BABBEL_BULLETIN_FROM:"{#STATION_ID}"} (inclusive) to {$BABBEL_BULLETIN_UNTIL:"{#STATION_ID}"} (exclusive), in Zabbix server time (HHMMSS), Monday (1) through weekday {$BABBEL_BULLETIN_LAST_DAY:"{#STATION_ID}"}. A station without any bulletin reports -1 and fires too. A maximum age of 0 disables the check.'
           master_item:
             key: babbel.status
           lld_macro_paths:

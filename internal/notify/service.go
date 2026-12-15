@@ -139,15 +139,6 @@ func New(cfg *config.NotificationConfig) *Service {
 	return s
 }
 
-// threshold is the number of occurrences in failureWindow that activates
-// the condition.
-func (e Event) threshold() int {
-	if e.RequiresThreshold {
-		return failureThreshold
-	}
-	return 1
-}
-
 // IsConfigured reports whether all Microsoft Graph delivery settings exist.
 func (s *Service) IsConfigured() bool { return s != nil && s.mailer != nil }
 
@@ -175,17 +166,18 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 		state.count = 0
 	}
 	state.count++
-	threshold := event.threshold()
-	if state.count >= threshold || state.summary != "" {
-		if state.summary == "" {
-			s.record(now, "alert", event.Key, event.Summary)
+	meetsThreshold := !event.RequiresThreshold || state.count >= failureThreshold
+	if state.summary == "" {
+		if !meetsThreshold {
+			return
 		}
-		state.summary = event.Summary
+		s.record(now, "alert", event.Key, event.Summary)
 	}
+	state.summary = event.Summary
 	if !s.IsConfigured() {
 		return
 	}
-	shouldSend := !state.sendPending && state.count >= threshold &&
+	shouldSend := !state.sendPending && meetsThreshold &&
 		(state.lastSent.IsZero() || now.Sub(state.lastSent) >= cooldown)
 	if !shouldSend {
 		return
