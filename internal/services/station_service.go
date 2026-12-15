@@ -194,14 +194,14 @@ func checkFormatAssets(
 	format *models.Format, prefix string, station map[string]string, voices []repository.StationVoiceSlots,
 ) []models.FieldIssue {
 	var issues []models.FieldIssue
-	check := func(field, scope, slot, kind string, required bool) {
+	check := func(field string, scope models.AssetScope, slot string, kind models.AssetKind, required bool) {
 		owners := []repository.StationVoiceSlots{{VoiceName: "", Kinds: station}}
-		if scope == models.ScopeStationVoice {
+		if scope == models.AssetScopeStationVoice {
 			owners = voices
 		}
 		for _, owner := range owners {
 			name := "the station"
-			if scope == models.ScopeStationVoice {
+			if scope == models.AssetScopeStationVoice {
 				name = fmt.Sprintf("station-voice %q", owner.VoiceName)
 			}
 			got, ok := owner.Kinds[slot]
@@ -209,7 +209,7 @@ func checkFormatAssets(
 			case !ok && required:
 				issues = append(issues, models.FieldIssue{Field: prefix + field, Code: apperrors.CodeNotFound,
 					Message: fmt.Sprintf("%s has no %q asset", name, slot)})
-			case ok && got != kind:
+			case ok && models.AssetKind(got) != kind:
 				issues = append(issues, models.FieldIssue{Field: prefix + field, Code: apperrors.CodeInvalidChoice,
 					Message: fmt.Sprintf("%s has %s audio in %q, this reference plays %s", name, got, slot, kind)})
 			}
@@ -221,7 +221,7 @@ func checkFormatAssets(
 		}
 	}
 	if b := format.Bed; b != nil {
-		check("bed.slot", b.Scope, b.Slot, "sound", b.IsRequired())
+		check("bed.slot", b.Scope, b.Slot, models.AssetSound, b.IsRequired())
 	}
 	return issues
 }

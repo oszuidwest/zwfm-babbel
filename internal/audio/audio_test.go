@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -15,8 +16,6 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/repository"
-	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
 
 func TestParseLoudnormStats(t *testing.T) {
@@ -168,35 +167,35 @@ func TestBulletinArgs(t *testing.T) {
 
 func TestService_CreateBulletinNormalizesLoudness(t *testing.T) {
 	t.Parallel()
-	station := &models.Station{ID: 1, PauseSeconds: 0.5}
-	voiceID := int64(1)
-	stories := []repository.BulletinStoryData{
-		{ID: 1},
-		{ID: 2},
-	}
-
 	tests := []struct {
 		name       string
 		source     string
-		jingle     repository.BulletinMix
+		bed        bool
 		wantSilent bool
 	}{
-		{name: "voice over jingle", source: "sine=frequency=1000:duration=2", jingle: repository.BulletinMix{VoiceID: &voiceID, MixPoint: 1, JingleFile: "jingle.wav"}},
-		{name: "silence without jingle", source: "anullsrc=r=48000:cl=mono:d=2", wantSilent: true},
+		{name: "voice over bed", source: "sine=frequency=1000:duration=2", bed: true},
+		{name: "silence without bed", source: "anullsrc=r=48000:cl=mono:d=2", wantSilent: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			svc, ffmpegPath := newFFmpegService(t)
-			svc.config.Audio.ProcessedPath = t.TempDir()
+			dir := t.TempDir()
 
-			for _, story := range stories {
-				runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", tt.source, "-af", "volume=5dB", "-ar", "48000", "-ac", "1", "-y", utils.StoryPath(svc.config, story.ID))
+			var plan Plan
+			for i := range 2 {
+				path := filepath.Join(dir, fmt.Sprintf("story_%d.wav", i))
+				runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", tt.source, "-af", "volume=5dB", "-ar", "48000", "-ac", "1", "-y", path)
+				plan.Blocks = append(plan.Blocks, Block{Path: path, Speech: true, Offset: float64(i) * 0.5})
 			}
-			runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=10", "-af", "volume=-30dB", "-ar", "48000", "-ac", "2", "-metadata", "title={x} and }", "-y", utils.StationVoicePath(svc.config, station.ID, voiceID, models.PartJingle))
+			if tt.bed {
+				path := filepath.Join(dir, "bed.wav")
+				runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=10", "-af", "volume=-30dB", "-ar", "48000", "-ac", "2", "-metadata", "title={x} and }", "-y", path)
+				plan.Bed = &Bed{Path: path, Last: 1, LeadIn: 1, End: models.BedEndCut}
+			}
 			outputPath := filepath.Join(t.TempDir(), "bulletin.wav")
 
-			if _, err := svc.CreateBulletin(t.Context(), station, stories, tt.jingle, outputPath); err != nil {
+			if _, err := svc.CreateBulletin(t.Context(), plan, outputPath); err != nil {
 				t.Fatalf("CreateBulletin error: %v", err)
 			}
 

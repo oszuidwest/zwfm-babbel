@@ -24,7 +24,7 @@ func TestStationService_SetFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{
-		{ID: "intro", Type: models.ElementVoice, Scope: models.ScopeStationVoice, Slot: "intro"},
+		{ID: "intro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "intro"},
 		{ID: "s1", Type: models.ElementStory},
 	}}
 

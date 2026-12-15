@@ -3,116 +3,74 @@ package services
 import (
 	"fmt"
 
+	"github.com/oszuidwest/zwfm-babbel/internal/audio"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
 
-// PlanAsset is a resolved asset: its file, audio kind and cues in seconds.
-type PlanAsset struct {
-	File        string
-	Kind        string
-	MixPoint    *float64
-	LoopStart   *float64
-	LoopEnd     *float64
-	FadeSeconds *float64
-}
-
-// PlanStory is a selected story and its recording.
-type PlanStory struct {
-	ID   int64
-	File string
-}
-
-// AssetRef names an asset slot in a scope. The caller resolves the
-// station_voice scope on the bulletin's station-voice.
+// AssetRef names an asset slot in a scope. The station_voice scope resolves
+// on the bulletin's station-voice.
 type AssetRef struct {
-	Scope string
+	Scope models.AssetScope
 	Slot  string
 }
 
-// PlanElement is one block of a bulletin plan. Offset is the time from the
-// preceding block's end, with the default rule applied.
-type PlanElement struct {
-	ID       string
-	Type     models.ElementType
-	Offset   float64
-	Story    PlanStory  // story
-	Asset    *PlanAsset // voice and sound
-	Duration float64    // gap
-}
-
-// PlanBed is the bed under the elements First through Last (indices into
-// BulletinPlan.Elements). LeadIn is in seconds, from the format or the
-// asset's mix point; FadeSeconds is the format's or else the asset's.
-type PlanBed struct {
-	Asset       PlanAsset
-	First, Last int
-	LeadIn      float64
-	Gain        float64
-	Loop        bool
-	End         string
-	FadeSeconds float64
-}
-
-// BulletinPlan is a bulletin's blocks in playback order and its bed; a nil
-// Bed is a dry mix.
-type BulletinPlan struct {
-	Elements []PlanElement
-	Bed      *PlanBed
-}
-
-// buildPlan fills the format's story blocks from left to right with stories
-// in playback order and resolves its asset references in assets. A missing
-// optional asset drops its block, or the bed, before offsets are applied; a
-// missing required one or an asset of the wrong kind fails.
+// buildPlan fills the format's story blocks from left to right with the
+// pinned story files in playback order and resolves its asset references in
+// assets, whose files are pinned too. A missing optional asset drops its
+// block, or the bed, before offsets are applied; a missing required one or an
+// asset of the wrong kind fails.
 func buildPlan(
-	format *models.Format, stories []PlanStory, assets map[AssetRef]PlanAsset, pauseSeconds float64,
-) (*BulletinPlan, error) {
+	format *models.Format, stories []string, assets map[AssetRef]models.Asset, pauseSeconds float64,
+) (audio.Plan, error) {
 	if n := format.StoryBlocks(); n != len(stories) {
-		return nil, fmt.Errorf("%d stories for %d story blocks", len(stories), n)
+		return audio.Plan{}, fmt.Errorf("%d stories for %d story blocks", len(stories), n)
 	}
 	resolver := planAssets(assets)
-	plan := &BulletinPlan{}
+	var plan audio.Plan
+	var previous models.ElementType
 	position := make(map[string]int, len(format.Elements)) // element ID to plan index
 	for _, e := range format.Elements {
-		el := PlanElement{ID: e.ID, Type: e.Type}
+		var block audio.Block
 		switch e.Type {
 		case models.ElementStory:
-			el.Story, stories = stories[0], stories[1:]
+			block = audio.Block{Path: stories[0], Speech: true}
+			stories = stories[1:]
 		case models.ElementGap:
-			el.Duration = *e.Duration
+			block.Gap = *e.Duration
 		default:
 			asset, err := resolver.resolve(e.ID, e.Scope, e.Slot, e.AssetKind(), e.IsRequired())
 			if err != nil {
-				return nil, err
+				return audio.Plan{}, err
 			}
 			if asset == nil {
 				continue
 			}
-			el.Asset = asset
+			block = audio.Block{Path: asset.File, Speech: e.Type == models.ElementVoice}
 		}
 		if e.Offset != nil {
-			el.Offset = *e.Offset
-		} else if n := len(plan.Elements); n > 0 && spoken(plan.Elements[n-1].Type) && spoken(e.Type) {
-			el.Offset = pauseSeconds
+			block.Offset = *e.Offset
+		} else if len(plan.Blocks) > 0 && spoken(previous) && spoken(e.Type) {
+			block.Offset = pauseSeconds
 		}
-		position[e.ID] = len(plan.Elements)
-		plan.Elements = append(plan.Elements, el)
+		position[e.ID] = len(plan.Blocks)
+		plan.Blocks = append(plan.Blocks, block)
+		previous = e.Type
 	}
 
 	bed, err := resolver.bed(format, position)
 	if err != nil {
-		return nil, err
+		return audio.Plan{}, err
 	}
 	plan.Bed = bed
 	return plan, nil
 }
 
 // planAssets resolves format references to the bulletin's assets.
-type planAssets map[AssetRef]PlanAsset
+type planAssets map[AssetRef]models.Asset
 
 // resolve returns the asset, or nil after logging a missing optional one.
-func (a planAssets) resolve(id, scope, slot, kind string, required bool) (*PlanAsset, error) {
+func (a planAssets) resolve(id string, scope models.AssetScope, slot string, kind models.AssetKind, required bool) (*models.Asset, error) {
 	asset, ok := a[AssetRef{scope, slot}]
 	switch {
 	case !ok && required:
@@ -129,7 +87,7 @@ func (a planAssets) resolve(id, scope, slot, kind string, required bool) (*PlanA
 // bed resolves the format's bed under its surviving anchors; nil is a dry
 // mix. The lead-in and fade come from the format, or else from the asset's
 // cues.
-func (a planAssets) bed(format *models.Format, position map[string]int) (*PlanBed, error) {
+func (a planAssets) bed(format *models.Format, position map[string]int) (*audio.Bed, error) {
 	bed := format.Bed
 	if bed == nil {
 		return nil, nil
@@ -139,11 +97,12 @@ func (a planAssets) bed(format *models.Format, position map[string]int) (*PlanBe
 	if !ok {
 		return nil, nil
 	}
-	asset, err := a.resolve("bed", bed.Scope, bed.Slot, "sound", bed.IsRequired())
+	asset, err := a.resolve("bed", bed.Scope, bed.Slot, models.AssetSound, bed.IsRequired())
 	if err != nil || asset == nil {
 		return nil, err
 	}
-	planBed := &PlanBed{Asset: *asset, First: first, Last: last, Gain: bed.Gain, Loop: bed.Loop, End: bed.End}
+	planBed := &audio.Bed{Path: asset.File, First: first, Last: last, Gain: bed.Gain, Loop: bed.Loop, End: bed.End,
+		LoopStart: asset.LoopStart, LoopEnd: asset.LoopEnd}
 	switch {
 	case bed.LeadIn.Seconds != nil:
 		planBed.LeadIn = *bed.LeadIn.Seconds

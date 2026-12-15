@@ -5,6 +5,8 @@ package services
 import (
 	"errors"
 	"fmt"
+	"math"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -22,11 +24,14 @@ import (
 )
 
 type formatFixture struct {
-	db       *gorm.DB
-	station  models.Station
-	stations *repository.StationRepository
-	service  *BulletinService
-	alerts   *capturingAlerter
+	db           *gorm.DB
+	cfg          *config.Config
+	ffmpeg       string
+	station      models.Station
+	stationVoice models.StationVoice
+	stations     *repository.StationRepository
+	service      *BulletinService
+	alerts       *capturingAlerter
 }
 
 // newFormatFixture creates a station without a format, one station-voice and
@@ -47,7 +52,8 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 	}}
 	station := createTestStation(t, db)
 	voice := createNamedVoice(t, db, t.Name())
-	if err := db.Create(&models.StationVoice{StationID: station.ID, VoiceID: voice.ID}).Error; err != nil {
+	stationVoice := models.StationVoice{StationID: station.ID, VoiceID: voice.ID}
+	if err := db.Create(&stationVoice).Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -77,10 +83,12 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 
 	stations := repository.NewStationRepository(db)
 	alerts := &capturingAlerter{}
-	return &formatFixture{db: db, station: station, stations: stations, alerts: alerts, service: NewBulletinService(BulletinServiceDeps{
-		TxManager: repository.NewTxManager(db), BulletinRepo: repository.NewBulletinRepository(db), StationRepo: stations,
-		StoryRepo: repository.NewStoryRepository(db), AudioSvc: audio.NewService(cfg), Config: cfg, Alerts: alerts,
-	})}
+	return &formatFixture{db: db, cfg: cfg, ffmpeg: ffmpegPath, station: station, stationVoice: stationVoice, stations: stations,
+		alerts: alerts, service: NewBulletinService(BulletinServiceDeps{
+			TxManager: repository.NewTxManager(db), BulletinRepo: repository.NewBulletinRepository(db), StationRepo: stations,
+			StoryRepo: repository.NewStoryRepository(db), AssetRepo: repository.NewAssetRepository(db), AudioSvc: audio.NewService(cfg),
+			Config: cfg, Alerts: alerts,
+		})}
 }
 
 // setStoryBlocks stores a format of n story blocks and returns its revision.
@@ -196,5 +204,77 @@ func TestBulletinJobService_ShortageFailsTheJob(t *testing.T) {
 	if err != nil || stored.Status != models.BulletinJobFailed || stored.ErrorCode != apperrors.CodeBulletinInsufficientStories ||
 		stored.ErrorDetail != "2 playable stories for 3 story blocks" {
 		t.Fatalf("stored job = %#v, %v; want failed with insufficient_stories and its counts", stored, err)
+	}
+}
+
+// saveAsset renders source into a new asset file and stores it in slot of
+// owner in scope.
+func (f *formatFixture) saveAsset(t *testing.T, scope models.AssetScope, owner int64, asset models.Asset, source string) {
+	t.Helper()
+	asset.File = utils.NewAssetFilename()
+	channels := "2"
+	if asset.Kind == models.AssetSpeech {
+		channels = "1"
+	}
+	if err := os.MkdirAll(f.cfg.Audio.AssetsPath(), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	//nolint:gosec // Test fixture audio from the ffmpeg on PATH.
+	out, err := exec.CommandContext(t.Context(), f.ffmpeg, "-v", "error", "-f", "lavfi", "-i", source,
+		"-ar", "48000", "-ac", channels, "-y", utils.AssetPath(f.cfg, asset.File)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("render asset audio: %v: %s", err, out)
+	}
+	if err := repository.NewAssetRepository(f.db).Save(t.Context(), scope, owner, 0, &asset); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A format plays the station's opener, the station-voice's intro over the
+// opener's end and its bed under the speech; a missing optional outro is
+// skipped, a missing required asset fails with the bulletin alert.
+func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
+	f := newFormatFixture(t, 2)
+	id := f.station.ID
+	f.saveAsset(t, models.AssetScopeStation, id, models.Asset{Slot: "opener", Kind: models.AssetSound},
+		"sine=frequency=600:duration=2")
+	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoice.ID, models.Asset{Slot: "intro", Kind: models.AssetSpeech},
+		"sine=frequency=3000:duration=1")
+	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoice.ID,
+		models.Asset{Slot: "jingle", Kind: models.AssetSound, MixPoint: new(1.0)}, "sine=frequency=200:duration=4")
+	format := &models.Format{Version: 1, Elements: []models.FormatElement{
+		{ID: "opener", Type: models.ElementSound, Scope: models.AssetScopeStation, Slot: "opener"},
+		{ID: "intro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "intro", Offset: new(-0.5)},
+		{ID: "s1", Type: models.ElementStory},
+		{ID: "s2", Type: models.ElementStory},
+		{ID: "outro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "outro", Required: new(false)},
+	}, Bed: &models.FormatBed{Scope: models.AssetScopeStationVoice, Slot: "jingle", First: "intro", Last: "outro",
+		LeadIn: models.LeadIn{Cue: "mix_point"}, End: models.BedEndFade, FadeSeconds: new(1.0)}}
+	if _, err := f.stations.SetFormat(t.Context(), id, format); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&models.Station{}).Where("id = ?", id).Update("pause_seconds", 0.5).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := f.service.Create(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The opener ends at 2 s, the intro plays from 1.5 s, the stories of 1 s
+	// follow 0.5 s apart; the one-shot bed ends before the speech.
+	if want := 5.5; math.Abs(created.DurationSeconds-want) > 0.01 {
+		t.Fatalf("duration = %.3f s, want %.3f s", created.DurationSeconds, want)
+	}
+
+	if err := repository.NewAssetRepository(f.db).Delete(t.Context(), models.AssetScopeStation, id, "opener"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.service.Create(t.Context(), id)
+	if _, ok := errors.AsType[*apperrors.AudioError](err); !ok || !strings.Contains(err.Error()+fmt.Sprint(errors.Unwrap(err)), "opener") {
+		t.Fatalf("Create() without the required opener error = %v, want an audio failure naming it", err)
+	}
+	if keys := f.alertKeys(); keys[len(keys)-1] != fmt.Sprintf("bulletin:station:%d", id) {
+		t.Fatalf("alerts = %v, want the bulletin alert last", keys)
 	}
 }

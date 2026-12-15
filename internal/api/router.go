@@ -85,6 +85,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		BulletinRepo: bulletinRepo,
 		StationRepo:  stationRepo,
 		StoryRepo:    storyRepo,
+		AssetRepo:    assetRepo,
 		AudioSvc:     audioSvc,
 		Config:       cfg,
 		Alerts:       alerts,

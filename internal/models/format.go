@@ -37,7 +37,7 @@ type Format struct {
 type FormatElement struct {
 	ID       string      `json:"id"`
 	Type     ElementType `json:"type"`
-	Scope    string      `json:"scope,omitempty"`
+	Scope    AssetScope  `json:"scope,omitempty"`
 	Slot     string      `json:"slot,omitempty"`
 	Required *bool       `json:"required,omitempty"`
 	Duration *float64    `json:"duration,omitempty"`
@@ -46,16 +46,16 @@ type FormatElement struct {
 
 // FormatBed is a sound asset under the blocks from First through Last.
 type FormatBed struct {
-	Scope       string   `json:"scope"`
-	Slot        string   `json:"slot"`
-	Required    *bool    `json:"required,omitempty"`
-	First       string   `json:"first"`
-	Last        string   `json:"last"`
-	LeadIn      LeadIn   `json:"lead_in"`
-	Gain        float64  `json:"gain"`
-	Loop        bool     `json:"loop"`
-	End         string   `json:"end"`
-	FadeSeconds *float64 `json:"fade_seconds"`
+	Scope       AssetScope `json:"scope"`
+	Slot        string     `json:"slot"`
+	Required    *bool      `json:"required,omitempty"`
+	First       string     `json:"first"`
+	Last        string     `json:"last"`
+	LeadIn      LeadIn     `json:"lead_in"`
+	Gain        float64    `json:"gain"`
+	Loop        bool       `json:"loop"`
+	End         string     `json:"end"`
+	FadeSeconds *float64   `json:"fade_seconds"`
 }
 
 // LeadIn is the time from the bed's start to its first anchor: fixed seconds
@@ -64,12 +64,6 @@ type LeadIn struct {
 	Seconds *float64 `json:"seconds,omitempty"`
 	Cue     string   `json:"cue,omitempty"`
 }
-
-// Asset scopes a format reference resolves in.
-const (
-	ScopeStation      = "station"
-	ScopeStationVoice = "station_voice"
-)
 
 // Bed endings.
 const (
@@ -86,11 +80,11 @@ func (b FormatBed) IsRequired() bool { return b.Required == nil || *b.Required }
 
 // AssetKind is the audio kind a reference needs: speech for a voice block,
 // sound for a sound block and the bed.
-func (e FormatElement) AssetKind() string {
+func (e FormatElement) AssetKind() AssetKind {
 	if e.Type == ElementVoice {
-		return "speech"
+		return AssetSpeech
 	}
-	return "sound"
+	return AssetSound
 }
 
 // StoryBlocks counts the format's story blocks.
@@ -228,8 +222,8 @@ func (v *formatIssues) leadIn(l LeadIn) {
 	}
 }
 
-func (v *formatIssues) reference(path, scope, slot string) {
-	if scope != ScopeStation && scope != ScopeStationVoice {
+func (v *formatIssues) reference(path string, scope AssetScope, slot string) {
+	if scope != AssetScopeStation && scope != AssetScopeStationVoice {
 		v.add(path+"scope", "invalid_choice", "must be station or station_voice")
 	}
 	if !slotPattern.MatchString(slot) {
