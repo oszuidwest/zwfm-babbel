@@ -198,6 +198,27 @@ describe('OpenAPI Contract', () => {
         }, 'POST /api/v1/stations pause_seconds default'),
       apiScenario('GET', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`),
       apiScenario('PUT', '/api/v1/stations/{id}', () => `/stations/${ctx.station.id}`, () => stationBody('Contract Updated Station')),
+      apiScenario('GET', '/api/v1/stations/{id}/format', () => `/stations/${ctx.station.id}/format`),
+      scenario('PUT', '/api/v1/stations/{id}/format', async () => {
+          const station = await global.helpers.createStation(global.resources, 'Contract Format Station');
+          const endpoint = `/stations/${station.id}/format`;
+          const format = {
+            version: 1,
+            elements: [{ id: 's1', type: 'story' }, { id: 'pause', type: 'gap', duration: 0.5 }, { id: 's2', type: 'story' }]
+          };
+          const response = await apiCall('PUT', '/api/v1/stations/{id}/format', endpoint, format);
+          expect(response.status).toBe(200);
+          expect(response.data).toEqual({ revision: 2, format });
+
+          // A required station asset the station lacks is named by its path.
+          const missing = await apiCall('PUT', '/api/v1/stations/{id}/format', endpoint, {
+            version: 1,
+            elements: [{ id: 'opener', type: 'sound', scope: 'station', slot: 'opener' }, { id: 's1', type: 'story' }]
+          });
+          expect(missing.status).toBe(422);
+          expect(missing.data.errors).toEqual([expect.objectContaining({ field: 'elements[0].slot', code: 'not_found' })]);
+          return response;
+        }),
       scenario('DELETE', '/api/v1/stations/{id}', async () => {
           const station = await global.helpers.createStation(global.resources, 'Contract Delete Station');
           const response = await apiCall('DELETE', '/api/v1/stations/{id}', `/stations/${station.id}`);

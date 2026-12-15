@@ -69,6 +69,12 @@ var migrations = []migration{
     CONSTRAINT fk_station_voice_assets_station_voice FOREIGN KEY (station_voice_id) REFERENCES station_voices(id) ON DELETE CASCADE
 )`,
 	}},
+	{4, []string{
+		// The bulletin format per station, null until staff set one, and the
+		// format revision each bulletin was made with.
+		`ALTER TABLE stations ADD COLUMN format JSON NULL, ADD COLUMN format_revision INT NOT NULL DEFAULT 0`,
+		`ALTER TABLE bulletins ADD COLUMN format_revision INT NULL`,
+	}},
 }
 
 // baseSchema is the schema of Babbel 1.1.

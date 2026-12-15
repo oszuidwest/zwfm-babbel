@@ -152,12 +152,12 @@ func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 		return
 	}
 
-	if noStories, ok := errors.AsType[*apperrors.NoStoriesError](err); ok {
-		logError("bulletin", "no_stories", err)
+	if shortage, ok := errors.AsType[*apperrors.ShortageError](err); ok {
+		logError("bulletin", "shortage", err)
 		utils.ProblemExtended(c, http.StatusConflict,
-			noStories.Error(),
-			apperrors.CodeBulletinNoStories,
-			"Add active stories with audio before generating a bulletin",
+			shortage.Error(),
+			shortage.Code(),
+			"Add playable stories, or remove story blocks from the station format",
 		)
 		return
 	}
@@ -324,7 +324,7 @@ func errorLevel(errorType string) slog.Level {
 		// Client errors and disconnects: the response tells the client what
 		// to fix, or nobody reads it, and the access log records the status.
 		return slog.LevelDebug
-	case "rate_limited", "upstream_failed", "no_stories", "database_busy":
+	case "rate_limited", "upstream_failed", "shortage", "database_busy":
 		// Operational signals: repeated occurrences may need operator attention.
 		return slog.LevelWarn
 	default:

@@ -95,7 +95,7 @@ func (s *BulletinService) Create(ctx context.Context, stationID int64) (*models.
 }
 
 // create renders and stores a bulletin and reports the outcome to the
-// station's bulletin alert; finalize joins the persistence transaction.
+// station's alerts; finalize joins the persistence transaction.
 // Callers must hold the station lock (LockStation) so story selection and
 // fair-rotation updates never interleave per station.
 func (s *BulletinService) create(
@@ -104,6 +104,10 @@ func (s *BulletinService) create(
 	finalize func(context.Context, int64) error,
 ) (int64, error) {
 	id, err := s.build(ctx, stationID, finalize)
+	if err == nil {
+		s.alerts.Resolve(ctx, formatAlertKey(stationID), fmt.Sprintf("Bulletin format set for station %d", stationID),
+			"A bulletin was stored for the station again.")
+	}
 	s.ReportOutcome(ctx, stationID, err)
 	return id, err
 }
@@ -120,14 +124,22 @@ func (s *BulletinService) build(
 		return 0, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
 	}
 
-	stories, err := s.selectStories(ctx, stationID, station.MaxStoriesPerBlock)
+	if station.Format == nil {
+		return 0, apperrors.NoFormat(stationID)
+	}
+	blocks := station.Format.StoryBlocks()
+
+	stories, err := s.selectStories(ctx, stationID, blocks)
 	if err != nil {
 		return 0, err
 	}
 
-	if len(stories) == 0 {
-		return 0, apperrors.NoStories(stationID)
+	// Every story block must be filled; a shortage stops before rendering.
+	if len(stories) < blocks {
+		return 0, apperrors.Shortage(stationID, len(stories), blocks)
 	}
+	s.alerts.Resolve(ctx, shortageAlertKey(stationID), fmt.Sprintf("Enough stories for station %d", stationID),
+		fmt.Sprintf("A selection filled all %d story blocks again.", blocks))
 
 	logMixedVoices(stationID, stories)
 
@@ -144,11 +156,12 @@ func (s *BulletinService) build(
 	}
 
 	return s.saveBulletinToDatabase(ctx, saveBulletinParams{
-		StationID:    stationID,
-		BulletinPath: bulletinPath,
-		Duration:     totalDuration,
-		FileSize:     fileSize,
-		Stories:      stories,
+		StationID:      stationID,
+		BulletinPath:   bulletinPath,
+		Duration:       totalDuration,
+		FileSize:       fileSize,
+		Stories:        stories,
+		FormatRevision: station.FormatRevision,
 	}, finalize)
 }
 
@@ -192,11 +205,12 @@ func (s *BulletinService) generateBulletinAudio(
 }
 
 type saveBulletinParams struct {
-	StationID    int64
-	BulletinPath string
-	Duration     float64
-	FileSize     int64
-	Stories      []repository.BulletinStoryData
+	StationID      int64
+	BulletinPath   string
+	Duration       float64
+	FileSize       int64
+	Stories        []repository.BulletinStoryData
+	FormatRevision int
 }
 
 // saveBulletinToDatabase stores the bulletin and story links atomically.
@@ -225,12 +239,13 @@ func (s *BulletinService) saveBulletinToDatabase(
 	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
 		filename := filepath.Base(params.BulletinPath)
 		id, err := s.bulletinRepo.Create(txCtx, repository.CreateBulletinParams{
-			StationID:  params.StationID,
-			Filename:   filename,
-			AudioFile:  filename,
-			Duration:   params.Duration,
-			FileSize:   params.FileSize,
-			StoryCount: len(params.Stories),
+			StationID:      params.StationID,
+			Filename:       filename,
+			AudioFile:      filename,
+			Duration:       params.Duration,
+			FileSize:       params.FileSize,
+			StoryCount:     len(params.Stories),
+			FormatRevision: params.FormatRevision,
 		})
 		if err != nil {
 			return err
@@ -269,10 +284,22 @@ func (s *BulletinService) saveBulletinToDatabase(
 }
 
 // bulletinAlertKey is the alert of a station whose bulletin request ended
-// without a bulletin: no stories, a failed database or audio step, or a
-// bulletin file that cannot be served. A stored or served bulletin resolves it.
+// without a bulletin: a failed database or audio step, or a bulletin file that
+// cannot be served. A stored or served bulletin resolves it.
 func bulletinAlertKey(stationID int64) string {
 	return fmt.Sprintf("bulletin:station:%d", stationID)
+}
+
+// formatAlertKey is the alert of a station without a format. A stored
+// bulletin resolves it; a served one does not.
+func formatAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin_format:%d", stationID)
+}
+
+// shortageAlertKey is the alert of a station with fewer playable stories than
+// story blocks. A selection that fills every block resolves it.
+func shortageAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin_shortage:%d", stationID)
 }
 
 // ReportUnservable raises the station's bulletin alert for a bulletin file
@@ -286,19 +313,27 @@ func (s *BulletinService) ReportUnservable(ctx context.Context, stationID, bulle
 
 // ReportOutcome reports how a request for a station's bulletin ended: a
 // stored or served bulletin resolves the station's bulletin alert, a database
-// or audio failure raises it. A client error such as an unknown station does
-// neither.
+// or audio failure raises it. A missing format or a shortage raises its own
+// alert. A client error such as an unknown station does neither.
 func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, err error) {
 	if err == nil {
 		s.alerts.Resolve(ctx, bulletinAlertKey(stationID), fmt.Sprintf("Bulletins recovered for station %d", stationID),
 			"A bulletin was stored or served successfully again.")
 		return
 	}
-	if isNoStories(err) {
+	if shortage, ok := errors.AsType[*apperrors.ShortageError](err); ok {
 		s.alerts.Alert(ctx, notify.Event{
-			Key:     bulletinAlertKey(stationID),
-			Summary: fmt.Sprintf("No stories available for station %d", stationID),
-			Details: "No eligible stories are available, so no on-air bulletin can be generated for this station.",
+			Key:     shortageAlertKey(stationID),
+			Summary: fmt.Sprintf("Too few stories for station %d: %s", stationID, shortage.Error()),
+			Details: shortage.Error() + ", so no on-air bulletin can be generated for this station.",
+		})
+		return
+	}
+	if isNoFormat(err) {
+		s.alerts.Alert(ctx, notify.Event{
+			Key:     formatAlertKey(stationID),
+			Summary: fmt.Sprintf("No bulletin format for station %d", stationID),
+			Details: "The station has no bulletin format, so no bulletin can be generated until staff set one.",
 		})
 		return
 	}
@@ -372,7 +407,7 @@ func (s *BulletinService) selectStories(
 
 // filterStoriesWithMissingAudio skips unavailable files that would abort the
 // entire FFmpeg mix. Database eligibility alone does not guarantee a file exists.
-// If none remain, generation returns NoStories.
+// Too few remaining is a shortage.
 func (s *BulletinService) filterStoriesWithMissingAudio(
 	stories []repository.BulletinStoryData, stationID int64,
 ) []repository.BulletinStoryData {
