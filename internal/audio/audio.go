@@ -394,11 +394,10 @@ const maxBulletinSeconds = 3600
 
 // Block is one block of a bulletin plan: a pinned file, or Gap seconds of
 // silence when Path is empty. Offset is the time from the preceding block's
-// end; a negative offset overlaps it. Speech is mono and upmixed to stereo;
-// any other file plays in stereo at its own level.
+// end; a negative offset overlaps it. File blocks play in stereo, with mono
+// speech upmixed to match.
 type Block struct {
 	Path   string
-	Speech bool
 	Gap    float64
 	Offset float64
 }
@@ -465,7 +464,6 @@ type timeline struct {
 // block plays a file from frame start to frame end; a gap has no file.
 type block struct {
 	path       string
-	speech     bool
 	start, end int64
 }
 
@@ -499,7 +497,7 @@ func layout(plan Plan, lengths []int64, bedLength int64) (timeline, error) {
 	for i, b := range plan.Blocks {
 		start := previousEnd + frames(b.Offset)
 		previousEnd = start + lengths[i]
-		t.blocks = append(t.blocks, block{path: b.Path, speech: b.Speech, start: start, end: previousEnd})
+		t.blocks = append(t.blocks, block{path: b.Path, start: start, end: previousEnd})
 	}
 	if plan.Bed != nil {
 		b, err := placeBed(*plan.Bed, t.blocks, bedLength)
@@ -576,8 +574,8 @@ func (b bed) backtime(loop bool, loopFrom, loopTo, length int64) (bed, error) {
 	ending, region := length-loopTo, loopTo-loopFrom
 	fill := b.end - loopFrom - ending
 	switch {
-	// Cues are stored in milliseconds, so less is a loop to the end.
-	case ending < bulletinSampleRate/1000:
+	// Compare at the precision used to store an EOF cue.
+	case seconds(loopTo) >= models.RoundMillis(seconds(length)):
 		return bed{}, &BacktimeError{"it has no recorded ending after the loop end"}
 	case fill < 0:
 		return bed{}, &BacktimeError{fmt.Sprintf("the %.3f s window cannot hold the %.3f s head and the %.3f s ending",
@@ -641,11 +639,7 @@ func (t timeline) graph() (inputs, filters []string) {
 		}
 		i := len(inputs) / 2
 		inputs = append(inputs, "-i", b.path)
-		upmix := ""
-		if b.speech {
-			upmix = "aformat=channel_layouts=stereo,"
-		}
-		filters = append(filters, fmt.Sprintf("[%d:a]%sadelay=%dS:all=1[block%d]", i, upmix, b.start, i))
+		filters = append(filters, fmt.Sprintf("[%d:a]aformat=channel_layouts=stereo,adelay=%dS:all=1[block%d]", i, b.start, i))
 		fmt.Fprintf(&mix, "[block%d]", i)
 	}
 	if b := t.bed; b != nil {

@@ -187,7 +187,7 @@ func TestService_CreateBulletinNormalizesLoudness(t *testing.T) {
 			for i := range 2 {
 				path := filepath.Join(dir, fmt.Sprintf("story_%d.wav", i))
 				runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", tt.source, "-af", "volume=5dB", "-ar", "48000", "-ac", "1", "-y", path)
-				plan.Blocks = append(plan.Blocks, Block{Path: path, Speech: true, Offset: float64(i) * 0.5})
+				plan.Blocks = append(plan.Blocks, Block{Path: path, Offset: float64(i) * 0.5})
 			}
 			if tt.bed {
 				path := filepath.Join(dir, "bed.wav")

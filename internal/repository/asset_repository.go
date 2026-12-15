@@ -48,14 +48,7 @@ func (r *AssetRepository) findOwner(ctx context.Context, scope models.AssetScope
 	if strength != "" {
 		query = query.Clauses(clause.Locking{Strength: strength})
 	}
-	var ids []int64
-	if err := query.Scan(&ids).Error; err != nil {
-		return ParseDBError(err)
-	}
-	if len(ids) == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return ParseDBError(query.Take(new(int64)).Error)
 }
 
 // List returns the assets of ownerID in scope, ordered by slot.
@@ -108,7 +101,14 @@ func (r *AssetRepository) Save(ctx context.Context, scope models.AssetScope, own
 
 // Delete removes the asset in slot of ownerID in scope.
 func (r *AssetRepository) Delete(ctx context.Context, scope models.AssetScope, ownerID int64, slot string) error {
-	return ParseDBError(r.owned(ctx, scope, ownerID).Where("slot = ?", slot).Delete(&models.Asset{}).Error)
+	result := r.owned(ctx, scope, ownerID).Where("slot = ?", slot).Delete(&models.Asset{})
+	if result.Error != nil {
+		return ParseDBError(result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // StationVoiceSlots is the asset kind by slot of one station-voice.

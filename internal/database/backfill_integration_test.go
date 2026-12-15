@@ -73,14 +73,18 @@ func notImported(t *testing.T, logs *bytes.Buffer) []string {
 	return got
 }
 
-func columnsOf(t *testing.T, conn *sql.Conn, table string) map[string]bool {
+func checkLegacyColumns(t *testing.T, conn *sql.Conn, present bool, table string, names ...string) {
 	t.Helper()
 	columns, err := querySet[string](t.Context(), conn, `SELECT COLUMN_NAME FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '`+table+`'`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return columns
+	for _, name := range names {
+		if columns[name] != present {
+			t.Errorf("%s.%s present = %t, want %t", table, name, columns[name], present)
+		}
+	}
 }
 
 // Migration 5 waits until every configured station-voice recording is an
@@ -146,9 +150,9 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 		if got := recorded(t, conn); slices.Contains(got, 5) != wantApplied || slices.Contains(got, 6) != wantApplied {
 			t.Errorf("recorded %v, want 5 and 6 applied: %v", got, wantApplied)
 		}
-		if got := columnsOf(t, conn, "station_voices")["audio_file"] || columnsOf(t, conn, "stations")["max_stories_per_block"]; got == wantApplied {
-			t.Errorf("old columns present = %v, want %v", got, !wantApplied)
-		}
+		checkLegacyColumns(t, conn, !wantApplied, "stations", "max_stories_per_block")
+		checkLegacyColumns(t, conn, !wantApplied, "station_voices", "audio_file", "intro_file", "intro_duration_seconds",
+			"outro_file", "outro_duration_seconds", "mix_point", "bed_loop", "bed_fade_out")
 		if got := notImported(t, logs); !slices.Equal(got, wantNotImported) {
 			t.Errorf("not imported = %v, want %v", got, wantNotImported)
 		}

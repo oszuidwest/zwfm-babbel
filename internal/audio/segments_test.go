@@ -122,6 +122,11 @@ func TestLayout(t *testing.T) {
 		in:      story(backtime, 2.0004),
 		wantErr: "bed cannot backtime: it has no recorded ending after the loop end",
 	}, {
+		name: "backtime with one stored millisecond of ending",
+		in:   story(backtime, 2.00075),
+		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), loopLen: frames(1), body: frames(3.99925), endFrom: frames(2),
+			fadeFrom: frames(5), end: frames(5)}, end: frames(5)},
+	}, {
 		name:    "backtime window shorter than head and ending",
 		in:      story(backtime, 7),
 		wantErr: "bed cannot backtime: the 5.000 s window cannot hold the 1.000 s head and the 5.000 s ending",
@@ -177,7 +182,7 @@ func renderStories(t *testing.T, storySeconds []float64, bed Bed, bedSource stri
 		path := filepath.Join(dir, fmt.Sprintf("story_%d.wav", i))
 		runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=3000:duration=%g", seconds),
 			"-ar", "48000", "-ac", "1", "-y", path)
-		plan.Blocks = append(plan.Blocks, Block{Path: path, Speech: true, Offset: min(float64(i), 1) * 0.5})
+		plan.Blocks = append(plan.Blocks, Block{Path: path, Offset: min(float64(i), 1) * 0.5})
 	}
 	bed.Path, bed.Last = filepath.Join(dir, "bed.wav"), len(storySeconds)-1
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", bedSource, "-ar", "48000", "-ac", "2", "-y", bed.Path)
@@ -351,7 +356,7 @@ func TestService_CreateBulletinPlaysPinnedFiles(t *testing.T) {
 
 	outputPath := filepath.Join(t.TempDir(), "bulletin.wav")
 	seconds, err := svc.CreateBulletin(t.Context(), Plan{
-		Blocks: []Block{{Path: pinnedStory, Speech: true}},
+		Blocks: []Block{{Path: pinnedStory}},
 		Bed:    &Bed{Path: pinnedBed, LeadIn: 1, End: models.BedEndCut},
 	}, outputPath)
 	if err != nil {
@@ -386,7 +391,7 @@ func TestService_CreateBulletinOverlapsASoundBlock(t *testing.T) {
 	runFFmpeg(t, ffmpeg, "-f", "lavfi", "-i", "sine=f=3000:r=48000:d=2", "-ac", "2", sound)
 	path := filepath.Join(dir, "bulletin.wav")
 	seconds, err := svc.CreateBulletin(t.Context(), Plan{Blocks: []Block{
-		{Path: speech, Speech: true}, {Path: sound, Offset: -1},
+		{Path: speech}, {Path: sound, Offset: -1},
 	}}, path)
 	if err != nil {
 		t.Fatal(err)

@@ -20,20 +20,10 @@ type StationVoiceServiceDeps struct {
 	VoiceRepo        *repository.VoiceRepository
 }
 
-type stationVoiceRepository interface {
-	Create(context.Context, *models.StationVoice) error
-	GetByID(context.Context, int64) (*models.StationVoice, error)
-	GetForUpdate(context.Context, int64) (*models.StationVoice, error)
-	Update(context.Context, int64, *repository.StationVoiceUpdate) error
-	IsCombinationTaken(context.Context, int64, int64, *int64) (bool, error)
-	Delete(context.Context, int64) error
-	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.StationVoice], error)
-}
-
 // StationVoiceService manages station-voice relationships.
 type StationVoiceService struct {
 	txManager        repository.TxManager
-	stationVoiceRepo stationVoiceRepository
+	stationVoiceRepo *repository.StationVoiceRepository
 	stationRepo      *repository.StationRepository
 	voiceRepo        *repository.VoiceRepository
 }

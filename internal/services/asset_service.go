@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -64,9 +63,6 @@ func (s *AssetService) List(ctx context.Context, scope models.AssetScope, ownerI
 // Get returns the asset in slot of the owner ownerID in scope.
 func (s *AssetService) Get(ctx context.Context, scope models.AssetScope, ownerID int64, slot string) (*models.Asset, error) {
 	asset, err := s.repo.ResolveAsset(ctx, scope, ownerID, slot)
-	if errors.Is(err, repository.ErrNotFound) {
-		return nil, apperrors.NotFoundWithCause("Asset", err)
-	}
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
 	}
@@ -179,13 +175,8 @@ func (s *AssetService) Delete(ctx context.Context, scope models.AssetScope, owne
 		if err := s.repo.LockOwner(txCtx, scope, ownerID); err != nil {
 			return apperrors.TranslateRepoErrorWithID(scope.Owner().Resource, ownerID, apperrors.OpQuery, err)
 		}
-		if _, err := s.Get(txCtx, scope, ownerID, slot); err != nil {
-			return err
-		}
-		if err := s.repo.Delete(txCtx, scope, ownerID, slot); err != nil {
-			return apperrors.TranslateRepoError("Asset", apperrors.OpDelete, err)
-		}
-		return nil
+		err := s.repo.Delete(txCtx, scope, ownerID, slot)
+		return apperrors.TranslateRepoError("Asset", apperrors.OpDelete, err)
 	})
 }
 

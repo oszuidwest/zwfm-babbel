@@ -52,23 +52,23 @@ func TestBuildPlan(t *testing.T) {
 		wantErr string
 	}{
 		{name: "full", assets: full,
-			want: "opener.wav@0 intro.wav*@-2.5 11.wav*@1 sting.wav@0 22.wav*@0 gap0.5@0 outro.wav*@0 jingle.wav[1..6 lead=4 fade=1.5]"},
+			want: "opener.wav@0 intro.wav@-2.5 11.wav@1 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0 jingle.wav[1..6 lead=4 fade=1.5]"},
 		// Skipping the optional sting restores the spoken pause between the stories.
 		{name: "optional sting skipped", assets: without("station/sting"),
-			want: "opener.wav@0 intro.wav*@-2.5 11.wav*@1 22.wav*@1 gap0.5@0 outro.wav*@0 jingle.wav[1..5 lead=4 fade=1.5]"},
+			want: "opener.wav@0 intro.wav@-2.5 11.wav@1 22.wav@1 gap0.5@0 outro.wav@0 jingle.wav[1..5 lead=4 fade=1.5]"},
 		// The bed runs from the first surviving anchor in its range.
 		{name: "optional intro and outro skipped", assets: without("station_voice/intro", "station_voice/outro"),
-			want: "opener.wav@0 11.wav*@0 sting.wav@0 22.wav*@0 gap0.5@0 jingle.wav[1..4 lead=4 fade=1.5]"},
+			want: "opener.wav@0 11.wav@0 sting.wav@0 22.wav@0 gap0.5@0 jingle.wav[1..4 lead=4 fade=1.5]"},
 		{name: "optional bed skipped", assets: without("station_voice/jingle"),
-			want: "opener.wav@0 intro.wav*@-2.5 11.wav*@1 sting.wav@0 22.wav*@0 gap0.5@0 outro.wav*@0"},
+			want: "opener.wav@0 intro.wav@-2.5 11.wav@1 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0"},
 		{name: "explicit zero and seconds lead-in", assets: full, edit: func(f *models.Format) {
 			f.Elements[2].Offset = new(0.0)
 			f.Bed.LeadIn, f.Bed.FadeSeconds, f.Bed.End = models.LeadIn{Seconds: new(2.0)}, new(0.0), "cut"
-		}, want: "opener.wav@0 intro.wav*@-2.5 11.wav*@0 sting.wav@0 22.wav*@0 gap0.5@0 outro.wav*@0 jingle.wav[1..6 lead=2 fade=0]"},
+		}, want: "opener.wav@0 intro.wav@-2.5 11.wav@0 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0 jingle.wav[1..6 lead=2 fade=0]"},
 		// Even a required bed that is missing: an empty range is dry.
 		{name: "empty bed range is dry", assets: without("station_voice/intro", "station_voice/jingle"), edit: func(f *models.Format) {
 			f.Bed.First, f.Bed.Last, f.Bed.Required = "intro", "intro", nil
-		}, want: "opener.wav@0 11.wav*@0 sting.wav@0 22.wav*@0 gap0.5@0 outro.wav*@0"},
+		}, want: "opener.wav@0 11.wav@0 sting.wav@0 22.wav@0 gap0.5@0 outro.wav@0"},
 		{name: "required opener missing", assets: without("station/opener"), wantErr: `bulletin.missing_asset Required sound asset "opener" of station 3 is missing`},
 		{name: "required bed missing", assets: without("station_voice/jingle"), edit: func(f *models.Format) { f.Bed.Required = nil },
 			wantErr: `bulletin.missing_asset Required sound asset "jingle" of station-voice 7 is missing`},
@@ -110,17 +110,14 @@ func TestBuildPlan(t *testing.T) {
 	}
 }
 
-// describePlan lists each block as file@offset, speech marked with a star
-// and gaps as their length, then the bed's anchors, lead-in and fade.
+// describePlan lists the blocks as file@offset or gap seconds@offset, then
+// the bed's anchors, lead-in and fade.
 func describePlan(plan audio.Plan) string {
 	var parts []string
 	for _, b := range plan.Blocks {
 		name := b.Path
 		if b.Path == "" {
 			name = fmt.Sprintf("gap%g", b.Gap)
-		}
-		if b.Speech {
-			name += "*"
 		}
 		parts = append(parts, fmt.Sprintf("%s@%g", name, b.Offset))
 	}

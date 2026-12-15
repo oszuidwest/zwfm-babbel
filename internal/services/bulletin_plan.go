@@ -92,7 +92,7 @@ type planAssets struct {
 func (a planAssets) block(e models.FormatElement, story string) (*audio.Block, error) {
 	switch e.Type {
 	case models.ElementStory:
-		return &audio.Block{Path: story, Speech: true}, nil
+		return &audio.Block{Path: story}, nil
 	case models.ElementGap:
 		return &audio.Block{Gap: *e.Duration}, nil
 	}
@@ -100,7 +100,7 @@ func (a planAssets) block(e models.FormatElement, story string) (*audio.Block, e
 	if asset == nil || err != nil {
 		return nil, err
 	}
-	return &audio.Block{Path: asset.File, Speech: e.Type == models.ElementVoice}, nil
+	return &audio.Block{Path: asset.File}, nil
 }
 
 // resolve returns the asset, or nil after logging a missing optional one.
