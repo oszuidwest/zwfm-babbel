@@ -18,6 +18,7 @@ type StationVoiceServiceDeps struct {
 	StationVoiceRepo *repository.StationVoiceRepository
 	StationRepo      *repository.StationRepository
 	VoiceRepo        *repository.VoiceRepository
+	AssetRepo        *repository.AssetRepository
 }
 
 // StationVoiceService manages station-voice relationships.
@@ -26,6 +27,7 @@ type StationVoiceService struct {
 	stationVoiceRepo *repository.StationVoiceRepository
 	stationRepo      *repository.StationRepository
 	voiceRepo        *repository.VoiceRepository
+	assetRepo        *repository.AssetRepository
 }
 
 // NewStationVoiceService returns a station-voice service wired to deps.
@@ -35,6 +37,7 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 		stationVoiceRepo: deps.StationVoiceRepo,
 		stationRepo:      deps.StationRepo,
 		voiceRepo:        deps.VoiceRepo,
+		assetRepo:        deps.AssetRepo,
 	}
 }
 
@@ -93,6 +96,16 @@ func (s *StationVoiceService) Update(ctx context.Context, id int64, req *reposit
 func (s *StationVoiceService) validatePair(ctx context.Context, current *models.StationVoice, stationID, voiceID int64) error {
 	if stationID == current.StationID && voiceID == current.VoiceID {
 		return nil
+	}
+	// The assets were recorded for this station and voice.
+	assets, err := s.assetRepo.List(ctx, models.AssetScopeStationVoice, current.ID)
+	if err != nil {
+		return apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
+	}
+	if len(assets) > 0 {
+		return apperrors.Conflict("stationvoice.has_assets",
+			"station_id and voice_id cannot change while the station-voice has assets",
+			"Create a station-voice for the new station and voice, upload its assets, then delete this one")
 	}
 	if stationID != current.StationID {
 		if err := requireReference(ctx, s.stationRepo.Exists, "StationVoice", "station_id", stationID); err != nil {

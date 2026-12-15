@@ -3430,6 +3430,11 @@ paths:
         A `station_id` or `voice_id` that does not exist fails with 422
         (`errors[].code` is `not_found`); 404 means only that the station-voice
         in the path does not exist.
+        `station_id` and `voice_id` cannot change while the station-voice has
+        assets (409 `stationvoice.has_assets`); create a station-voice for the
+        new station and voice, upload its assets, then delete this one. This
+        check comes first, so such a change gets the 409 even when the new
+        station or voice does not exist.
       tags:
         - Station-Voices
       parameters:
@@ -5341,6 +5346,7 @@ components:
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS.
           `story.no_voice` also applies to an audio upload.
+        - `stationvoice.has_assets` - 409 `station_id` or `voice_id` cannot change while the station-voice has assets
         - `tts.upstream_failed` - 502 ElevenLabs could not be reached, failed, rejected the request or returned silent or undecodable audio
           (503 when ElevenLabs rejects the API credentials)
         - `audio.processing_failed` - 500 FFmpeg processing error
@@ -5879,6 +5885,7 @@ components:
         - `bulletin.invalid_timing` - The format does not fit its audio; the detail says why
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - The story or voice is not ready for TTS
+        - `stationvoice.has_assets` - The station or voice cannot change while the station-voice has assets
         - `story.delete_event_mismatch` - A conditional restore named a delete audit event that is not the story's latest delete event
         - `story.voice_locked` - The story has audio, so its voice can only change with new audio
       content:

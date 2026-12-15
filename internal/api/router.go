@@ -114,6 +114,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		StationVoiceRepo: stationVoiceRepo,
 		StationRepo:      stationRepo,
 		VoiceRepo:        voiceRepo,
+		AssetRepo:        assetRepo,
 	})
 
 	h := handlers.NewHandlers(handlers.HandlersDeps{
