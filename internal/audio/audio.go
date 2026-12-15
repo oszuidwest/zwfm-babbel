@@ -304,12 +304,13 @@ func storyNormalizationFilter(prefix string, stats loudnormStats) string {
 }
 
 // bulletinNormalizationFilter normalizes the stereo mix, bypassing silence.
-// Without integrated loudness, dynamic mode limits true peak.
+// Without integrated loudness, or above the 0 LUFS that loudnorm accepts as
+// measured_I, as a bed at +12 dB can be, dynamic mode limits true peak.
 func bulletinNormalizationFilter(stats loudnormStats) string {
 	if stats.silent() {
 		return "anull"
 	}
-	if math.IsInf(stats.Integrated, -1) {
+	if math.IsInf(stats.Integrated, -1) || stats.Integrated > 0 {
 		return loudnessNormalizationFilter
 	}
 
@@ -485,6 +486,19 @@ func seconds(frames int64) float64 {
 // frames, on the timeline. Each block starts at the preceding block's end
 // plus its offset.
 func layout(plan Plan, lengths []int64, bedLength int64) (timeline, error) {
+	// Bounded seconds keep the frame arithmetic below from overflowing.
+	var values []float64
+	for _, b := range plan.Blocks {
+		values = append(values, b.Offset, b.Gap)
+	}
+	if p := plan.Bed; p != nil {
+		values = append(values, p.LeadIn, p.FadeSeconds)
+	}
+	for _, v := range values {
+		if math.Abs(v) > maxBulletinSeconds {
+			return timeline{}, fmt.Errorf("a time of %g s exceeds %d s", v, maxBulletinSeconds)
+		}
+	}
 	var t timeline
 	inputs := 0
 	var previousEnd int64
@@ -569,7 +583,8 @@ func (b bed) backtime(loop bool, loopFrom, loopTo, length int64) (bed, error) {
 	ending, region := length-loopTo, loopTo-loopFrom
 	fill := b.end - loopFrom - ending
 	switch {
-	case ending <= 0:
+	// Cues are stored in milliseconds, so less is a loop to the end.
+	case ending < bulletinSampleRate/1000:
 		return bed{}, errors.New("bed: backtime needs a recorded ending after the loop end")
 	case fill < 0:
 		return bed{}, fmt.Errorf("bed: the %.3f s window cannot hold the %.3f s head and the %.3f s ending",

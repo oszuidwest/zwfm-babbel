@@ -109,6 +109,9 @@ func TestLayout(t *testing.T) {
 		name:    "backtime of a loop to the end of the file",
 		wantErr: "backtime needs a recorded ending",
 	}, {
+		name:    "backtime of a loop to the end of the file in stored milliseconds",
+		wantErr: "backtime needs a recorded ending",
+	}, {
 		name:    "backtime window shorter than head and ending",
 		wantErr: "the 5.000 s window cannot hold the 1.000 s head and the 5.000 s ending",
 	}, {
@@ -118,6 +121,11 @@ func TestLayout(t *testing.T) {
 		name:    "too many inputs",
 		plan:    Plan{Blocks: slices.Repeat([]Block{{Path: "f.wav"}}, maxBulletinInputs+1)},
 		lengths: make([]float64, maxBulletinInputs+1),
+		wantErr: "exceeds",
+	}, {
+		name:    "a gap too long for frames",
+		plan:    Plan{Blocks: []Block{{Path: "a"}, {Gap: 2e14}}},
+		lengths: []float64{1, 0},
 		wantErr: "exceeds",
 	}, {
 		name:    "too long",
@@ -146,6 +154,9 @@ func TestLayout(t *testing.T) {
 			return story(backtime, 6)
 		},
 		"backtime of a loop to the end of the file": func() (Plan, []float64, float64) { return story(backtime, 2) },
+		"backtime of a loop to the end of the file in stored milliseconds": func() (Plan, []float64, float64) {
+			return story(backtime, 2.0004)
+		},
 		"backtime window shorter than head and ending": func() (Plan, []float64, float64) {
 			return story(backtime, 7)
 		},

@@ -144,9 +144,10 @@ func TestBulletinNormalizationFilter(t *testing.T) {
 		t.Fatalf("bulletinNormalizationFilter = %q, want %q", got, want)
 	}
 
-	short := loudnormStats{Integrated: math.Inf(-1), TruePeak: -1}
-	if got := bulletinNormalizationFilter(short); got != loudnessNormalizationFilter {
-		t.Fatalf("bulletinNormalizationFilter(short mix) = %q, want dynamic normalization", got)
+	for _, dynamic := range []loudnormStats{{Integrated: math.Inf(-1), TruePeak: -1}, {Integrated: 5.5, TruePeak: 8}} {
+		if got := bulletinNormalizationFilter(dynamic); got != loudnessNormalizationFilter {
+			t.Fatalf("bulletinNormalizationFilter(%+v) = %q, want dynamic normalization", dynamic, got)
+		}
 	}
 	if got := bulletinNormalizationFilter(loudnormStats{TruePeak: math.Inf(-1)}); got != "anull" {
 		t.Fatalf("bulletinNormalizationFilter(silence) = %q, want no-op filter", got)

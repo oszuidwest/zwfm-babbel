@@ -243,7 +243,7 @@ func (s *BulletinService) resolvePlan(
 
 // pinAsset resolves the asset in ref's slot of owner and pins its file in
 // dir, with the cues of the same row. It returns nil when there is no asset
-// or its file is unavailable. A replace or delete removes the old file after
+// or its file is missing. A replace or delete removes the old file after
 // its commit, so a vanished file reads the row once more.
 func (s *BulletinService) pinAsset(ctx context.Context, dir string, ref AssetRef, owner int64) (*models.Asset, error) {
 	for retried := false; ; retried = true {
@@ -260,8 +260,11 @@ func (s *BulletinService) pinAsset(ctx context.Context, dir string, ref AssetRef
 			asset.File = pinned
 			return asset, nil
 		}
-		if retried || !errors.Is(err, os.ErrNotExist) {
-			logger.Error("Bulletin asset file is unavailable", "scope", ref.Scope, "owner_id", owner,
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, apperrors.Audio("Bulletin", "pin", fmt.Errorf("%s asset %q: %w", ref.Scope, ref.Slot, err))
+		}
+		if retried {
+			logger.Error("Bulletin asset file is missing", "scope", ref.Scope, "owner_id", owner,
 				"slot", ref.Slot, "path", path, "error", err)
 			return nil, nil
 		}
@@ -469,7 +472,10 @@ func (s *BulletinService) selectStories(
 		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 	}
 
-	stories = s.filterStoriesWithMissingAudio(stories, stationID, dir)
+	stories, err = s.filterStoriesWithMissingAudio(stories, stationID, dir)
+	if err != nil {
+		return nil, err
+	}
 
 	if len(stories) > 0 && len(stories) == limit {
 		breakingCount := 0
@@ -496,25 +502,28 @@ func (s *BulletinService) selectStories(
 }
 
 // filterStoriesWithMissingAudio pins each story's recording in dir and skips
-// a story whose file is unavailable, which would abort the entire FFmpeg mix.
+// a story whose file is missing, which would abort the entire FFmpeg mix.
 // Database eligibility alone does not guarantee a file exists. Too few
-// remaining is a shortage.
+// remaining is a shortage; any other pin failure is an audio failure.
 func (s *BulletinService) filterStoriesWithMissingAudio(
 	stories []repository.BulletinStoryData, stationID int64, dir string,
-) []repository.BulletinStoryData {
+) ([]repository.BulletinStoryData, error) {
 	kept := make([]repository.BulletinStoryData, 0, len(stories))
 	for _, story := range stories {
 		path := utils.StoryPath(s.config, story.ID)
 		pinned, err := audio.Pin(dir, path)
-		if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			logger.Error("Skipping story with missing audio file during bulletin generation",
 				"story_id", story.ID, "station_id", stationID, "path", path, "error", err)
 			continue
 		}
+		if err != nil {
+			return nil, apperrors.Audio("Bulletin", "pin", fmt.Errorf("story %d: %w", story.ID, err))
+		}
 		story.Path = pinned
 		kept = append(kept, story)
 	}
-	return kept
+	return kept, nil
 }
 
 // logMixedVoices warns when the selected stories use more than one voice.
