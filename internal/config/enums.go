@@ -1,7 +1,5 @@
 package config
 
-import "net/http"
-
 // AuthMethod represents the authentication method configuration.
 type AuthMethod string
 
@@ -57,38 +55,4 @@ func (e Environment) IsValid() bool {
 // IsProduction reports whether the environment is production.
 func (e Environment) IsProduction() bool {
 	return e == EnvProduction
-}
-
-// CookieSameSite represents cookie SameSite policy.
-type CookieSameSite string
-
-// Cookie SameSite policies supported by the application.
-const (
-	// SameSiteStrict restricts cookies to same-site requests only.
-	SameSiteStrict CookieSameSite = "strict"
-	// SameSiteLax allows cookies on top-level navigation (default).
-	SameSiteLax CookieSameSite = "lax"
-	// SameSiteNone allows cookies on cross-site requests (requires HTTPS).
-	SameSiteNone CookieSameSite = "none"
-)
-
-// IsValid reports whether the SameSite policy is recognized.
-func (c CookieSameSite) IsValid() bool {
-	switch c {
-	case SameSiteStrict, SameSiteLax, SameSiteNone:
-		return true
-	}
-	return false
-}
-
-// ToHTTP converts the SameSite policy to the http.SameSite type.
-func (c CookieSameSite) ToHTTP() http.SameSite {
-	switch c {
-	case SameSiteStrict:
-		return http.SameSiteStrictMode
-	case SameSiteNone:
-		return http.SameSiteNoneMode
-	default:
-		return http.SameSiteLaxMode
-	}
 }

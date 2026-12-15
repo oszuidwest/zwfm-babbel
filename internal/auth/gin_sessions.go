@@ -11,7 +11,6 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gorilla/securecookie"
 	gorillasessions "github.com/gorilla/sessions"
-	"github.com/oszuidwest/zwfm-babbel/internal/config"
 )
 
 // maxSessions bounds the entries that anonymous requests can add. Above it the
@@ -49,13 +48,17 @@ func newSessionStore(cfg SessionConfig) sessions.Store {
 		codec:   securecookie.New(key, nil).MaxAge(cfg.MaxAge),
 		entries: make(map[string]*list.Element),
 	}
+	sameSite := http.SameSiteLaxMode
+	if cfg.CookieSecure {
+		sameSite = http.SameSiteNoneMode
+	}
 	store.Options(sessions.Options{
 		Path:     cfg.CookiePath,
 		Domain:   cfg.CookieDomain,
 		MaxAge:   cfg.MaxAge,
 		Secure:   cfg.CookieSecure,
 		HttpOnly: cfg.CookieHTTPOnly,
-		SameSite: config.CookieSameSite(cfg.CookieSameSite).ToHTTP(),
+		SameSite: sameSite,
 	})
 	return store
 }

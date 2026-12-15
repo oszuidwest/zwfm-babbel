@@ -59,10 +59,10 @@ type SessionConfig struct {
 	CookieDomain string
 	// CookiePath restricts the session cookie path.
 	CookiePath string
-	// CookieSecure restricts the cookie to HTTPS requests.
+	// CookieSecure restricts the cookie to HTTPS requests. A secure cookie
+	// gets SameSite=None so it also works cross-site; otherwise Lax, because
+	// browsers drop SameSite=None without Secure.
 	CookieSecure bool
 	// CookieHTTPOnly prevents JavaScript from reading the session cookie.
 	CookieHTTPOnly bool
-	// CookieSameSite controls the SameSite cookie attribute.
-	CookieSameSite string
 }

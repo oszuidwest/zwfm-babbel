@@ -205,9 +205,8 @@ info:
     ## CORS
 
     Cross-Origin Resource Sharing (CORS) is configurable:
-    - Set `BABBEL_ALLOWED_ORIGINS` environment variable
-    - Empty/unset: API-only access (no browser access)
-    - Comma-separated list: Only listed origins can access from browsers
+    - The origin of `BABBEL_FRONTEND_URL` and the `BABBEL_ALLOWED_ORIGINS` entries are allowed
+    - Both empty/unset: no cross-origin browser access
     - Credentials (cookies) are supported when origin is allowed
     - Cross-origin writes from a browser on an unlisted origin get a 403. Requests
       without `Origin` and `Sec-Fetch-Site`, such as those from curl, are not affected
@@ -606,6 +605,7 @@ paths:
             format: uri
           description: |
             Frontend URL to redirect to after successful authentication.
+            Its origin must match the origin of BABBEL_FRONTEND_URL or an entry in BABBEL_ALLOWED_ORIGINS.
             If not provided, uses BABBEL_FRONTEND_URL environment variable.
           example: "https://your-frontend.com/dashboard"
       responses:
@@ -4103,10 +4103,10 @@ components:
           format: float
           minimum: 0
           maximum: 60
-          default: 2.0
+          default: 1.0
           description: |
             Pause time in seconds between messages in bulletin. Omitting the
-            field applies the default of 2 seconds; an explicit 0 disables the
+            field applies the default of 1 second; an explicit 0 disables the
             pause.
 
     Voice:

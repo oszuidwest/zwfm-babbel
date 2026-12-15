@@ -40,7 +40,7 @@ func (h *Handlers) GetStation(c *gin.Context) {
 
 // defaultPauseSeconds is the pause between bulletin stories when a station
 // request omits pause_seconds.
-const defaultPauseSeconds = 2.0
+const defaultPauseSeconds = 1.0
 
 // resolvePauseSeconds applies the default pause for omitted pause_seconds
 // while preserving an explicit 0.

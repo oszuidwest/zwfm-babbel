@@ -182,9 +182,8 @@ func buildAuthConfig(cfg *config.Config) *auth.Config {
 			CookieDomain:   cfg.Auth.CookieDomain,
 			CookieSecure:   cfg.Environment.IsProduction(),
 			CookieHTTPOnly: true,
-			CookieSameSite: string(cfg.Auth.CookieSameSite),
 		},
-		AllowedOrigins: cfg.Server.AllowedOrigins,
+		AllowedOrigins: cfg.AllowedOrigins(),
 	}
 }
 
@@ -427,7 +426,7 @@ func securityHeaders(cfg *config.Config) gin.HandlerFunc {
 }
 
 func corsMiddleware(cfg *config.Config) gin.HandlerFunc {
-	originChecker := config.NewOriginChecker(cfg.Server.AllowedOrigins)
+	originChecker := config.NewOriginChecker(cfg.AllowedOrigins())
 	crossOrigin := http.NewCrossOriginProtection()
 
 	return func(c *gin.Context) {

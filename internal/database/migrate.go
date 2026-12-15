@@ -69,7 +69,7 @@ func runMigrations(ctx context.Context, cfg *config.Config, planOnly bool) ([]st
 		return migrate(ctx, conn, migrations, planOnly, migrationLockWait)
 	}()
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, fmt.Errorf("the migrations did not finish within %s (BABBEL_DB_MIGRATION_TIMEOUT): %w", cfg.Database.MigrationTimeout, err)
+		return nil, fmt.Errorf("the migrations did not finish within %s: %w", cfg.Database.MigrationTimeout, err)
 	}
 	return report, err
 }

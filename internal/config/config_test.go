@@ -54,7 +54,8 @@ func TestValidateAcceptsAudioTools(t *testing.T) {
 }
 
 func TestLoadFixedAudioSettings(t *testing.T) {
-	t.Setenv("BABBEL_BULLETIN_RETENTION", "24h")
+	// The env library treats an empty variable as unset.
+	t.Setenv("BABBEL_BULLETIN_RETENTION", "")
 	t.Setenv("BABBEL_AUDIO_TRIM_SILENCE_DB", "")
 
 	cfg, err := Load()
@@ -67,7 +68,7 @@ func TestLoadFixedAudioSettings(t *testing.T) {
 		ProcessedPath:     "./audio/processed",
 		OutputPath:        "./audio/output",
 		TempPath:          "./audio/temp",
-		BulletinRetention: 24 * time.Hour,
+		BulletinRetention: 336 * time.Hour,
 	}
 	if cfg.Audio != want {
 		t.Fatalf("audio = %+v, want %+v", cfg.Audio, want)
@@ -169,11 +170,11 @@ func TestValidateRejectsUnsafeSettings(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty database password", mutate: func(cfg *Config) { cfg.Database.Password = "" }, wantErr: "BABBEL_DB_PASSWORD is required"},
-		{name: "no database connections", mutate: func(cfg *Config) { cfg.Database.MaxOpenConns = 0 }, wantErr: "BABBEL_DB_MAX_OPEN_CONNS must be >= 1"},
-		{name: "no migration timeout", mutate: func(cfg *Config) { cfg.Database.MigrationTimeout = 0 }, wantErr: "BABBEL_DB_MIGRATION_TIMEOUT must be > 0"},
+		{name: "Zabbix server without host", mutate: func(cfg *Config) { cfg.Zabbix.Server = "zabbix.example" }, wantErr: "set both BABBEL_ZABBIX_SERVER and BABBEL_ZABBIX_HOST"},
+		{name: "Zabbix host without server", mutate: func(cfg *Config) { cfg.Zabbix.Host = "babbel" }, wantErr: "set both BABBEL_ZABBIX_SERVER and BABBEL_ZABBIX_HOST"},
+		{name: "frontend URL without scheme", mutate: func(cfg *Config) { cfg.FrontendURL = "your-frontend.com" }, wantErr: "invalid BABBEL_FRONTEND_URL"},
 		{name: "zero retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = 0 }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "negative retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = -time.Hour }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
-		{name: "unknown samesite", mutate: func(cfg *Config) { cfg.Auth.CookieSameSite = "Strict" }, wantErr: "invalid BABBEL_COOKIE_SAMESITE"},
 		{name: "trim threshold too high", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(-10.0) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
 		{name: "trim threshold too low", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(-120.0) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
 		{name: "trim threshold not a number", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(math.NaN()) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
@@ -322,13 +323,10 @@ func testRunnablePath(t *testing.T) string {
 func validConfigWithAudioTools(ffmpegPath, ffprobePath string) *Config {
 	return &Config{
 		Database: DatabaseConfig{
-			Password:         "secret",
-			MaxOpenConns:     25,
-			MigrationTimeout: 30 * time.Minute,
+			Password: "secret",
 		},
 		Auth: AuthConfig{
-			Method:         AuthMethodLocal,
-			CookieSameSite: SameSiteLax,
+			Method: AuthMethodLocal,
 		},
 		Audio: AudioConfig{
 			FFmpegPath:        ffmpegPath,
@@ -468,10 +466,7 @@ func TestLoadFixedTimeouts(t *testing.T) {
 }
 
 func TestLoadDatabaseSettings(t *testing.T) {
-	// An empty variable gets the default.
-	for _, name := range []string{"BABBEL_DB_MAX_OPEN_CONNS", "BABBEL_DB_MIGRATION_TIMEOUT"} {
-		t.Setenv(name, "")
-	}
+	t.Parallel()
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -488,33 +483,23 @@ func TestLoadDatabaseSettings(t *testing.T) {
 	}
 }
 
-func TestValidateZabbix(t *testing.T) {
-	for name, tc := range map[string]struct {
-		cfg     ZabbixConfig
-		wantErr bool
-	}{
-		"off":                 {ZabbixConfig{Port: 10051}, false},
-		"complete":            {ZabbixConfig{Server: "zabbix.example", Port: 10051, Host: "babbel"}, false},
-		"server without host": {ZabbixConfig{Server: "zabbix.example", Port: 10051}, true},
-		"host without server": {ZabbixConfig{Port: 10051, Host: "babbel"}, true},
-		"port out of range":   {ZabbixConfig{Server: "zabbix.example", Port: 70000, Host: "babbel"}, true},
+func TestZabbixAddress(t *testing.T) {
+	for server, want := range map[string]string{
+		"zabbix.example":       "zabbix.example:10051",
+		"zabbix.example:10052": "zabbix.example:10052",
+		"2001:db8::1":          "[2001:db8::1]:10051",
+		"[2001:db8::1]":        "[2001:db8::1]:10051",
+		"[2001:db8::1]:10052":  "[2001:db8::1]:10052",
+		"zabbix.example:0":     "",
+		"zabbix.example:70000": "",
+		"zabbix.example:":      "",
+		":10051":               "",
+		"zabbix.example:1:2":   "",
 	} {
-		cfg := &Config{Zabbix: tc.cfg}
-		if err := cfg.validateZabbix(); (err != nil) != tc.wantErr {
-			t.Errorf("%s: err = %v, wantErr %v", name, err, tc.wantErr)
+		z := ZabbixConfig{Server: server, Host: "babbel"}
+		err := (&Config{Zabbix: z}).validateZabbix()
+		if (err != nil) != (want == "") || err == nil && z.Address() != want {
+			t.Errorf("server %q: Address() = %q, err %v; want %q", server, z.Address(), err, want)
 		}
-	}
-}
-
-func TestZabbixPortDefault(t *testing.T) {
-	t.Setenv("BABBEL_ZABBIX_SERVER", "zabbix.example")
-	t.Setenv("BABBEL_ZABBIX_HOST", "babbel")
-	t.Setenv("BABBEL_ZABBIX_PORT", "")
-	cfg, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Zabbix.Port != 10051 || !cfg.Zabbix.Enabled() {
-		t.Fatalf("zabbix = %+v", cfg.Zabbix)
 	}
 }
