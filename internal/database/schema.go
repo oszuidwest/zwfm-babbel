@@ -33,7 +33,60 @@ var migrations = []migration{
     ADD COLUMN bed_loop BOOLEAN NOT NULL DEFAULT FALSE AFTER mix_point,
     ADD COLUMN bed_fade_out DECIMAL(5,2) NOT NULL DEFAULT 0.0 AFTER bed_loop`,
 	}},
+	// Named audio assets of a station and of a station-voice.
+	{3, []string{
+		`CREATE TABLE station_assets (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    station_id INT NOT NULL,
+    slot VARCHAR(64) NOT NULL,
+    kind ENUM('speech','sound') NOT NULL,
+    file VARCHAR(255) NOT NULL,
+    duration_seconds DECIMAL(10,3) NOT NULL,
+    mix_point DECIMAL(10,3) NULL,
+    loop_start DECIMAL(10,3) NULL,
+    loop_end DECIMAL(10,3) NULL,
+    fade_seconds DECIMAL(6,3) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_station_assets_slot (station_id, slot),
+    CONSTRAINT fk_station_assets_station FOREIGN KEY (station_id) REFERENCES stations(id) ON DELETE CASCADE
+)`,
+		`CREATE TABLE station_voice_assets (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    station_voice_id INT NOT NULL,
+    slot VARCHAR(64) NOT NULL,
+    kind ENUM('speech','sound') NOT NULL,
+    file VARCHAR(255) NOT NULL,
+    duration_seconds DECIMAL(10,3) NOT NULL,
+    mix_point DECIMAL(10,3) NULL,
+    loop_start DECIMAL(10,3) NULL,
+    loop_end DECIMAL(10,3) NULL,
+    fade_seconds DECIMAL(6,3) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_station_voice_assets_slot (station_voice_id, slot),
+    CONSTRAINT fk_station_voice_assets_station_voice FOREIGN KEY (station_voice_id) REFERENCES station_voices(id) ON DELETE CASCADE
+)`,
+	}},
 }
+
+// dropOldStationVoiceColumns is migration 5. It drops the columns that held
+// the station-voice audio and the story count, and waits until
+// importStationVoiceAudio has imported and verified every recording. It is
+// not in migrations yet: generation and the station-voice API still read
+// these columns. Append it after migration 4 once nothing reads them.
+var dropOldStationVoiceColumns = migration{5, []string{
+	`ALTER TABLE station_voices
+    DROP COLUMN audio_file,
+    DROP COLUMN intro_file,
+    DROP COLUMN intro_duration_seconds,
+    DROP COLUMN outro_file,
+    DROP COLUMN outro_duration_seconds,
+    DROP COLUMN mix_point,
+    DROP COLUMN bed_loop,
+    DROP COLUMN bed_fade_out`,
+	`ALTER TABLE stations DROP COLUMN max_stories_per_block`,
+}}
 
 // baseSchema is the schema of Babbel 1.1.
 var baseSchema = []string{

@@ -49,12 +49,16 @@ func recordedVersions(ctx context.Context, conn *sql.Conn, tables map[string]boo
 }
 
 // describe is the outcome of -check-migrations: what a start would do.
-func describe(pending []migration, current int) []string {
+func describe(pending []migration, gates map[int]gate, current int) []string {
 	if len(pending) == 0 {
 		return []string{fmt.Sprintf("The database is up to date at migration %d", current)}
 	}
 	var lines []string
 	for _, step := range pending {
+		if gates[step.version] != nil {
+			lines = append(lines, fmt.Sprintf("A start would apply migration %d if its precondition holds, and otherwise wait with the later ones", step.version))
+			continue
+		}
 		lines = append(lines, fmt.Sprintf("A start would apply migration %d", step.version))
 	}
 	return lines
