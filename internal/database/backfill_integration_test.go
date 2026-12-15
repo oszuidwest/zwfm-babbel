@@ -6,13 +6,13 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
@@ -53,20 +53,18 @@ func voiceAssets(t *testing.T, conn *sql.Conn) map[string]string {
 	return got
 }
 
-// notImported returns "voice slot" of every recording the import logged as
+// notImported returns "station voice slot" of every recording the import logged as
 // not imported.
 func notImported(t *testing.T, logs *bytes.Buffer) []string {
 	t.Helper()
 	var got []string
-	for line := range strings.SplitSeq(logs.String(), "\n") {
-		if strings.Contains(line, "Station-voice recording is not imported") && strings.Contains(line, `"station":"Noord"`) {
-			for _, voice := range []string{"Anna", "Bram", "Cees", "Dirk"} {
-				for _, slot := range []string{"jingle", "intro", "outro"} {
-					if strings.Contains(line, `"voice":"`+voice+`"`) && strings.Contains(line, `"slot":"`+slot+`"`) {
-						got = append(got, voice+" "+slot)
-					}
-				}
-			}
+	for line := range bytes.Lines(logs.Bytes()) {
+		var record struct{ Msg, Station, Voice, Slot string }
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Msg == "Station-voice recording is not imported" {
+			got = append(got, record.Station+" "+record.Voice+" "+record.Slot)
 		}
 	}
 	logs.Reset()
@@ -161,7 +159,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 		}
 	}
 
-	start(false, "Cees jingle", "Dirk jingle")
+	start(false, "Noord Cees jingle", "Noord Dirk jingle")
 	// The import replaced the link of the stopped run with Anna's own jingle.
 	copied, _ := os.ReadFile(utils.AssetPath(cfg, annaJingle.File))
 	if source, _ := os.ReadFile(path(1, "jingle")); !bytes.Equal(copied, source) {
@@ -187,7 +185,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 	writeWAV(t, ceesOutro, 2.0005) // rounds to 2.001 s, but the row still holds 2.000
 	want["Cees jingle"] = "sound 6 mix=0 loop=-1--1 fade=0"
 	want["Dirk jingle"] = "sound 5 mix=2 loop=2-5 fade=0"
-	start(false, "Bram jingle", "Cees outro")
+	start(false, "Noord Bram jingle", "Noord Cees outro")
 
 	if err := os.Rename(bramJingle+".away", bramJingle); err != nil {
 		t.Fatal(err)
@@ -196,7 +194,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 	// A replacement sound in the intro slot cannot serve as the old speech.
 	mustExec(t, conn, "UPDATE station_voice_assets SET kind = 'sound' WHERE station_voice_id = 1 AND slot = 'intro'")
 	want["Anna intro"] = "sound 3 mix=-1 loop=-1--1 fade=-1"
-	start(false, "Anna intro")
+	start(false, "Noord Anna intro")
 	mustExec(t, conn, "UPDATE station_voice_assets SET kind = 'speech' WHERE station_voice_id = 1 AND slot = 'intro'")
 	want["Anna intro"] = "speech 3 mix=-1 loop=-1--1 fade=-1"
 	start(true)

@@ -549,19 +549,14 @@ func placeBed(p Bed, blocks []block, length int64) (bed, error) {
 		return bed{}, fmt.Errorf("bed ends %.3f s before it starts", seconds(-window))
 	}
 
-	tail := int64(0)
 	if p.End == models.BedEndFade {
-		tail = frames(p.FadeSeconds)
+		b.end += frames(p.FadeSeconds)
 	}
 	if p.Loop && loopTo > loopFrom {
 		b.loopFrom, b.loopLen = loopFrom, loopTo-loopFrom
 	} else {
 		// A one-shot fade uses the audio left and adds no silence.
-		b.end = min(window, length)
-		tail = min(tail, length-window)
-	}
-	if tail > 0 {
-		b.end = window + tail
+		b.end = min(b.end, length)
 	}
 	return b, nil
 }

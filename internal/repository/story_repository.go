@@ -305,7 +305,7 @@ func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResu
 type BulletinStoryData struct {
 	ID             int64
 	IsBreaking     bool
-	VoiceID        *int64
+	VoiceID        int64
 	StationVoiceID int64
 	Path           string `gorm:"-"`
 }

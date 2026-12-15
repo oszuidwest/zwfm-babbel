@@ -2185,6 +2185,7 @@ paths:
                         duration_seconds: 185.4
                         file_size: 2965440
                         story_count: 4
+                        format_revision: null
                         created_at: "2024-01-20T14:05:00Z"
                       - id: 149
                         station_id: 1
@@ -2194,6 +2195,7 @@ paths:
                         duration_seconds: 178.2
                         file_size: 2845568
                         story_count: 3
+                        format_revision: null
                         created_at: "2024-01-20T14:02:00Z"
                     total: 2
                     limit: 20
@@ -2518,6 +2520,7 @@ paths:
                         duration_seconds: 185.4
                         file_size: 2965440
                         story_count: 4
+                        format_revision: null
                         created_at: "2024-01-20T14:05:00Z"
                       - id: 149
                         station_id: 1
@@ -2527,6 +2530,7 @@ paths:
                         duration_seconds: 178.2
                         file_size: 2845568
                         story_count: 3
+                        format_revision: null
                         created_at: "2024-01-20T14:02:00Z"
                     total: 2
                     limit: 20
@@ -2570,6 +2574,7 @@ paths:
                 duration_seconds: 185.4
                 file_size: 2965440
                 story_count: 4
+                format_revision: null
                 created_at: "2024-01-20T14:05:00Z"
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
@@ -2844,6 +2849,7 @@ paths:
                         duration_seconds: 185.4
                         file_size: 2965440
                         story_count: 4
+                        format_revision: null
                         created_at: "2024-01-20T14:05:00Z"
                       - id: 149
                         station_id: 1
@@ -2853,6 +2859,7 @@ paths:
                         duration_seconds: 178.2
                         file_size: 2845568
                         story_count: 3
+                        format_revision: null
                         created_at: "2024-01-20T14:02:00Z"
                     total: 2
                     limit: 20
@@ -5219,6 +5226,7 @@ components:
         - duration_seconds
         - file_size
         - story_count
+        - format_revision
         - created_at
       properties:
         id:

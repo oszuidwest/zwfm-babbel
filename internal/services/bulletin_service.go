@@ -517,8 +517,8 @@ func (s *BulletinService) filterStoriesWithMissingAudio(
 func logMixedVoices(stationID int64, stories []repository.BulletinStoryData) {
 	var voiceIDs []int64
 	for _, story := range stories {
-		if story.VoiceID != nil && !slices.Contains(voiceIDs, *story.VoiceID) {
-			voiceIDs = append(voiceIDs, *story.VoiceID)
+		if !slices.Contains(voiceIDs, story.VoiceID) {
+			voiceIDs = append(voiceIDs, story.VoiceID)
 		}
 	}
 	if len(voiceIDs) > 1 {
