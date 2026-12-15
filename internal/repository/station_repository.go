@@ -57,19 +57,13 @@ func (r *StationRepository) SetFormat(ctx context.Context, id int64, format *mod
 		return 0, err
 	}
 	var revision int
-	err = DBFromContext(ctx, r.db).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Table, not Model: the document is already JSON, so the field's
-		// serializer must not encode it again.
-		result := tx.Table("stations").Where("id = ?", id).
-			Updates(map[string]any{"format": string(doc), "format_revision": gorm.Expr("format_revision + 1")})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return ErrNotFound
+	err = NewTxManager(DBFromContext(ctx, r.db)).WithTransaction(ctx, func(txCtx context.Context) error {
+		updates := map[string]any{"format": string(doc), "format_revision": gorm.Expr("format_revision + 1")}
+		if err := r.UpdateByID(txCtx, id, updates); err != nil {
+			return err
 		}
 		// The update holds the row lock, so this reads this write's revision.
-		return tx.Table("stations").Where("id = ?", id).Select("format_revision").Scan(&revision).Error
+		return DBFromContext(txCtx, r.db).Table("stations").Where("id = ?", id).Pluck("format_revision", &revision).Error
 	})
 	if err != nil {
 		return 0, ParseDBError(err)

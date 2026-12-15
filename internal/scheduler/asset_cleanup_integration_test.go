@@ -44,7 +44,7 @@ func TestCleanAssetLeftovers(t *testing.T) {
 		models.AssetScopeStation: station.ID, models.AssetScopeStationVoice: stationVoice.ID,
 	} {
 		file := utils.NewAssetFilename()
-		if err := repository.NewAssetRepository(db).Save(t.Context(), scope, owner, 0,
+		if _, err := repository.NewAssetRepository(db).Save(t.Context(), scope, owner,
 			&models.Asset{Slot: "sting", Kind: models.AssetSound, File: file}); err != nil {
 			t.Fatal(err)
 		}

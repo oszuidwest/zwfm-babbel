@@ -138,20 +138,14 @@ func (s *AssetService) publish(ctx context.Context, scope models.AssetScope, own
 	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
 	defer cancel()
 	var stored *models.Asset
-	var existingID int64
+	var created bool
 	renamed := false
 	err := inTransaction(publishCtx, s.txManager, "Asset", apperrors.OpUpdate, func(txCtx context.Context) error {
 		if err := s.repo.LockOwner(txCtx, scope, ownerID); err != nil {
 			return apperrors.TranslateRepoErrorWithID(scope.Owner().Resource, ownerID, apperrors.OpQuery, err)
 		}
-		existing, err := s.repo.ResolveAsset(txCtx, scope, ownerID, asset.Slot)
-		switch {
-		case err == nil:
-			existingID = existing.ID
-		case !errors.Is(err, repository.ErrNotFound):
-			return apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
-		}
-		if err := s.repo.Save(txCtx, scope, ownerID, existingID, asset); err != nil {
+		var err error
+		if created, err = s.repo.Save(txCtx, scope, ownerID, asset); err != nil {
 			return apperrors.TranslateRepoError("Asset", apperrors.OpUpdate, err)
 		}
 		if stored, err = s.repo.ResolveAsset(txCtx, scope, ownerID, asset.Slot); err != nil {
@@ -172,7 +166,7 @@ func (s *AssetService) publish(ctx context.Context, scope models.AssetScope, own
 		return nil, false, err
 	}
 	logger.Info("Published asset", "scope", scope, "owner_id", ownerID, "slot", asset.Slot, "path", finalPath)
-	return stored, existingID == 0, nil
+	return stored, created, nil
 }
 
 // Delete removes the asset in slot of the owner ownerID in scope; the

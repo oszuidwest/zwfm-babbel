@@ -84,9 +84,8 @@ func (r *AssetRepository) AllFiles(ctx context.Context) ([]string, error) {
 	return files, ParseDBError(err)
 }
 
-// Save stores asset in its slot of ownerID in scope, replacing the row with
-// existingID when it is not zero.
-func (r *AssetRepository) Save(ctx context.Context, scope models.AssetScope, ownerID, existingID int64, asset *models.Asset) error {
+// Save publishes the slot metadata and reports whether it inserted a row.
+func (r *AssetRepository) Save(ctx context.Context, scope models.AssetScope, ownerID int64, asset *models.Asset) (bool, error) {
 	owner := scope.Owner()
 	columns := map[string]any{
 		"kind":             asset.Kind,
@@ -98,12 +97,13 @@ func (r *AssetRepository) Save(ctx context.Context, scope models.AssetScope, own
 		"fade_seconds":     asset.FadeSeconds,
 	}
 	db := DBFromContext(ctx, r.db).WithContext(ctx).Table(owner.Table)
-	if existingID != 0 {
-		return ParseDBError(db.Where("id = ?", existingID).Updates(columns).Error)
-	}
+	updates := clause.Assignments(columns)
 	columns[owner.Column] = ownerID
 	columns["slot"] = asset.Slot
-	return ParseDBError(db.Create(columns).Error)
+	result := db.Clauses(clause.OnConflict{DoUpdates: updates}).Create(columns)
+	// MySQL counts an insert as one row and a changed duplicate as two.
+	// Every replacement has a new file.
+	return result.RowsAffected == 1, ParseDBError(result.Error)
 }
 
 // Delete removes the asset in slot of ownerID in scope.

@@ -220,9 +220,5 @@ func checkFormat(
 	if len(issues) == 0 {
 		return nil
 	}
-	fields := make([]apperrors.FieldError, len(issues))
-	for i, issue := range issues {
-		fields[i] = apperrors.FieldError(issue)
-	}
-	return &apperrors.ValidationError{Errors: fields}
+	return &apperrors.ValidationError{Errors: issues}
 }

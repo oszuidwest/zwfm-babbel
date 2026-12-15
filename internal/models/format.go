@@ -101,8 +101,7 @@ func (f *Format) StoryBlocks() int {
 	return n
 }
 
-// FieldIssue is one rejected format value. It converts to
-// apperrors.FieldError, which models cannot import.
+// FieldIssue identifies a rejected request value by its public field name.
 type FieldIssue struct {
 	Field   string `json:"field"`
 	Code    string `json:"code"`

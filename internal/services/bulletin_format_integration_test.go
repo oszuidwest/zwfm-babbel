@@ -225,7 +225,7 @@ func (f *formatFixture) saveAsset(t *testing.T, scope models.AssetScope, owner i
 	if err != nil {
 		t.Fatalf("render asset audio: %v: %s", err, out)
 	}
-	if err := repository.NewAssetRepository(f.db).Save(t.Context(), scope, owner, 0, &asset); err != nil {
+	if _, err := repository.NewAssetRepository(f.db).Save(t.Context(), scope, owner, &asset); err != nil {
 		t.Fatal(err)
 	}
 }
