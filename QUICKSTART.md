@@ -111,7 +111,7 @@ unset PASSWORD
 # Create your first radio station
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/stations \
   -H "Content-Type: application/json" \
-  -d '{"name":"My Radio Station","max_stories_per_block":5,"pause_seconds":2.0}'
+  -d '{"name":"My Radio Station","max_stories_per_block":4,"pause_seconds":1.0}'
 
 # Create your first voice
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/voices \

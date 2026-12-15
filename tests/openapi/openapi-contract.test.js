@@ -149,7 +149,7 @@ describe('OpenAPI Contract', () => {
         }, 'POST /api/v1/stations duplicate name'),
       trackedApiScenario('POST', '/api/v1/stations', '/stations', () => stationBody('Contract Created Station'), 'stations'),
       scenario('POST', '/api/v1/stations', async () => {
-          // Omitted pause_seconds applies the documented default of 2 seconds;
+          // Omitted pause_seconds applies the documented default of 1 second;
           // an explicit 0 must be preserved.
           const defaulted = await apiCall('POST', '/api/v1/stations', '/stations', {
             name: uniqueName('Contract Default Pause'),
@@ -158,7 +158,7 @@ describe('OpenAPI Contract', () => {
           expect(defaulted.status).toBe(201);
           global.resources.track('stations', defaulted.data.id);
           const defaultedStation = await apiCall('GET', '/api/v1/stations/{id}', `/stations/${defaulted.data.id}`);
-          expect(defaultedStation.data.pause_seconds).toBe(2);
+          expect(defaultedStation.data.pause_seconds).toBe(1);
 
           const explicitZero = await apiCall('POST', '/api/v1/stations', '/stations', {
             name: uniqueName('Contract Zero Pause'),
@@ -185,7 +185,7 @@ describe('OpenAPI Contract', () => {
             name,
             max_stories_per_block: 4
           });
-          expect(putDefaulted.data.pause_seconds).toBe(2);
+          expect(putDefaulted.data.pause_seconds).toBe(1);
 
           const putZero = await apiCall('PUT', '/api/v1/stations/{id}', stationEndpoint, {
             name,
