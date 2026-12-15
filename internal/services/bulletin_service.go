@@ -294,7 +294,7 @@ func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, er
 			"A bulletin was stored or served successfully again.")
 		return
 	}
-	if _, ok := errors.AsType[*apperrors.NoStoriesError](err); ok {
+	if isNoStories(err) {
 		s.alerts.Alert(ctx, notify.Event{
 			Key:     bulletinAlertKey(stationID),
 			Summary: fmt.Sprintf("No stories available for station %d", stationID),
@@ -303,8 +303,7 @@ func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, er
 		return
 	}
 	_, dbErr := errors.AsType[*apperrors.DatabaseError](err)
-	_, audioErr := errors.AsType[*apperrors.AudioError](err)
-	if !dbErr && !audioErr {
+	if !dbErr && !isAudioFailure(err) {
 		return
 	}
 	// Shutdown or a client cancel is no generation failure, an expired budget

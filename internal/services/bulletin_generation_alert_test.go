@@ -105,11 +105,7 @@ func TestBulletinJobSaveFailureLogsCauseAlertsAndRecovers(t *testing.T) {
 // create reports every outcome, also a failed query before rendering.
 func TestBulletinCreateAlertsOnQueryFailure(t *testing.T) {
 	db := insertFailingDB(t, nil)
-	if err := db.Callback().Query().Before("gorm:query").Register("test:fail_query", func(tx *gorm.DB) {
-		_ = tx.AddError(errors.New("lock wait timeout"))
-	}); err != nil {
-		t.Fatal(err)
-	}
+	_ = db.AddError(errors.New("lock wait timeout"))
 	alerts := &capturingAlerter{}
 	svc := NewBulletinService(BulletinServiceDeps{StationRepo: repository.NewStationRepository(db), Alerts: alerts})
 	if _, err := svc.Create(t.Context(), 7); err == nil || len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:station:7" {

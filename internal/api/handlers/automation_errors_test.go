@@ -88,9 +88,7 @@ func failingAutomationQueryDB(t *testing.T, cause error) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.Callback().Query().Before("gorm:query").Register("test:fail-query", func(tx *gorm.DB) { _ = tx.AddError(cause) }); err != nil {
-		t.Fatal(err)
-	}
+	_ = db.AddError(cause)
 	return db
 }
 
