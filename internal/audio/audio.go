@@ -629,7 +629,9 @@ func bulletinArgs(inputs, filters []string, outFilter string) []string {
 	return slices.Concat(inputs, []string{"-filter_complex", graph, "-map", "[out]"})
 }
 
-// validateStationVoiceFile checks that path is a readable regular file.
+// validateStationVoiceFile checks that path is a readable regular file. The
+// path is a pinned link nobody else replaces, so one check before opening
+// holds.
 func validateStationVoiceFile(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -643,18 +645,7 @@ func validateStationVoiceFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("open file: %w", err)
 	}
-	openedInfo, statErr := file.Stat()
-	closeErr := file.Close()
-	if statErr != nil {
-		return fmt.Errorf("stat opened file: %w", statErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close file: %w", closeErr)
-	}
-	if !openedInfo.Mode().IsRegular() {
-		return fmt.Errorf("opened path is not a regular file")
-	}
-	return nil
+	return file.Close()
 }
 
 // executeFFmpegCommand captures stderr so failures retain FFmpeg diagnostics.

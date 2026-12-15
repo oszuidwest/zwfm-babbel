@@ -313,3 +313,37 @@ func TestService_CreateBulletinTakesFullScaleJingle(t *testing.T) {
 	_, _, seconds := renderBulletin(t, []float64{3}, repository.BulletinMix{MixPoint: 1}, "sine=frequency=3400:duration=6,volume=18dB")
 	assertSeconds(t, seconds, 4)
 }
+
+// Each block plays only from its start to its end, and both keep their solo
+// levels where they overlap.
+func TestService_RenderBulletinOverlapsBlocks(t *testing.T) {
+	t.Parallel()
+	svc, ffmpeg := newFFmpegService(t)
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "first.wav"), filepath.Join(dir, "second.wav")
+	runFFmpeg(t, ffmpeg, "-f", "lavfi", "-i", "sine=f=1000:r=48000:d=2", first)
+	runFFmpeg(t, ffmpeg, "-f", "lavfi", "-i", "sine=f=3000:r=48000:d=2", second)
+	plan := timeline{
+		blocks: []block{{path: first, end: frames(2)}, {path: second, start: frames(1), end: frames(3)}},
+		end:    frames(3),
+	}
+	path := filepath.Join(dir, "bulletin.wav")
+	seconds, err := svc.renderBulletin(t.Context(), plan, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSeconds(t, seconds, 3)
+	for _, marker := range []struct {
+		hz                  int
+		soloStart, offStart float64
+	}{{1000, 0.1, 2.1}, {3000, 2.1, 0.1}} {
+		solo := tonePeak(t, ffmpeg, path, marker.hz, marker.soloStart, marker.soloStart+0.8)
+		both := tonePeak(t, ffmpeg, path, marker.hz, 1.1, 1.9)
+		if solo.silent() || both.silent() || math.Abs(solo.TruePeak-both.TruePeak) > 0.5 {
+			t.Errorf("%d Hz peaks %.1f dBTP solo and %.1f dBTP during overlap", marker.hz, solo.TruePeak, both.TruePeak)
+		}
+		if off := tonePeak(t, ffmpeg, path, marker.hz, marker.offStart, marker.offStart+0.8); !off.silent() && off.TruePeak > solo.TruePeak-30 {
+			t.Errorf("%d Hz peaks %.1f dBTP outside its block, want silence", marker.hz, off.TruePeak)
+		}
+	}
+}
