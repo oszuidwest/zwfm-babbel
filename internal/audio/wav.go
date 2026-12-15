@@ -25,6 +25,10 @@ func (s *Service) wavLength(ctx context.Context, path string) (float64, error) {
 	return s.Duration(ctx, path)
 }
 
+// WAVDuration reads the duration of a WAV that Babbel wrote from its header,
+// in seconds.
+func WAVDuration(path string) (float64, error) { return wavDuration(path) }
+
 // wavDuration reads the duration of a plain integer PCM WAV with a final data chunk.
 func wavDuration(path string) (float64, error) {
 	f, err := os.Open(path) // #nosec G304 - path is an audio file Babbel wrote

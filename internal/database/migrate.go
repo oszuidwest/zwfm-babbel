@@ -66,7 +66,10 @@ func runMigrations(ctx context.Context, cfg *config.Config, planOnly bool) ([]st
 			return nil, fmt.Errorf("connect to database for migrations: %w", err)
 		}
 		defer func() { _ = conn.Close() }()
-		return migrate(ctx, conn, migrations, planOnly, migrationLockWait)
+		gates := map[int]gate{dropOldStationVoiceColumns.version: func(ctx context.Context, conn *sql.Conn) (bool, error) {
+			return importStationVoiceAudio(ctx, conn, cfg)
+		}}
+		return migrate(ctx, conn, migrations, gates, planOnly, migrationLockWait)
 	}()
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, fmt.Errorf("the migrations did not finish within %s: %w", cfg.Database.MigrationTimeout, err)
@@ -87,9 +90,14 @@ func openMigrationDB(cfg *config.Config) (*sql.DB, error) {
 	return db, nil
 }
 
+// gate holds back the step of its version until it reports ready. It runs
+// under the migration lock, before the step. A step that waits is no error:
+// it and every later step wait, and the next start runs the gate again.
+type gate func(ctx context.Context, conn *sql.Conn) (ready bool, err error)
+
 // migrate runs on one connection, because the lock belongs to the connection
-// that took it. A plan run only reads, so it takes no lock.
-func migrate(ctx context.Context, conn *sql.Conn, steps []migration, planOnly bool, lockWait time.Duration) (report []string, err error) {
+// that took it. A plan run only reads, so it takes no lock and runs no gate.
+func migrate(ctx context.Context, conn *sql.Conn, steps []migration, gates map[int]gate, planOnly bool, lockWait time.Duration) (report []string, err error) {
 	if !planOnly {
 		if err := lockMigrations(ctx, conn, lockWait); err != nil {
 			return nil, err
@@ -105,10 +113,15 @@ func migrate(ctx context.Context, conn *sql.Conn, steps []migration, planOnly bo
 	}
 	current := steps[len(steps)-1].version
 	if planOnly {
-		return describe(pending, current), nil
+		return describe(pending, gates, current), nil
 	}
-	if err := applySteps(ctx, conn, pending); err != nil {
+	held, err := applySteps(ctx, conn, pending, gates)
+	if err != nil {
 		return nil, err
+	}
+	if held != 0 {
+		logger.Warn("Database migration waits for its precondition; it and later migrations run on a later start", "version", held)
+		return nil, nil
 	}
 	logger.Info("Database schema is up to date", "version", current)
 	return nil, nil
@@ -117,21 +130,31 @@ func migrate(ctx context.Context, conn *sql.Conn, steps []migration, planOnly bo
 // applySteps applies the steps planRun returned. A step is recorded as
 // -version before its first statement and as version after its last, so a
 // step that stopped halfway, also one the server finished after Babbel gave
-// up, never runs again unseen.
-func applySteps(ctx context.Context, conn *sql.Conn, pending []migration) error {
+// up, never runs again unseen. It stops before a step whose gate is not
+// ready and returns that step's version.
+func applySteps(ctx context.Context, conn *sql.Conn, pending []migration, gates map[int]gate) (held int, err error) {
 	for _, step := range pending {
+		if gate := gates[step.version]; gate != nil {
+			ready, err := gate(ctx, conn)
+			if err != nil {
+				return 0, fmt.Errorf("prepare migration %d: %w; later migrations were not applied", step.version, err)
+			}
+			if !ready {
+				return step.version, nil
+			}
+		}
 		statements := slices.Concat(
 			[]string{createLedger, fmt.Sprintf("INSERT INTO schema_migrations (version) VALUES (%d)", -step.version)},
 			step.statements,
 			[]string{fmt.Sprintf("UPDATE schema_migrations SET version = %d, applied_at = CURRENT_TIMESTAMP WHERE version = %d", step.version, -step.version)})
 		for _, statement := range statements {
 			if _, err := conn.ExecContext(ctx, statement); err != nil {
-				return fmt.Errorf("apply migration %d: %w; later migrations were not applied", step.version, err)
+				return 0, fmt.Errorf("apply migration %d: %w; later migrations were not applied", step.version, err)
 			}
 		}
 		logger.Info("Applied database migration", "version", step.version)
 	}
-	return nil
+	return 0, nil
 }
 
 // pendingMigrations returns the steps the database has not recorded. It

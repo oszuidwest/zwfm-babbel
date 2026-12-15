@@ -1,7 +1,9 @@
 package database
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -76,10 +78,11 @@ func TestPendingMigrations(t *testing.T) {
 }
 
 func TestDescribe(t *testing.T) {
-	if got, want := describe([]migration{{2, nil}, {3, nil}}, 3), []string{"A start would apply migration 2", "A start would apply migration 3"}; !slices.Equal(got, want) {
+	gates := map[int]gate{3: func(context.Context, *sql.Conn) (bool, error) { return false, nil }}
+	if got, want := describe([]migration{{2, nil}, {3, nil}}, gates, 3), []string{"A start would apply migration 2", "A start would apply migration 3 if its precondition holds, and otherwise wait with the later ones"}; !slices.Equal(got, want) {
 		t.Errorf("describe() = %q, want %q", got, want)
 	}
-	if got := describe(nil, 2); !slices.Equal(got, []string{"The database is up to date at migration 2"}) {
+	if got := describe(nil, nil, 2); !slices.Equal(got, []string{"The database is up to date at migration 2"}) {
 		t.Errorf("describe() of an up to date database = %q", got)
 	}
 }
