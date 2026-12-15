@@ -441,7 +441,9 @@ describe('OpenAPI Contract', () => {
           const response = await apiCall('DELETE', '/api/v1/station-voices/{id}', `/station-voices/${stationVoice.id}`);
           global.resources.untrack('stationVoices', stationVoice.id);
           return response;
-        })
+        }),
+      ...assetScenarios('/api/v1/stations/{id}/assets', () => `/stations/${ctx.station.id}`),
+      ...assetScenarios('/api/v1/station-voices/{id}/assets', () => `/station-voices/${ctx.stationVoice.id}`)
     ];
   }
 
@@ -485,6 +487,30 @@ describe('OpenAPI Contract', () => {
       expect(response.status).toBe(201);
       return response;
     });
+  }
+
+  // assetScenarios covers the asset routes under base for the owner at
+  // owner(). Each scenario first uploads the slot it reads or deletes.
+  function assetScenarios(base, owner) {
+    const slot = 'contract_sound';
+    const upload = async () => {
+      const response = await uploadCall(`${base}/{slot}`, `${owner()}/assets/${slot}`, 'audio',
+        { audio: 'contract.wav', kind: 'sound' }, { kind: 'sound' });
+      expect([200, 201]).toContain(response.status);
+      return response;
+    };
+    const uploaded = (method, operationPath, call) => scenario(method, operationPath, async () => {
+      await upload();
+      return call();
+    });
+    return [
+      scenario('POST', `${base}/{slot}`, upload),
+      uploaded('GET', base, () => apiCall('GET', base, `${owner()}/assets`)),
+      uploaded('GET', `${base}/{slot}`, () => apiCall('GET', `${base}/{slot}`, `${owner()}/assets/${slot}`)),
+      uploaded('GET', `${base}/{slot}/audio`, () => rawCall('GET', `${base}/{slot}/audio`,
+        `${global.api.apiUrl}${owner()}/assets/${slot}/audio`, { responseType: 'arraybuffer' })),
+      uploaded('DELETE', `${base}/{slot}`, () => apiCall('DELETE', `${base}/{slot}`, `${owner()}/assets/${slot}`))
+    ];
   }
 
   function byteRangeScenario(operationPath, url, extraAssertions) {
@@ -620,7 +646,7 @@ describe('OpenAPI Contract', () => {
     return normalized;
   }
 
-  async function uploadCall(operationPath, endpoint, fileFieldName, requestBody) {
+  async function uploadCall(operationPath, endpoint, fileFieldName, requestBody, formFields = {}) {
     validator.validateRequest({
       method: 'POST',
       operationPath,
@@ -636,7 +662,7 @@ describe('OpenAPI Contract', () => {
 
     const audioPath = createWavFixture();
     try {
-      const response = await global.api.uploadFile(endpoint, {}, audioPath, fileFieldName);
+      const response = await global.api.uploadFile(endpoint, formFields, audioPath, fileFieldName);
       validator.validateResponse({ method: 'POST', operationPath, response });
       return response;
     } finally {
