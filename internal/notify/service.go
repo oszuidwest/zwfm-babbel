@@ -71,6 +71,15 @@ type alertState struct {
 	summary string
 }
 
+// occur counts an occurrence at now, in a new failure window once the
+// current one has passed.
+func (st *alertState) occur(now time.Time) {
+	if now.Sub(st.windowStarted) > failureWindow {
+		st.windowStarted, st.count = now, 0
+	}
+	st.count++
+}
+
 // queuedResolve holds a recovery that arrived while the alert e-mail for the
 // same key was still in flight. It is decided once that delivery completes:
 // sent after a delivered alert, dropped after a failed one.
@@ -159,14 +168,12 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 		s.states[event.Key] = state
 	}
 	// A re-occurrence cancels a recovery still waiting on the in-flight alert
-	// e-mail: the incident never actually cleared, so the recovery must not go out.
+	// e-mail: the incident never actually cleared, so the recovery must not go
+	// out and this occurrence makes the condition active again.
+	reactivate := state.queuedResolve != nil
 	state.queuedResolve = nil
-	if now.Sub(state.windowStarted) > failureWindow {
-		state.windowStarted = now
-		state.count = 0
-	}
-	state.count++
-	meetsThreshold := !event.RequiresThreshold || state.count >= failureThreshold
+	state.occur(now)
+	meetsThreshold := reactivate || !event.RequiresThreshold || state.count >= failureThreshold
 	if state.summary == "" {
 		if !meetsThreshold {
 			return
