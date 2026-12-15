@@ -490,7 +490,7 @@ func (s *BulletinService) filterStoriesWithMissingAudio(
 ) ([]repository.BulletinStoryData, error) {
 	kept := make([]repository.BulletinStoryData, 0, len(stories))
 	for _, story := range stories {
-		path := utils.StoryPath(s.config, story.ID)
+		path := filepath.Join(s.config.Audio.ProcessedPath, story.AudioFile)
 		pinned, err := audio.Pin(dir, path)
 		if errors.Is(err, os.ErrNotExist) {
 			logger.Error("Skipping story with missing audio file during bulletin generation",

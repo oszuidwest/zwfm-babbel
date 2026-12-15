@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -50,14 +51,14 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 	})
 	for i := range stories {
 		story := models.Story{Title: fmt.Sprintf("%s %d", t.Name(), i), Text: "Test", VoiceID: &stationVoice.VoiceID,
-			AudioFile: "story.wav", Status: models.StoryStatusActive, Weekdays: 127,
+			AudioFile: fmt.Sprintf("stored_%d.wav", i), Status: models.StoryStatusActive, Weekdays: 127,
 			StartDate: models.Date(time.Now().AddDate(0, 0, -1)), EndDate: models.Date(time.Now().AddDate(0, 0, 1))}
 		if err := db.Create(&story).Error; err != nil {
 			t.Fatal(err)
 		}
 		//nolint:gosec // Test fixture audio from the ffmpeg on PATH.
 		out, err := exec.CommandContext(t.Context(), ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1000:duration=1",
-			"-ar", "48000", "-ac", "1", "-y", utils.StoryPath(cfg, story.ID)).CombinedOutput()
+			"-ar", "48000", "-ac", "1", "-y", filepath.Join(cfg.Audio.ProcessedPath, story.AudioFile)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("render story audio: %v: %s", err, out)
 		}
