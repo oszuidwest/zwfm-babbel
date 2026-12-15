@@ -205,9 +205,9 @@ info:
     ## CORS
 
     Cross-Origin Resource Sharing (CORS) is configurable:
-    - Set `BABBEL_ALLOWED_ORIGINS` environment variable
-    - Empty/unset: API-only access (no browser access)
-    - Comma-separated list: Only listed origins can access from browsers
+    - The origin of `BABBEL_FRONTEND_URL` and the `BABBEL_ALLOWED_ORIGINS` entries are allowed
+    - Both empty/unset: API-only access (no browser access)
+    - Only these origins can access from browsers
     - Credentials (cookies) are supported when origin is allowed
     - Cross-origin writes from a browser on an unlisted origin get a 403. Requests
       without `Origin` and `Sec-Fetch-Site`, such as those from curl, are not affected

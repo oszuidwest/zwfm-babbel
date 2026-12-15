@@ -54,7 +54,8 @@ func TestValidateAcceptsAudioTools(t *testing.T) {
 }
 
 func TestLoadFixedAudioSettings(t *testing.T) {
-	t.Setenv("BABBEL_BULLETIN_RETENTION", "24h")
+	// The env library treats an empty variable as unset.
+	t.Setenv("BABBEL_BULLETIN_RETENTION", "")
 	t.Setenv("BABBEL_AUDIO_TRIM_SILENCE_DB", "")
 
 	cfg, err := Load()
@@ -67,7 +68,7 @@ func TestLoadFixedAudioSettings(t *testing.T) {
 		ProcessedPath:     "./audio/processed",
 		OutputPath:        "./audio/output",
 		TempPath:          "./audio/temp",
-		BulletinRetention: 24 * time.Hour,
+		BulletinRetention: 336 * time.Hour,
 	}
 	if cfg.Audio != want {
 		t.Fatalf("audio = %+v, want %+v", cfg.Audio, want)
@@ -169,11 +170,8 @@ func TestValidateRejectsUnsafeSettings(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty database password", mutate: func(cfg *Config) { cfg.Database.Password = "" }, wantErr: "BABBEL_DB_PASSWORD is required"},
-		{name: "no database connections", mutate: func(cfg *Config) { cfg.Database.MaxOpenConns = 0 }, wantErr: "BABBEL_DB_MAX_OPEN_CONNS must be >= 1"},
-		{name: "no migration timeout", mutate: func(cfg *Config) { cfg.Database.MigrationTimeout = 0 }, wantErr: "BABBEL_DB_MIGRATION_TIMEOUT must be > 0"},
 		{name: "zero retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = 0 }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
 		{name: "negative retention", mutate: func(cfg *Config) { cfg.Audio.BulletinRetention = -time.Hour }, wantErr: "BABBEL_BULLETIN_RETENTION must be > 0"},
-		{name: "unknown samesite", mutate: func(cfg *Config) { cfg.Auth.CookieSameSite = "Strict" }, wantErr: "invalid BABBEL_COOKIE_SAMESITE"},
 		{name: "trim threshold too high", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(-10.0) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
 		{name: "trim threshold too low", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(-120.0) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
 		{name: "trim threshold not a number", mutate: func(cfg *Config) { cfg.Audio.TrimSilenceDB = new(math.NaN()) }, wantErr: "BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20"},
@@ -300,6 +298,25 @@ func TestValidateAllowedOrigins(t *testing.T) {
 	}
 }
 
+func TestAllowedOriginsAddsFrontendOrigin(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ frontend, extra, want string }{
+		{"", "", ""},
+		{"https://App.example.com/login", "", "https://app.example.com,"},
+		{"https://app.example.com/", "http://localhost:5173", "https://app.example.com,http://localhost:5173"},
+		{"", "http://localhost:5173", "http://localhost:5173"},
+	} {
+		cfg := &Config{FrontendURL: tt.frontend, Server: ServerConfig{AllowedOrigins: tt.extra}}
+		if got := cfg.AllowedOrigins(); got != tt.want {
+			t.Errorf("AllowedOrigins() with %q and %q = %q, want %q", tt.frontend, tt.extra, got, tt.want)
+		}
+	}
+
+	cfg := validTestConfig(t)
+	cfg.FrontendURL = "your-frontend.com"
+	assertErrorContains(t, cfg.Validate(), "BABBEL_FRONTEND_URL", "missing scheme")
+}
+
 func validTestConfig(t *testing.T) *Config {
 	t.Helper()
 
@@ -322,13 +339,10 @@ func testRunnablePath(t *testing.T) string {
 func validConfigWithAudioTools(ffmpegPath, ffprobePath string) *Config {
 	return &Config{
 		Database: DatabaseConfig{
-			Password:         "secret",
-			MaxOpenConns:     25,
-			MigrationTimeout: 30 * time.Minute,
+			Password: "secret",
 		},
 		Auth: AuthConfig{
-			Method:         AuthMethodLocal,
-			CookieSameSite: SameSiteLax,
+			Method: AuthMethodLocal,
 		},
 		Audio: AudioConfig{
 			FFmpegPath:        ffmpegPath,
@@ -468,10 +482,7 @@ func TestLoadFixedTimeouts(t *testing.T) {
 }
 
 func TestLoadDatabaseSettings(t *testing.T) {
-	// An empty variable gets the default.
-	for _, name := range []string{"BABBEL_DB_MAX_OPEN_CONNS", "BABBEL_DB_MIGRATION_TIMEOUT"} {
-		t.Setenv(name, "")
-	}
+	t.Parallel()
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -493,11 +504,11 @@ func TestValidateZabbix(t *testing.T) {
 		cfg     ZabbixConfig
 		wantErr bool
 	}{
-		"off":                 {ZabbixConfig{Port: 10051}, false},
-		"complete":            {ZabbixConfig{Server: "zabbix.example", Port: 10051, Host: "babbel"}, false},
-		"server without host": {ZabbixConfig{Server: "zabbix.example", Port: 10051}, true},
-		"host without server": {ZabbixConfig{Port: 10051, Host: "babbel"}, true},
-		"port out of range":   {ZabbixConfig{Server: "zabbix.example", Port: 70000, Host: "babbel"}, true},
+		"off":                 {ZabbixConfig{}, false},
+		"complete":            {ZabbixConfig{Server: "zabbix.example", Host: "babbel"}, false},
+		"server without host": {ZabbixConfig{Server: "zabbix.example"}, true},
+		"host without server": {ZabbixConfig{Host: "babbel"}, true},
+		"port out of range":   {ZabbixConfig{Server: "zabbix.example:70000", Host: "babbel"}, true},
 	} {
 		cfg := &Config{Zabbix: tc.cfg}
 		if err := cfg.validateZabbix(); (err != nil) != tc.wantErr {
@@ -506,15 +517,23 @@ func TestValidateZabbix(t *testing.T) {
 	}
 }
 
-func TestZabbixPortDefault(t *testing.T) {
-	t.Setenv("BABBEL_ZABBIX_SERVER", "zabbix.example")
-	t.Setenv("BABBEL_ZABBIX_HOST", "babbel")
-	t.Setenv("BABBEL_ZABBIX_PORT", "")
-	cfg, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Zabbix.Port != 10051 || !cfg.Zabbix.Enabled() {
-		t.Fatalf("zabbix = %+v", cfg.Zabbix)
+func TestZabbixAddress(t *testing.T) {
+	for server, want := range map[string]string{
+		"zabbix.example":       "zabbix.example:10051",
+		"zabbix.example:10052": "zabbix.example:10052",
+		"192.0.2.1":            "192.0.2.1:10051",
+		"2001:db8::1":          "[2001:db8::1]:10051",
+		"[2001:db8::1]":        "[2001:db8::1]:10051",
+		"[2001:db8::1]:10052":  "[2001:db8::1]:10052",
+		"zabbix.example:0":     "",
+		"zabbix.example:70000": "",
+		"zabbix.example:x":     "",
+		"zabbix.example:":      "",
+		":10051":               "",
+	} {
+		got, err := (&ZabbixConfig{Server: server}).Address()
+		if got != want || (err != nil) != (want == "") {
+			t.Errorf("Address(%q) = %q, %v; want %q", server, got, err, want)
+		}
 	}
 }

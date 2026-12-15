@@ -284,7 +284,7 @@ func TestMigrateStopsAtTheMigrationTimeout(t *testing.T) {
 
 		start := time.Now()
 		err := Migrate(t.Context(), cfg)
-		wantError(t, err, fmt.Sprintf("did not finish within %s (BABBEL_DB_MIGRATION_TIMEOUT)", timeout))
+		wantError(t, err, fmt.Sprintf("did not finish within %s", timeout))
 		if elapsed := time.Since(start); elapsed > 30*time.Second {
 			t.Errorf("Migrate() took %s, want it stopped by the timeout", elapsed)
 		}

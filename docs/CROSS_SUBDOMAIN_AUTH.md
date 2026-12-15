@@ -20,25 +20,25 @@ Configure CORS and cookies for your deployment:
 # Optional: share cookies across subdomains
 BABBEL_COOKIE_DOMAIN=.zuidwest.cloud
 
-# Cross-site requests require none; same-site requests can use lax
-BABBEL_COOKIE_SAMESITE=none
-
-# Restrict cookies to HTTPS (required with SameSite=none)
+# HTTPS-only cookie with SameSite=None
 BABBEL_ENV=production
 
-# CORS allowlist
-BABBEL_ALLOWED_ORIGINS=https://babbel.zuidwest.cloud
+# The frontend; its origin is allowed for CORS
+BABBEL_FRONTEND_URL=https://babbel.zuidwest.cloud
+
+# Optional: extra origins, for example staging or local development
+BABBEL_ALLOWED_ORIGINS=https://staging.babbel.zuidwest.cloud
 ```
 
 ### Important Notes
 
 1. **Domain**: Leave unset for an API-host-only cookie. Setting `zuidwest.cloud` includes its subdomains; a leading dot is ignored.
 
-2. **SameSite**: HTTPS subdomains of the same registrable domain are same-site. Cross-site requests need `none`; browser third-party cookie restrictions still apply.
+2. **SameSite and Secure**: With `BABBEL_ENV=production` the cookie is `Secure` and `SameSite=None`, so a frontend on another site, such as `localhost`, can use it; browser third-party cookie restrictions still apply. With `BABBEL_ENV=development` the cookie is not `Secure` and uses `SameSite=Lax`, because browsers drop a `SameSite=None` cookie without `Secure`.
 
-3. **Secure Flag**: Automatically set when `BABBEL_ENV=production`. Required when using `SameSite=None`.
+3. **CSRF**: A `SameSite=None` cookie goes along with cross-site requests, so Babbel rejects a state-changing request (POST, PUT, PATCH, DELETE) from a browser on an origin that is not allowed.
 
-4. **CORS Origins**: Must include your frontend URL to allow browser-based requests. Cross-origin writes from a browser on an unlisted origin get a 403, also from another subdomain of the same domain.
+4. **CORS Origins**: The origin of `BABBEL_FRONTEND_URL` and the origins in `BABBEL_ALLOWED_ORIGINS` may make browser requests with credentials. Leave both empty to allow no browser origin. Cross-origin writes from a browser on an unlisted origin get a 403, also from another subdomain of the same domain.
 
 ## Configuration Examples
 
@@ -60,9 +60,7 @@ For local development where frontend and backend are on the same domain:
 # No cookie domain needed for localhost
 BABBEL_COOKIE_DOMAIN=
 
-BABBEL_COOKIE_SAMESITE=lax
-
-# Allow cookies over HTTP
+# Allow cookies over HTTP (SameSite=Lax)
 BABBEL_ENV=development
 
 BABBEL_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5173
@@ -75,11 +73,11 @@ For staging/production with different domains:
 ```bash
 # Production
 BABBEL_COOKIE_DOMAIN=.production.com
-BABBEL_ALLOWED_ORIGINS=https://app.production.com
+BABBEL_FRONTEND_URL=https://app.production.com
 
 # Staging
 BABBEL_COOKIE_DOMAIN=.staging.com
-BABBEL_ALLOWED_ORIGINS=https://app.staging.com
+BABBEL_FRONTEND_URL=https://app.staging.com
 ```
 
 ## Testing
@@ -99,15 +97,15 @@ After configuration, verify that:
 ### Cookie not being set
 - Ensure HTTPS is used (required for `SameSite=None`)
 - Check browser console for CORS errors
-- Verify `BABBEL_ALLOWED_ORIGINS` includes your frontend URL
+- Verify `BABBEL_FRONTEND_URL` or `BABBEL_ALLOWED_ORIGINS` has your frontend's origin
 
 ### Session not persisting
 - Verify the cookie domain includes the API host
-- Check that `SameSite` matches your deployment
+- Check that `BABBEL_ENV` matches your deployment: `production` behind HTTPS, `development` over HTTP
 - Ensure frontend includes credentials in API requests
 
 ### CORS errors
-- Add frontend URL to `BABBEL_ALLOWED_ORIGINS`
+- Set `BABBEL_FRONTEND_URL` to the frontend, or add its origin to `BABBEL_ALLOWED_ORIGINS`
 - Ensure the URL matches exactly (including protocol and port)
 
 ## OAuth Identity and Username Handling
@@ -129,5 +127,5 @@ Multiple matches or a suspended match require an administrator to resolve them.
 
 - **HttpOnly**: Prevents JavaScript from reading the session cookie
 - **Secure**: Automatically enabled in production to ensure HTTPS-only transmission
-- **SameSite**: Use `strict` or `lax` when possible for better CSRF protection
+- **SameSite**: `None` in production, so the origin check on state-changing requests is the CSRF protection
 - **Domain Scope**: Be specific with cookie domain to limit exposure

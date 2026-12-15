@@ -77,7 +77,7 @@ func TestCORSMiddlewareCrossOriginWrites(t *testing.T) {
 		{name: "other site", method: http.MethodPost, origin: "https://evil.test", fetchSite: "cross-site", wantStatus: 403},
 		{name: "unlisted host on the same site", method: http.MethodPost, origin: "https://evil.example.com", fetchSite: "same-site", wantStatus: 403},
 		{name: "browser without Sec-Fetch-Site", method: http.MethodPost, origin: "https://evil.test", wantStatus: 403},
-		{name: "listed origin on the same site", method: http.MethodPost, origin: allowed, fetchSite: "same-site", wantStatus: 200},
+		{name: "frontend origin on the same site", method: http.MethodPost, origin: allowed, fetchSite: "same-site", wantStatus: 200},
 		{name: "API client without browser headers", method: http.MethodPost, wantStatus: 200},
 		{name: "read from another site", method: http.MethodGet, origin: "https://evil.test", fetchSite: "cross-site", wantStatus: 200},
 	}
@@ -87,7 +87,7 @@ func TestCORSMiddlewareCrossOriginWrites(t *testing.T) {
 			gin.SetMode(gin.TestMode)
 			router := gin.New()
 			router.Use(corsMiddleware(&config.Config{
-				Server: config.ServerConfig{AllowedOrigins: allowed + "/"},
+				FrontendURL: allowed + "/login",
 			}))
 			router.Any("/", func(c *gin.Context) {
 				c.String(http.StatusOK, "reached")
