@@ -46,16 +46,10 @@ func BulletinPath(config *config.Config, filename string) string {
 	return filepath.Join(config.Audio.OutputPath, filename)
 }
 
-// ProcessingPath creates a "<name>_*.processing" directory beside finalPath
-// and returns the path inside it to convert to, plus a func that removes the
-// directory and logs a failure. The path keeps finalPath's base name, so its
-// extension selects the FFmpeg muxer, and its filesystem, so the rename onto
-// finalPath is atomic. A directory per request keeps concurrent requests for
-// the same file from overwriting or removing each other's output.
-// ProcessingPath creates no file: the converter does, so its mode follows the
-// umask.
-func ProcessingPath(finalPath, name string) (string, func(), error) {
-	dir, err := os.MkdirTemp(filepath.Dir(finalPath), name+"_*"+ProcessingDirSuffix)
+// ProcessingDir creates a "<name>_*.processing" directory in parent and
+// returns it, plus a func that removes the directory and logs a failure.
+func ProcessingDir(parent, name string) (string, func(), error) {
+	dir, err := os.MkdirTemp(parent, name+"_*"+ProcessingDirSuffix)
 	if err != nil {
 		return "", nil, err
 	}
@@ -63,6 +57,21 @@ func ProcessingPath(finalPath, name string) (string, func(), error) {
 		if err := os.RemoveAll(dir); err != nil {
 			logger.Error("Failed to remove audio processing directory", "path", dir, "error", err)
 		}
+	}
+	return dir, cleanup, nil
+}
+
+// ProcessingPath creates a processing directory beside finalPath and returns
+// the path inside it to convert to, plus its cleanup. The path keeps
+// finalPath's base name, so its extension selects the FFmpeg muxer, and its
+// filesystem, so the rename onto finalPath is atomic. A directory per request
+// keeps concurrent requests for the same file from overwriting or removing
+// each other's output. ProcessingPath creates no file: the converter does, so
+// its mode follows the umask.
+func ProcessingPath(finalPath, name string) (string, func(), error) {
+	dir, cleanup, err := ProcessingDir(filepath.Dir(finalPath), name)
+	if err != nil {
+		return "", nil, err
 	}
 	return filepath.Join(dir, filepath.Base(finalPath)), cleanup, nil
 }

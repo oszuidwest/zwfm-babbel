@@ -395,15 +395,11 @@ func (s *Service) CreateBulletin(
 
 	// The pinned inputs share the processed files' filesystem, which hard
 	// links need, and the cleanup of abandoned processing directories.
-	dir, err := os.MkdirTemp(s.config.Audio.ProcessedPath, "bulletin_*"+utils.ProcessingDirSuffix)
+	dir, cleanup, err := utils.ProcessingDir(s.config.Audio.ProcessedPath, "bulletin")
 	if err != nil {
 		return 0, fmt.Errorf("create bulletin input directory: %w", err)
 	}
-	defer func() {
-		if err := os.RemoveAll(dir); err != nil {
-			logger.Error("Failed to remove bulletin input directory", "path", dir, "error", err)
-		}
-	}()
+	defer cleanup()
 
 	plan, err := s.planBulletin(ctx, dir, station, stories, jingle)
 	if err != nil {
@@ -491,19 +487,13 @@ func (s *Service) planBulletin(
 	if err != nil {
 		return timeline{}, err
 	}
-	b := bed{path: bedPath, fadeFrom: plan.end, end: plan.end}
-	tail := frames(max(0, jingle.BedFadeOut))
+	b := bed{path: bedPath, fadeFrom: plan.end, end: plan.end + frames(max(0, jingle.BedFadeOut))}
 	if jingle.BedLoop && bedLength > mix {
 		b.loopFrom, b.loopLen = mix, bedLength-mix
 	} else {
 		b.end = min(b.end, bedLength)
-		tail = min(tail, bedLength-plan.end)
 	}
-	// Skip fade tails shorter than one millisecond, as 1.3.0 did.
-	if tail >= bulletinSampleRate/1000 {
-		b.end = plan.end + tail
-		plan.end = b.end
-	}
+	plan.end = max(plan.end, b.end)
 	plan.bed = &b
 	return plan, nil
 }

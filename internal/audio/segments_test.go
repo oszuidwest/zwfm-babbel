@@ -248,18 +248,18 @@ func TestService_CreateBulletinPlacesSpeech(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, path, seconds := renderBulletin(t, []float64{2, 2}, repository.BulletinMix{MixPoint: 1}, "sine=frequency=200:duration=2.5")
 	assertFrames(t, seconds, frames(5.5))
-	under := tonePeak(t, ffmpegPath, path, 3000, 1.5, 2.3).TruePeak
-	after := tonePeak(t, ffmpegPath, path, 3000, 3.7, 5.3).TruePeak
-	if math.IsInf(under, -1) {
+	under := tonePeak(t, ffmpegPath, path, 3000, 1.5, 2.3)
+	after := tonePeak(t, ffmpegPath, path, 3000, 3.7, 5.3)
+	if under.silent() {
 		t.Fatal("speech is silent under the bed")
 	}
 	for _, quiet := range [][2]float64{{0.1, 0.9}, {3.1, 3.4}} {
-		if peak := tonePeak(t, ffmpegPath, path, 3000, quiet[0], quiet[1]).TruePeak; peak > under-30 {
+		if peak := tonePeak(t, ffmpegPath, path, 3000, quiet[0], quiet[1]).TruePeak; peak > under.TruePeak-30 {
 			t.Errorf("speech peaks %.1f dBTP between %g s and %g s, want silence before the mix point and in the pause", peak, quiet[0], quiet[1])
 		}
 	}
-	if math.Abs(after-under) > 0.5 {
-		t.Fatalf("speech peaks %.1f dBTP under the bed and %.1f dBTP after it, want the same level", under, after)
+	if math.Abs(after.TruePeak-under.TruePeak) > 0.5 {
+		t.Fatalf("speech peaks %.1f dBTP under the bed and %.1f dBTP after it, want the same level", under.TruePeak, after.TruePeak)
 	}
 }
 
@@ -310,8 +310,8 @@ func TestService_CreateBulletinTakesFullScaleJingle(t *testing.T) {
 	assertFrames(t, seconds, frames(4))
 }
 
-// Each block plays only from its start to its end, and both keep their solo
-// levels where they overlap.
+// Each block is silent before its start and after its file ends, and both
+// keep their solo levels where they overlap.
 func TestService_RenderBulletinOverlapsBlocks(t *testing.T) {
 	t.Parallel()
 	svc, ffmpeg := newFFmpegService(t)
