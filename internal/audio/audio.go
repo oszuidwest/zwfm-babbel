@@ -393,8 +393,8 @@ func (s *Service) CreateBulletin(
 		return 0, fmt.Errorf("no stories to create bulletin")
 	}
 
-	// The pinned inputs share the processed files' filesystem, which hard
-	// links need, and the cleanup of abandoned processing directories.
+	// Hard links need the processed files' filesystem, where the sweep also
+	// removes abandoned processing directories.
 	dir, cleanup, err := utils.ProcessingDir(s.config.Audio.ProcessedPath, "bulletin")
 	if err != nil {
 		return 0, fmt.Errorf("create bulletin input directory: %w", err)
@@ -408,24 +408,23 @@ func (s *Service) CreateBulletin(
 	return s.renderBulletin(ctx, plan, outputPath)
 }
 
-// timeline is a bulletin's plan in whole 48 kHz frames: the spoken blocks in
-// playback order, an optional bed that starts at frame zero, and the end.
+// timeline is a bulletin in whole 48 kHz frames: the spoken blocks in
+// playback order, an optional bed and the end.
 type timeline struct {
 	blocks []block
 	bed    *bed
 	end    int64
 }
 
-// block plays a file from frame start to frame end.
+// block plays the file at path from frame start; the file ends at frame end.
 type block struct {
 	path       string
 	start, end int64
 }
 
-// bed plays its file's head once and, when loopLen is positive, repeats the
-// loopLen frames from loopFrom. It fades out from fadeFrom and stops at end.
-// The bed starts at frame zero, so loopFrom counts in the file and fadeFrom
-// and end on the timeline alike.
+// bed plays a jingle from frame zero. With a positive loopLen it plays up to
+// loopFrom once and then repeats the loopLen frames from there. It stops at
+// end, fading out from fadeFrom when end is later.
 type bed struct {
 	path                             string
 	loopFrom, loopLen, fadeFrom, end int64
@@ -436,14 +435,13 @@ func frames(seconds float64) int64 {
 	return int64(math.Round(seconds * bulletinSampleRate))
 }
 
-// planBulletin pins every input in dir and lays out the intro, the stories
-// in playback order and the outro, with the station's pause between them,
-// from the files' real lengths, since stored durations can be zero or stale.
-// The speech starts at the jingle's mix point, also when the bulletin plays
-// without the jingle. The jingle is the bed: a loop repeats it from the mix
-// point, so whatever plays before the voice starts is heard once. The bed
-// stops with the speech, or fades out after it; without a loop, the fade ends
-// where the jingle ends, so a short jingle leaves no silence after the speech.
+// planBulletin pins every input in dir and places the intro, stories and
+// outro a station pause apart, using the files' real lengths because stored
+// durations can be zero or stale. Speech starts at the jingle's mix point,
+// with or without the jingle. A looped jingle repeats from the mix point, so
+// its opening plays once. The jingle stops with the speech or fades out after
+// it, but a one-shot stops at its file's end at the latest, so a short jingle
+// adds no silence.
 func (s *Service) planBulletin(
 	ctx context.Context,
 	dir string,
@@ -507,8 +505,8 @@ func (s *Service) frameLength(ctx context.Context, path string) (int64, error) {
 	return frames(seconds), nil
 }
 
-// pin hard-links path into dir, so the bulletin keeps reading this version of
-// the file when an upload replaces it or a removal deletes it.
+// pin hard-links path into dir, so the bulletin keeps this version of the
+// file when an upload replaces it or a removal deletes it.
 func pin(dir, path string) (string, error) {
 	pinned := filepath.Join(dir, filepath.Base(path))
 	return pinned, os.Link(path, pinned)
@@ -534,9 +532,9 @@ func (s *Service) renderBulletin(ctx context.Context, plan timeline, outputPath 
 	return s.wavLength(ctx, outputPath)
 }
 
-// graph returns the FFmpeg inputs and filters that produce the unnormalized
-// [mixed] stream: every block delayed to its start and the shaped bed,
-// summed at their own levels and padded to the planned end.
+// graph returns the FFmpeg inputs and filters for the unnormalized [mixed]
+// stream: each block delayed to its start, plus the bed, summed at their own
+// levels and padded to the end.
 func (t timeline) graph() (inputs, filters []string) {
 	// Only a stereo bed needs the mono speech upmixed; a dry mix stays mono
 	// until the output.
@@ -569,19 +567,19 @@ func (t timeline) graph() (inputs, filters []string) {
 		filters = append(filters, shaped+"[bed]")
 		mix.WriteString("[bed]")
 	}
-	// Halving the sum keeps a loud jingle's mix below the 0 LUFS that
-	// loudnorm accepts as measured_I; the second pass restores the level.
+	// Halving the sum keeps the mix of a loud jingle below the 0 LUFS loudnorm
+	// accepts as measured_I; the second pass sets the final level.
 	filters = append(filters, fmt.Sprintf("%samix=inputs=%d:normalize=0:duration=longest,volume=0.5,apad=whole_len=%d[mixed]",
 		mix.String(), len(inputs)/2, t.end))
 	return inputs, filters
 }
 
-// stationVoiceFiles pins the jingle's bed, intro and outro that the bulletin
-// plays in dir and returns their pinned paths, empty for each it plays
-// without. Only a part the station-voice recorded when the stories were
-// selected plays, so a later bulletin does not mix a file left behind by a
-// removal. A jingle that is not recorded, or a recorded part whose file is
-// not a readable regular file, logs a warning: the bulletin is still made.
+// stationVoiceFiles pins the jingle's bed, intro and outro in dir and returns
+// the pinned paths, or "" for each part the bulletin plays without. Only parts
+// recorded when the stories were selected play, so a later bulletin does not
+// mix a file left behind by a removal. A missing voice or jingle, or a part
+// that is not a readable regular file, logs a warning and the bulletin is
+// still made.
 func (s *Service) stationVoiceFiles(dir string, stationID int64, jingle repository.BulletinMix) (bed, intro, outro string) {
 	if jingle.VoiceID == nil {
 		logger.Warn("No voice for the jingle, generating bulletin without it", "station_id", stationID)
@@ -617,9 +615,9 @@ func bulletinArgs(inputs, filters []string, outFilter string) []string {
 	return slices.Concat(inputs, []string{"-filter_complex", graph, "-map", "[out]"})
 }
 
-// validateStationVoiceFile checks that path is a readable regular file. The
-// path is a pinned link nobody else replaces, so one check before opening
-// holds.
+// validateStationVoiceFile checks that path is a readable regular file.
+// Uploads and removals only touch the original path, so checking a pinned
+// link before opening it is safe.
 func validateStationVoiceFile(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {

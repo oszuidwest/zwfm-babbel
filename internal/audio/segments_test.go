@@ -22,7 +22,7 @@ func writeAudioStub(t *testing.T, path string, seconds float64) {
 	}
 }
 
-// blocks lays out blocks from start and end seconds.
+// blocks builds blocks from start and end seconds.
 func blocks(seconds ...[2]float64) []block {
 	var laid []block
 	for _, s := range seconds {
@@ -39,8 +39,8 @@ func TestPlanBulletin(t *testing.T) {
 	}
 	// Stories of 1 s and 2 s with 0.5 s pauses after a 2.5 s mix point end at 6 s.
 	stories := blocks([2]float64{2.5, 3.5}, [2]float64{4, 6})
-	// oneShot is a bed without a loop that fades from the end of the stories
-	// and stops at end seconds.
+	// oneShot is an unlooped bed that stops at end seconds, fading out from
+	// the end of the stories when end is later.
 	oneShot := func(end float64) *bed { return &bed{fadeFrom: frames(6), end: frames(end)} }
 	tests := []struct {
 		name   string
@@ -131,9 +131,9 @@ func TestStationVoiceFilesDropUnreadableSegments(t *testing.T) {
 	}
 }
 
-// renderBulletin renders stories of storySeconds 0.5 s apart over a stereo
-// jingle made from the FFmpeg filter graph bedSource and returns the FFmpeg
-// path, the bulletin path and its length.
+// renderBulletin renders stories of storySeconds, 0.5 s apart, over a stereo
+// jingle from the FFmpeg filter graph bedSource. It returns the FFmpeg path,
+// the bulletin path and the bulletin's length.
 func renderBulletin(t *testing.T, storySeconds []float64, jingle repository.BulletinMix, bedSource string) (string, string, float64) {
 	t.Helper()
 	svc, ffmpegPath := newFFmpegService(t)
@@ -189,9 +189,9 @@ func bedPeak(t *testing.T, ffmpegPath, path string, start, end float64) loudnorm
 	return tonePeak(t, ffmpegPath, path, 200, start, end)
 }
 
-// Without a loop, the tail is cut to the jingle that is left. The jingle is
-// full scale, so loudnorm needs the halved mix, and its channels have opposite
-// polarity, so a downmix of the bed would silence the tail.
+// Without a loop, the fade is cut to the jingle that is left. The full-scale
+// jingle needs the halved mix, and its opposite-polarity channels cancel if
+// the bed is downmixed.
 func TestService_CreateBulletinFadeWithoutLoopUsesTheRestOfTheJingle(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, path, seconds := renderBulletin(t, []float64{4}, repository.BulletinMix{MixPoint: 1, BedFadeOut: 5},
@@ -267,7 +267,7 @@ func TestService_CreateBulletinPlacesSpeech(t *testing.T) {
 }
 
 // A bulletin plays the files pinned before measuring, even when an upload
-// replaces a story or a removal deletes the jingle before it renders.
+// replaces a story or a removal deletes the jingle after planning.
 func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
@@ -276,7 +276,7 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 	storyPath := utils.StoryPath(svc.config, 1)
 	jinglePath := utils.StationVoicePath(svc.config, 1, voiceID, models.PartJingle)
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=2", "-ar", "48000", "-ac", "1", "-y", storyPath)
-	// A long one-shot must stop with the story. Its silent tail isolates the story tone.
+	// The jingle's silent tail isolates the story tone and must stop with the story.
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=1,apad=pad_dur=9", "-ar", "48000", "-ac", "2", "-y", jinglePath)
 
 	plan, err := svc.planBulletin(t.Context(), t.TempDir(), &models.Station{ID: 1}, []repository.BulletinStoryData{{ID: 1}},
@@ -321,7 +321,7 @@ func TestService_RenderBulletinOverlapsBlocks(t *testing.T) {
 	runFFmpeg(t, ffmpeg, "-f", "lavfi", "-i", "sine=f=3000:r=48000:d=2", second)
 	plan := timeline{
 		blocks: []block{{path: first, end: frames(2)}, {path: second, start: frames(1), end: frames(3)}},
-		end:    frames(3) + 37, // Trailing silence after the second block.
+		end:    frames(3) + 37, // 37 frames of silence after the second block.
 	}
 	path := filepath.Join(dir, "bulletin.wav")
 	seconds, err := svc.renderBulletin(t.Context(), plan, path)
