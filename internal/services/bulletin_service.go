@@ -132,17 +132,13 @@ func (s *BulletinService) build(
 	}
 	blocks := station.Format.StoryBlocks()
 
-	// The pinned inputs share the processed files' filesystem, which hard
-	// links need, and the cleanup of abandoned processing directories.
-	dir, err := os.MkdirTemp(s.config.Audio.ProcessedPath, "bulletin_*"+utils.ProcessingDirSuffix)
+	// Hard links need the processed files' filesystem, where the sweep also
+	// removes abandoned processing directories.
+	dir, cleanup, err := utils.ProcessingDir(s.config.Audio.ProcessedPath, "bulletin")
 	if err != nil {
 		return 0, apperrors.Audio("Bulletin", "pin", err)
 	}
-	defer func() {
-		if err := os.RemoveAll(dir); err != nil {
-			logger.Error("Failed to remove bulletin input directory", "path", dir, "error", err)
-		}
-	}()
+	defer cleanup()
 
 	stories, err := s.selectStories(ctx, stationID, blocks, dir)
 	if err != nil {
