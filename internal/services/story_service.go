@@ -439,8 +439,7 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 		}
 		if published {
 			err = fmt.Errorf("story %d audio published to %s but commit failed: %w", storyID, finalPath, err)
-			// Log the live file now: on a timeout the handler does not log
-			// this cause. Publishing the audio again records it.
+			// Publishing the audio again records it.
 			logger.Error("Story audio is live but its database record may be missing",
 				"story_id", storyID, "path", finalPath, "error", err)
 		}

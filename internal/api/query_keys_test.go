@@ -53,7 +53,7 @@ func TestHealthStillIgnoresQueryKeys(t *testing.T) {
 	sqlDB := sql.OpenDB(pingableConnector{})
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	alerts := notify.New(nil)
-	alerts.Alert(t.Context(), notify.Event{Key: "bulletin:station:2", Summary: "No stories available for station 2"})
+	alerts.Alert(t.Context(), notify.Event{Key: "database", Summary: "Database unavailable"})
 	registerHealthRoute(router, &gorm.DB{Config: &gorm.Config{ConnPool: sqlDB}}, alerts)
 
 	rec := httptest.NewRecorder()

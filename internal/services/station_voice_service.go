@@ -311,8 +311,7 @@ func (s *StationVoiceService) publish(ctx context.Context, stationVoice *models.
 		}
 		if published {
 			err = fmt.Errorf("station-voice %d %s published to %s but commit failed: %w", stationVoice.ID, part, outputPath, err)
-			// Log the live file now: on a timeout the handler does not log
-			// this cause. Uploading the part again records it.
+			// Uploading the part again records it.
 			logger.Error("Station-voice audio is live but its database record may be missing",
 				"part", part, "station_voice_id", stationVoice.ID, "path", outputPath, "error", err)
 		}
