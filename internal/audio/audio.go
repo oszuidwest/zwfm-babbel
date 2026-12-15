@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -392,11 +393,137 @@ func (s *Service) CreateBulletin(
 		return 0, fmt.Errorf("no stories to create bulletin")
 	}
 
-	inputs, filters, err := s.buildBulletinMix(ctx, station, stories, jingle)
+	// The pinned inputs share the processed files' filesystem, which hard
+	// links need, and the cleanup of abandoned processing directories.
+	pinPath, cleanup, err := utils.ProcessingPath(filepath.Join(s.config.Audio.ProcessedPath, "bulletin"), "bulletin")
+	if err != nil {
+		return 0, fmt.Errorf("create bulletin input directory: %w", err)
+	}
+	defer cleanup()
+
+	plan, err := s.planBulletin(ctx, filepath.Dir(pinPath), station, stories, jingle)
 	if err != nil {
 		return 0, err
 	}
+	return s.renderBulletin(ctx, plan, outputPath)
+}
 
+// timeline is a bulletin's plan in whole 48 kHz frames: the spoken blocks in
+// playback order, an optional bed that starts at frame zero, and the end.
+type timeline struct {
+	blocks []block
+	bed    *bed
+	end    int64
+}
+
+// block plays a file from frame start to frame end.
+type block struct {
+	path       string
+	start, end int64
+}
+
+// bed plays its file's head once and, when loopLen is positive, repeats the
+// loopLen frames from loopFrom. It fades out from fadeFrom and stops at end.
+type bed struct {
+	path                             string
+	loopFrom, loopLen, fadeFrom, end int64
+}
+
+// frames converts seconds to whole bulletin frames.
+func frames(seconds float64) int64 {
+	return int64(math.Round(seconds * bulletinSampleRate))
+}
+
+// planBulletin pins every input in dir and lays out the intro, the stories
+// in playback order and the outro, with the station's pause between them,
+// from the files' real lengths, since stored durations can be zero or stale.
+// The speech starts at the jingle's mix point, also when the bulletin plays
+// without the jingle. The jingle is the bed: a loop repeats it from the mix
+// point, so whatever plays before the voice starts is heard once. The bed
+// stops with the speech, or fades out after it; without a loop, the fade ends
+// where the jingle ends, so a short jingle leaves no silence after the speech.
+func (s *Service) planBulletin(
+	ctx context.Context,
+	dir string,
+	station *models.Station,
+	stories []repository.BulletinStoryData,
+	jingle repository.BulletinMix,
+) (timeline, error) {
+	bedPath, introPath, outroPath := s.stationVoiceFiles(dir, station.ID, jingle)
+	paths := make([]string, 0, len(stories)+2)
+	if introPath != "" {
+		paths = append(paths, introPath)
+	}
+	for _, story := range stories {
+		path, err := pin(dir, utils.StoryPath(s.config, story.ID))
+		if err != nil {
+			return timeline{}, fmt.Errorf("pin story %d: %w", story.ID, err)
+		}
+		paths = append(paths, path)
+	}
+	if outroPath != "" {
+		paths = append(paths, outroPath)
+	}
+
+	var plan timeline
+	mix, pause := frames(max(0, jingle.MixPoint)), frames(max(0, station.PauseSeconds))
+	for i, path := range paths {
+		length, err := s.frameLength(ctx, path)
+		if err != nil {
+			return timeline{}, err
+		}
+		start := mix
+		if i > 0 {
+			start = plan.end + pause
+		}
+		plan.blocks = append(plan.blocks, block{path: path, start: start, end: start + length})
+		plan.end = start + length
+	}
+	if bedPath == "" {
+		return plan, nil
+	}
+
+	bedLength, err := s.frameLength(ctx, bedPath)
+	if err != nil {
+		return timeline{}, err
+	}
+	b := bed{path: bedPath, fadeFrom: plan.end, end: plan.end}
+	tail := frames(max(0, jingle.BedFadeOut))
+	if jingle.BedLoop && bedLength > mix {
+		b.loopFrom, b.loopLen = mix, bedLength-mix
+	} else {
+		b.end = min(b.end, bedLength)
+		tail = min(tail, bedLength-plan.end)
+	}
+	// Skip fade tails shorter than one millisecond.
+	if tail >= bulletinSampleRate/1000 {
+		b.end = plan.end + tail
+		plan.end = b.end
+	}
+	plan.bed = &b
+	return plan, nil
+}
+
+// frameLength returns the length of the WAV file at path in bulletin frames.
+func (s *Service) frameLength(ctx context.Context, path string) (int64, error) {
+	seconds, err := s.wavLength(ctx, path)
+	if err != nil {
+		return 0, fmt.Errorf("probe %s: %w", path, err)
+	}
+	return frames(seconds), nil
+}
+
+// pin hard-links path into dir, so the bulletin keeps reading this version of
+// the file when an upload replaces it or a removal deletes it.
+func pin(dir, path string) (string, error) {
+	pinned := filepath.Join(dir, filepath.Base(path))
+	return pinned, os.Link(path, pinned)
+}
+
+// renderBulletin mixes plan into outputPath in two loudness passes over the
+// same graph and returns the rendered length in seconds.
+func (s *Service) renderBulletin(ctx context.Context, plan timeline, outputPath string) (float64, error) {
+	inputs, filters := plan.graph()
 	stats, err := s.measureLoudnessWithArgs(ctx, bulletinArgs(inputs, filters, loudnessMeasurementFilter)...)
 	if err != nil {
 		return 0, err
@@ -413,70 +540,55 @@ func (s *Service) CreateBulletin(
 	return s.wavLength(ctx, outputPath)
 }
 
-// buildBulletinMix constructs the FFmpeg inputs and filter graph that produce
-// the unnormalized [mixed] stream: the intro, the stories in playback order
-// and the outro with the configured pauses, concatenated and delayed to a
-// positive mix point. A fade-out tail adds silence after the spoken audio, so
-// the bed can play on while it fades.
-func (s *Service) buildBulletinMix(
-	ctx context.Context,
-	station *models.Station,
-	stories []repository.BulletinStoryData,
-	jingle repository.BulletinMix,
-) ([]string, []string, error) {
-	bedPath, introPath, outroPath := s.stationVoiceFiles(station.ID, jingle)
-	paths := make([]string, 0, len(stories)+2)
-	if introPath != "" {
-		paths = append(paths, introPath)
+// graph returns the FFmpeg inputs and filters that produce the unnormalized
+// [mixed] stream: every block delayed to its start and the shaped bed,
+// summed at their own levels and padded to the planned end.
+func (t timeline) graph() (inputs, filters []string) {
+	// Only a stereo bed needs the mono speech upmixed; a dry mix stays mono
+	// until the output.
+	upmix := ""
+	if t.bed != nil {
+		upmix = "aformat=channel_layouts=stereo,"
 	}
-	for _, story := range stories {
-		paths = append(paths, utils.StoryPath(s.config, story.ID))
+	var mix strings.Builder
+	for i, b := range t.blocks {
+		inputs = append(inputs, "-i", b.path)
+		filters = append(filters, fmt.Sprintf("[%d:a]%sadelay=%dS:all=1[block%d]", i, upmix, b.start, i))
+		fmt.Fprintf(&mix, "[block%d]", i)
 	}
-	if outroPath != "" {
-		paths = append(paths, outroPath)
-	}
-
-	pauseMs := max(0, int(station.PauseSeconds*1000))
-	mixMs := max(0, int(jingle.MixPoint*1000))
-
-	var inputs, filters []string
-	var concatInputs strings.Builder
-	for i, path := range paths {
-		inputs = append(inputs, "-i", path)
-
-		if pauseMs > 0 && i < len(paths)-1 {
-			filters = append(filters, fmt.Sprintf("[%d:a]apad=pad_dur=%dms[padded%d]", i, pauseMs, i))
-			fmt.Fprintf(&concatInputs, "[padded%d]", i)
-		} else {
-			fmt.Fprintf(&concatInputs, "[%d:a]", i)
+	n := len(t.blocks)
+	if b := t.bed; b != nil {
+		inputs = append(inputs, "-i", b.path)
+		source := fmt.Sprintf("[%d:a]", n)
+		if b.loopLen > 0 {
+			filters = append(filters,
+				source+"asplit=2[bed_once][bed_rest]",
+				fmt.Sprintf("[bed_once]atrim=end_sample=%d[bed_head]", b.loopFrom),
+				fmt.Sprintf("[bed_rest]atrim=start_sample=%d,asetpts=PTS-STARTPTS,aloop=loop=-1:size=%d[bed_body]",
+					b.loopFrom, b.loopLen),
+				"[bed_head][bed_body]concat=n=2:v=0:a=1[bed_looped]")
+			source = "[bed_looped]"
 		}
+		shaped := fmt.Sprintf("%satrim=end_sample=%d", source, b.end)
+		if b.end > b.fadeFrom {
+			shaped += fmt.Sprintf(",afade=t=out:ss=%d:ns=%d", b.fadeFrom, b.end-b.fadeFrom)
+		}
+		filters = append(filters, shaped+"[bed]")
+		mix.WriteString("[bed]")
+		n++
 	}
-
-	shape, err := s.shapeBed(ctx, jingle, bedPath, paths, pauseMs, mixMs)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	spoken := fmt.Sprintf("%sconcat=n=%d:v=0:a=1", concatInputs.String(), len(paths))
-	if mixMs > 0 {
-		spoken += fmt.Sprintf(",adelay=%d", mixMs)
-	}
-	if shape.tail > 0 {
-		spoken += fmt.Sprintf(",apad=pad_dur=%dms", int(math.Round(shape.tail*1000)))
-	}
-	filters = append(filters, spoken+"[messages]")
-
-	inputs, filters = addJingleMix(inputs, filters, bedPath, len(paths), shape)
-	return inputs, filters, nil
+	filters = append(filters, fmt.Sprintf("%samix=inputs=%d:normalize=0:duration=longest,apad=whole_len=%d[mixed]",
+		mix.String(), n, t.end))
+	return inputs, filters
 }
 
-// stationVoiceFiles returns the paths of jingle's bed, intro and outro that
-// the bulletin plays, empty for each it plays without. Only a part the
-// station-voice recorded when the stories were selected plays, so a later
-// bulletin does not mix a file left behind by a removal. A jingle that is not
-// recorded, or a recorded part whose file is not a readable regular file,
-// logs a warning: the bulletin is still made.
-func (s *Service) stationVoiceFiles(stationID int64, jingle repository.BulletinMix) (bed, intro, outro string) {
+// stationVoiceFiles pins the jingle's bed, intro and outro that the bulletin
+// plays in dir and returns their pinned paths, empty for each it plays
+// without. Only a part the station-voice recorded when the stories were
+// selected plays, so a later bulletin does not mix a file left behind by a
+// removal. A jingle that is not recorded, or a recorded part whose file is
+// not a readable regular file, logs a warning: the bulletin is still made.
+func (s *Service) stationVoiceFiles(dir string, stationID int64, jingle repository.BulletinMix) (bed, intro, outro string) {
 	if jingle.VoiceID == nil {
 		logger.Warn("No voice for the jingle, generating bulletin without it", "station_id", stationID)
 		return "", "", ""
@@ -490,77 +602,18 @@ func (s *Service) stationVoiceFiles(stationID int64, jingle repository.BulletinM
 			return ""
 		}
 		path := utils.StationVoicePath(s.config, stationID, voiceID, part)
-		if err := validateStationVoiceFile(path); err != nil {
+		pinned, err := pin(dir, path)
+		if err == nil {
+			err = validateStationVoiceFile(pinned)
+		}
+		if err != nil {
 			logger.Warn("Station-voice file is not usable, generating bulletin without it", "part", part, "path", path, "error", err)
 			return ""
 		}
-		return path
+		return pinned
 	}
 
 	return usable(models.PartJingle, jingle.JingleFile), usable(models.PartIntro, jingle.IntroFile), usable(models.PartOutro, jingle.OutroFile)
-}
-
-// bedShape is how a looping or fading jingle plays under the spoken audio.
-// The zero value plays the jingle once and cuts it with the spoken audio.
-type bedShape struct {
-	// loopFrom is where the repeated part of the jingle starts, in seconds,
-	// and loopSamples its length; zero samples means no loop.
-	loopFrom    float64
-	loopSamples int64
-	// fadeStart is the end of the spoken audio, in seconds, and tail how long
-	// the bed fades out after it.
-	fadeStart float64
-	tail      float64
-}
-
-// shapeBed works out the loop and fade-out from the real lengths of the bed
-// and the spoken files, since stored durations can be zero or stale. A loop
-// repeats the bed from the mix point, so whatever plays before the voice
-// starts is heard once. Without a loop, the tail ends where the bed ends, so a
-// short jingle leaves no silence after the spoken audio. Without a bed there
-// is nothing to shape.
-func (s *Service) shapeBed(
-	ctx context.Context,
-	jingle repository.BulletinMix,
-	bedPath string,
-	paths []string,
-	pauseMs, mixMs int,
-) (bedShape, error) {
-	var shape bedShape
-	if bedPath == "" || !jingle.BedLoop && jingle.BedFadeOut <= 0 {
-		return shape, nil
-	}
-	bedSeconds, err := s.wavLength(ctx, bedPath)
-	if err != nil {
-		return shape, fmt.Errorf("probe jingle %s: %w", bedPath, err)
-	}
-
-	mix := float64(mixMs) / 1000
-	if jingle.BedLoop && bedSeconds > mix {
-		shape.loopFrom = mix
-		shape.loopSamples = int64(math.Round((bedSeconds - mix) * bulletinSampleRate))
-	}
-	if jingle.BedFadeOut <= 0 {
-		return shape, nil
-	}
-
-	speechEnd := mix + float64(pauseMs*(len(paths)-1))/1000
-	for _, path := range paths {
-		seconds, err := s.wavLength(ctx, path)
-		if err != nil {
-			return shape, fmt.Errorf("probe %s: %w", path, err)
-		}
-		speechEnd += seconds
-	}
-	tail := jingle.BedFadeOut
-	if shape.loopSamples == 0 {
-		tail = min(tail, bedSeconds-speechEnd)
-	}
-	// Skip fade tails shorter than one millisecond.
-	if tail >= 0.001 {
-		shape.fadeStart, shape.tail = speechEnd, tail
-	}
-	return shape, nil
 }
 
 // bulletinArgs completes the mix graph with outFilter on [mixed] so both
@@ -568,38 +621,6 @@ func (s *Service) shapeBed(
 func bulletinArgs(inputs, filters []string, outFilter string) []string {
 	graph := strings.Join(filters, ";") + ";[mixed]" + outFilter + "[out]"
 	return slices.Concat(inputs, []string{"-filter_complex", graph, "-map", "[out]"})
-}
-
-// addJingleMix adds the bed at bedPath, if any, as input inputCount, plays it
-// as shape says, and labels the result for final loudness normalization.
-func addJingleMix(args, filters []string, bedPath string, inputCount int, shape bedShape) ([]string, []string) {
-	if bedPath == "" {
-		return args, append(filters, "[messages]anull[mixed]")
-	}
-
-	args = append(args, "-i", bedPath)
-	bed := fmt.Sprintf("[%d:a]", inputCount)
-	// Upmix only the spoken track to preserve the jingle's stereo image.
-	filters = append(filters, "[messages]aformat=channel_layouts=stereo[messages_stereo]")
-	if shape.loopSamples > 0 {
-		// The part before the mix point plays once; the rest repeats. The mix
-		// ends with the spoken track and its fade tail, so the endless loop
-		// stops there.
-		filters = append(filters,
-			fmt.Sprintf("%sasplit=2[bed_once][bed_rest]", bed),
-			fmt.Sprintf("[bed_once]atrim=end=%.3f[bed_head]", shape.loopFrom),
-			fmt.Sprintf("[bed_rest]atrim=start=%.3f,asetpts=PTS-STARTPTS,aloop=loop=-1:size=%d[bed_body]",
-				shape.loopFrom, shape.loopSamples),
-			"[bed_head][bed_body]concat=n=2:v=0:a=1[bed_looped]")
-		bed = "[bed_looped]"
-	}
-	if shape.tail > 0 {
-		filters = append(filters, fmt.Sprintf("%safade=t=out:st=%.3f:d=%.3f[bed]", bed, shape.fadeStart, shape.tail))
-		bed = "[bed]"
-	}
-	filters = append(filters,
-		fmt.Sprintf("[messages_stereo]%samix=inputs=2:duration=first:dropout_transition=0[mixed]", bed))
-	return args, filters
 }
 
 // validateStationVoiceFile checks that path is a readable regular file.
