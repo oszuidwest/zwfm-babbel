@@ -473,17 +473,15 @@ func (s *Service) planBulletin(
 
 	var plan timeline
 	mix, pause := frames(max(0, jingle.MixPoint)), frames(max(0, station.PauseSeconds))
-	for i, path := range paths {
+	start := mix
+	for _, path := range paths {
 		length, err := s.frameLength(ctx, path)
 		if err != nil {
 			return timeline{}, err
 		}
-		start := mix
-		if i > 0 {
-			start = plan.end + pause
-		}
-		plan.blocks = append(plan.blocks, block{path: path, start: start, end: start + length})
 		plan.end = start + length
+		plan.blocks = append(plan.blocks, block{path: path, start: start, end: plan.end})
+		start = plan.end + pause
 	}
 	if bedPath == "" {
 		return plan, nil

@@ -56,9 +56,9 @@ func TestPlanBulletin(t *testing.T) {
 	}, {
 		name:   "intro and outro with a looped bed fading out",
 		jingle: jingle(true, 4),
-		files:  map[models.StationVoicePart]float64{models.PartJingle: 4, models.PartIntro: 1, models.PartOutro: 1},
+		files:  map[models.StationVoicePart]float64{models.PartJingle: 4, models.PartIntro: 0.5, models.PartOutro: 1.5},
 		want: timeline{
-			blocks: blocks([2]float64{2.5, 3.5}, [2]float64{4, 5}, [2]float64{5.5, 7.5}, [2]float64{8, 9}),
+			blocks: blocks([2]float64{2.5, 3}, [2]float64{3.5, 4.5}, [2]float64{5, 7}, [2]float64{7.5, 9}),
 			bed:    &bed{loopFrom: frames(2.5), loopLen: frames(1.5), fadeFrom: frames(9), end: frames(13)},
 			end:    frames(13),
 		},
