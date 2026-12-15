@@ -559,8 +559,6 @@ func (s *StoryService) alertTTSError(ctx context.Context, storyID int64, err err
 		case http.StatusUnauthorized, http.StatusForbidden:
 			event.Key, event.Summary = ttsCredentialsAlertKey, "ElevenLabs credentials are invalid or expired"
 			event.RequiresThreshold = false
-		case http.StatusTooManyRequests:
-			event.Summary = "ElevenLabs quota or rate limit is repeatedly exceeded"
 		case http.StatusNotFound:
 			return // A missing voice is user-actionable, not an incident.
 		}

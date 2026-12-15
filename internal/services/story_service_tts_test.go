@@ -344,7 +344,7 @@ func TestStoryServiceAlertTTSError(t *testing.T) {
 		{
 			name:                  "rate limit",
 			err:                   &tts.APIError{StatusCode: http.StatusTooManyRequests},
-			wantSummary:           "ElevenLabs quota or rate limit is repeatedly exceeded",
+			wantSummary:           "ElevenLabs TTS is repeatedly unavailable",
 			wantRequiresThreshold: true,
 		},
 		{
