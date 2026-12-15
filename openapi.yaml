@@ -4099,10 +4099,10 @@ components:
           format: float
           minimum: 0
           maximum: 60
-          default: 2.0
+          default: 1.0
           description: |
             Pause time in seconds between messages in bulletin. Omitting the
-            field applies the default of 2 seconds; an explicit 0 disables the
+            field applies the default of 1 second; an explicit 0 disables the
             pause.
 
     Voice:
