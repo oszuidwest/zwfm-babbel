@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -391,17 +392,11 @@ func (s *BulletinService) filterStoriesWithMissingAudio(
 
 // logMixedVoices warns when the selected stories use more than one voice.
 func logMixedVoices(stationID int64, stories []repository.BulletinStoryData) {
-	seen := make(map[int64]struct{})
-	voiceIDs := make([]int64, 0)
+	var voiceIDs []int64
 	for _, story := range stories {
-		if story.VoiceID == nil {
-			continue
+		if story.VoiceID != nil && !slices.Contains(voiceIDs, *story.VoiceID) {
+			voiceIDs = append(voiceIDs, *story.VoiceID)
 		}
-		if _, exists := seen[*story.VoiceID]; exists {
-			continue
-		}
-		seen[*story.VoiceID] = struct{}{}
-		voiceIDs = append(voiceIDs, *story.VoiceID)
 	}
 	if len(voiceIDs) > 1 {
 		logger.Warn("Bulletin uses stories with different voices; the highest-priority story selects the jingle, intro and outro",

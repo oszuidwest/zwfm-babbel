@@ -2,6 +2,7 @@ package notify
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"time"
 
@@ -48,8 +49,5 @@ func appendLine(path string, line []byte) error {
 		return err
 	}
 	_, err = f.Write(line)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return err
+	return errors.Join(err, f.Close())
 }
