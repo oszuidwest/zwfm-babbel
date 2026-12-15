@@ -139,12 +139,15 @@ func (s *StationService) SetFormat(ctx context.Context, id int64, format *models
 	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
 		return err
 	}
+	if issues := validateFormat(format); len(issues) > 0 {
+		return &apperrors.ValidationError{Errors: issues}
+	}
 	station, voices, err := s.assetRepo.FormatAssets(ctx, id)
 	if err != nil {
 		return apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
 	}
-	if err := checkFormat(format, station, voices); err != nil {
-		return err
+	if issues := checkFormatAssets(format, station, voices); len(issues) > 0 {
+		return &apperrors.ValidationError{Errors: issues}
 	}
 	err = s.repo.SetFormat(ctx, id, format)
 	return apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpUpdate, err)
@@ -187,17 +190,4 @@ func checkFormatAssets(
 		check("bed.slot", b.Scope, b.Slot, models.AssetSound, b.IsRequired())
 	}
 	return issues
-}
-
-// checkFormat validates a format, then its asset references, and returns
-// the issues as one validation error.
-func checkFormat(format *models.Format, station map[string]models.AssetKind, voices []repository.StationVoiceSlots) error {
-	issues := validateFormat(format)
-	if len(issues) == 0 {
-		issues = checkFormatAssets(format, station, voices)
-	}
-	if len(issues) == 0 {
-		return nil
-	}
-	return &apperrors.ValidationError{Errors: issues}
 }

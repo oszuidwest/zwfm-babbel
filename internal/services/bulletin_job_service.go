@@ -203,13 +203,12 @@ const (
 var errGenerationPanic = errors.New("bulletin generation panicked")
 
 // resolveJobOutcome decides how to finalize an attempt. Deterministic failures
-// (a missing format, too few stories, a missing asset, an impossible
-// backtime, panics, an elapsed generation budget,
-// real audio errors) stay terminal even when shutdown starts concurrently;
-// cancellations requeue. The audio layer joins ctx errors into killed FFmpeg
-// runs, but database drivers can surface cancellation as unrelated connection
-// errors, so the worker context remains the final interruption check for the
-// remaining paths.
+// (a missing format, too few stories, a missing asset, invalid timing, panics,
+// an elapsed generation budget, real audio errors) stay terminal even when
+// shutdown starts concurrently; cancellations requeue. The audio layer joins
+// ctx errors into killed FFmpeg runs, but database drivers can surface
+// cancellation as unrelated connection errors, so the worker context remains
+// the final interruption check for the remaining paths.
 func resolveJobOutcome(workerCtx context.Context, err error) jobResolution {
 	switch {
 	case err == nil:
@@ -233,8 +232,8 @@ func resolveJobOutcome(workerCtx context.Context, err error) jobResolution {
 }
 
 // bulletinConflict returns the conflict of a generation the station's setup
-// refuses: no format, too few stories, a missing asset or an impossible
-// backtime. It is no server failure, and a retry would fail the same.
+// refuses: no format, too few stories, a missing asset or invalid timing. It
+// is no server failure, and a retry would fail the same.
 func bulletinConflict(err error) *apperrors.ConflictError {
 	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
 	if ok && slices.Contains([]string{

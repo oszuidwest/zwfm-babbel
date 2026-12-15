@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
@@ -45,11 +44,7 @@ func (r *StationRepository) Create(ctx context.Context, name string, pauseSecond
 
 // SetFormat replaces a station's format.
 func (r *StationRepository) SetFormat(ctx context.Context, id int64, format *models.Format) error {
-	doc, err := json.Marshal(format)
-	if err != nil {
-		return err
-	}
-	return r.UpdateByID(ctx, id, map[string]any{"format": string(doc)})
+	return r.UpdateByID(ctx, id, &models.Station{Format: format})
 }
 
 // Update updates an existing station. Nil pointer fields are skipped.
