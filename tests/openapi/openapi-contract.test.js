@@ -501,7 +501,9 @@ describe('OpenAPI Contract', () => {
     };
     const uploaded = (method, operationPath, call) => scenario(method, operationPath, async () => {
       await upload();
-      return call();
+      const response = await call();
+      expect(response.status).toBe(method === 'DELETE' ? 204 : 200);
+      return response;
     });
     return [
       scenario('POST', `${base}/{slot}`, upload),

@@ -38,14 +38,7 @@ type formatFixture struct {
 // stories with rendered audio for it.
 func newFormatFixture(t *testing.T, stories int) *formatFixture {
 	t.Helper()
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not available")
-	}
-	ffprobePath, err := exec.LookPath("ffprobe")
-	if err != nil {
-		t.Skip("ffprobe not available")
-	}
+	ffmpegPath, ffprobePath := requireAudioTools(t)
 	db := testutil.OpenIntegrationDB(t)
 	cfg := &config.Config{Audio: config.AudioConfig{
 		FFmpegPath: ffmpegPath, FFprobePath: ffprobePath, ProcessedPath: t.TempDir(), OutputPath: t.TempDir(),

@@ -2710,7 +2710,7 @@ paths:
       operationId: deleteStationsIdAssetsSlot
       summary: Remove a station asset
       description: |
-        Removes the asset and its file. Needs `stations` write permission.
+        Removes the asset. The daily cleanup removes unreferenced files older than 24 hours. Needs `stations` write permission.
       tags:
         - Stations
       parameters:
@@ -3336,7 +3336,7 @@ paths:
       operationId: deleteStationVoicesIdAssetsSlot
       summary: Remove a station-voice asset
       description: |
-        Removes the asset and its file. Needs `voices` write permission.
+        Removes the asset. The daily cleanup removes unreferenced files older than 24 hours. Needs `voices` write permission.
       tags:
         - Station-Voices
       parameters:

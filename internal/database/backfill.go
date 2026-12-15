@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 
@@ -181,8 +180,8 @@ func verifyAsset(cfg *config.Config, slot string, a *models.Asset) error {
 	if err != nil {
 		return fmt.Errorf("verify asset file: %w", err)
 	}
-	if math.Abs(length-a.DurationSeconds) > 0.0005+1e-9 {
-		return fmt.Errorf("asset file %s lasts %.3f s, its row records %.3f s", a.File, length, a.DurationSeconds)
+	if rounded := models.RoundMillis(length); rounded != a.DurationSeconds {
+		return fmt.Errorf("asset file %s lasts %.3f s, its row records %.3f s", a.File, rounded, a.DurationSeconds)
 	}
 	for _, cue := range []*float64{a.MixPoint, a.LoopStart, a.LoopEnd} {
 		if cue != nil && !models.CueFits(*cue, a.DurationSeconds) {

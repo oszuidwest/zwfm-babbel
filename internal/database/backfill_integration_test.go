@@ -184,7 +184,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 	if err := os.Rename(bramJingle, bramJingle+".away"); err != nil {
 		t.Fatal(err)
 	}
-	writeWAV(t, ceesOutro, 1)
+	writeWAV(t, ceesOutro, 2.0005) // rounds to 2.001 s, but the row still holds 2.000
 	want["Cees jingle"] = "sound 6 mix=0 loop=-1--1 fade=0"
 	want["Dirk jingle"] = "sound 5 mix=2 loop=2-5 fade=0"
 	start(false, "Bram jingle", "Cees outro")

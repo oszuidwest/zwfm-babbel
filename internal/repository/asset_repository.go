@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"errors"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"gorm.io/gorm"
@@ -25,13 +24,9 @@ func (r *AssetRepository) owned(ctx context.Context, scope models.AssetScope, ow
 	return DBFromContext(ctx, r.db).WithContext(ctx).Table(owner.Table).Where(owner.Column+" = ?", ownerID)
 }
 
-// OwnerExists reports whether the owner ownerID in scope exists.
-func (r *AssetRepository) OwnerExists(ctx context.Context, scope models.AssetScope, ownerID int64) (bool, error) {
-	err := r.findOwner(ctx, scope, ownerID, "")
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
-	return err == nil, err
+// RequireOwner returns ErrNotFound when the owner is missing.
+func (r *AssetRepository) RequireOwner(ctx context.Context, scope models.AssetScope, ownerID int64) error {
+	return r.findOwner(ctx, scope, ownerID, "")
 }
 
 // LockOwner locks the owner row of ownerID in scope for update, so asset

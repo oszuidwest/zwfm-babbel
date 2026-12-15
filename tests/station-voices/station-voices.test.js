@@ -90,7 +90,6 @@ describe('Station-Voices', () => {
 
       const response = await global.api.apiCall('POST', '/station-voices', {
         station_id: 999999,
-        voice_id: voice.id,
         voice_id: voice.id
       });
 

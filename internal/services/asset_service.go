@@ -43,9 +43,8 @@ func NewAssetService(txManager repository.TxManager, repo *repository.AssetRepos
 
 // RequireOwner returns NotFound when the owner ownerID in scope is missing.
 func (s *AssetService) RequireOwner(ctx context.Context, scope models.AssetScope, ownerID int64) error {
-	return requireExists(ctx, func(ctx context.Context, id int64) (bool, error) {
-		return s.repo.OwnerExists(ctx, scope, id)
-	}, scope.Owner().Resource, ownerID)
+	err := s.repo.RequireOwner(ctx, scope, ownerID)
+	return apperrors.TranslateRepoErrorWithID(scope.Owner().Resource, ownerID, apperrors.OpQuery, err)
 }
 
 // List returns the assets of the owner ownerID in scope.
