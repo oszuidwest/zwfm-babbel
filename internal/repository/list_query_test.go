@@ -404,10 +404,8 @@ func TestFieldMappingsAreWellFormed(t *testing.T) {
 		"stories": storyFieldMapping, "users": userFieldMapping, "voices": voiceFieldMapping, "audit_events": auditEventFieldMapping,
 	}
 	exceptions := map[string]string{
-		"stories.audio_url":        "audio_file",
-		"stories.has_audio":        "(COALESCE(audio_file, '') != '')",
-		"station_voices.audio_url": "station_voices.audio_file",
-		"station_voices.has_audio": "(COALESCE(station_voices.audio_file, '') != '')",
+		"stories.audio_url": "audio_file",
+		"stories.has_audio": "(COALESCE(audio_file, '') != '')",
 	}
 	for name, mapping := range mappings {
 		for field, f := range mapping {

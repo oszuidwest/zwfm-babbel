@@ -272,6 +272,7 @@ A newer MySQL version in the compose file upgrades the database files on its fir
 - Check MySQL is running: `docker compose ps`
 - Verify passwords match in .env file
 - Babbel stops at startup when it cannot migrate the database. The log names the migration and the reason
+- After an upgrade to 2.0, Babbel starts but logs `Station-voice recording is not imported` while a station-voice file could not be imported; see "Upgrading to 2.0" in the README
 
 **Permission errors?**
 - Check user role (admin, editor, viewer)

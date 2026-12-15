@@ -581,7 +581,7 @@ func TestSaveAudioUpload_ReadTimeout(t *testing.T) {
 
 func TestSaveAudioUpload_StorageFailure(t *testing.T) {
 	tempDir := filepath.Join(t.TempDir(), "missing")
-	c, w := newAudioUploadContext(t, "audio", "clip.wav", strings.NewReader("audio bytes"))
+	c, w := newAudioUploadContext(t, "clip.wav", strings.NewReader("audio bytes"))
 	_, _, ok := SaveAudioUpload(c, tempDir, "audio", "upload_contract_test")
 	checkBindResult(t, w, ok, bindExpect{status: 500})
 	if strings.Contains(w.Body.String(), tempDir) {
@@ -607,7 +607,7 @@ func TestSaveAudioUpload_StreamsToSingleFile(t *testing.T) {
 				read += int64(len(p))
 				return len(p), nil
 			})
-			c, w := newAudioUploadContext(t, "audio", "../../news clip.MP3", io.LimitReader(content, size))
+			c, w := newAudioUploadContext(t, "../../news clip.MP3", io.LimitReader(content, size))
 			path, cleanup, ok := SaveAudioUpload(c, tempDir, "audio", "story_42")
 			if !ok {
 				t.Fatalf("SaveAudioUpload() failed: %s", w.Body.String())
@@ -640,7 +640,7 @@ func TestSaveAudioUpload_RejectedUploadLeavesNoFile(t *testing.T) {
 		want     bindExpect
 	}{
 		{name: "one byte over file limit", filename: "clip.wav", size: maxAudioUploadBytes + 1, want: bindExpect{status: 413}},
-		{name: "unsupported", filename: "notes.txt", size: 33 << 20, want: bindExpect{status: 422, field: "jingle", code: "unsupported"}},
+		{name: "unsupported", filename: "notes.txt", size: 33 << 20, want: bindExpect{status: 422, field: "audio", code: "unsupported"}},
 		// As with FormFile, the size check wins over the extension check.
 		{name: "unsupported and too large", filename: "notes.txt", size: maxAudioUploadBytes + 1, want: bindExpect{status: 413}},
 	}
@@ -657,8 +657,8 @@ func TestSaveAudioUpload_RejectedUploadLeavesNoFile(t *testing.T) {
 				clear(p)
 				return len(p), nil
 			})
-			c, w := newAudioUploadContext(t, "jingle", tt.filename, io.LimitReader(content, tt.size))
-			path, cleanup, ok := SaveAudioUpload(c, tempDir, "jingle", "upload_contract_test")
+			c, w := newAudioUploadContext(t, tt.filename, io.LimitReader(content, tt.size))
+			path, cleanup, ok := SaveAudioUpload(c, tempDir, "audio", "upload_contract_test")
 			checkBindResult(t, w, ok, tt.want)
 			if path != "" || cleanup != nil {
 				t.Fatalf("failed upload = %q, cleanup present: %v", path, cleanup != nil)
@@ -860,13 +860,13 @@ func TestSaveAudioUpload_PartLimit(t *testing.T) {
 }
 
 // newAudioUploadContext returns a context whose multipart body holds content as
-// a file part for field, named filename. Only the multipart framing is held in
+// a file part for the audio field, named filename. Only the multipart framing is held in
 // memory.
-func newAudioUploadContext(t *testing.T, field, filename string, content io.Reader) (*gin.Context, *httptest.ResponseRecorder) {
+func newAudioUploadContext(t *testing.T, filename string, content io.Reader) (*gin.Context, *httptest.ResponseRecorder) {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	if _, err := writer.CreateFormFile(field, filename); err != nil {
+	if _, err := writer.CreateFormFile("audio", filename); err != nil {
 		t.Fatal(err)
 	}
 	header := body.String()
@@ -898,7 +898,7 @@ func TestSaveAudioUpload_SameFilenameGetsOwnFile(t *testing.T) {
 	tempDir := t.TempDir()
 	save := func(content string) (string, func() error) {
 		t.Helper()
-		c, w := newAudioUploadContext(t, "audio", "news clip.MP3", strings.NewReader(content))
+		c, w := newAudioUploadContext(t, "news clip.MP3", strings.NewReader(content))
 		path, cleanup, ok := SaveAudioUpload(c, tempDir, "audio", "story_42")
 		if !ok {
 			t.Fatalf("SaveAudioUpload() failed: %s", w.Body.String())

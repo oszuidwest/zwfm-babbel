@@ -18,8 +18,8 @@ import (
 // AudioConfig maps an audio endpoint to the stored filename and storage
 // directory of its WAV file.
 type AudioConfig struct {
-	// TableName names the audio source the repository allows: a table, or a
-	// station-voice part.
+	// TableName names the audio source the repository allows: stories or
+	// bulletins.
 	TableName  string
 	FilePrefix string
 	// FromOutput selects the bulletin output directory; the default is the

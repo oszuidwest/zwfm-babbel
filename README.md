@@ -112,7 +112,7 @@ Each bulletin WAV file uses approximately 15 MB. A background service deletes th
 
 ## Bulletin Structure
 
-Each station has a format: the ordered blocks of its bulletin and an optional bed. Read it with `GET /api/v1/stations/{id}/format` and replace it whole with `PUT`. A station without a format makes no bulletins: generation fails with `bulletin.no_format` (409) and raises a station alert.
+Each station has a format: the ordered blocks of its bulletin and an optional bed. Read it with `GET /api/v1/stations/{id}/format` and replace it whole with `PUT`. A station without a format makes no bulletins: generation fails with `bulletin.no_format` and raises a station alert. Automation returns 409 when it has to generate, and a queued job ends `failed`.
 
 | Block | What plays |
 |---|---|
@@ -136,7 +136,7 @@ Babbel normalizes audio to [EBU R128](https://tech.ebu.ch/docs/r/r128.pdf) with 
 | Loudness Range | 11 LU |
 
 Babbel normalizes:
-- Story audio during upload or TTS, and speech assets during upload. Two-pass `loudnorm` measures the mono downmix, then applies linear gain when possible to preserve dynamics while targeting -16 LUFS with a -1 dBTP ceiling. It uses dynamic mode when linear gain would breach that ceiling or its loudness-range constraints. Ungated clips use single-pass `loudnorm` and remain true-peak-limited. An uploaded file that is silent, or below -50 LUFS, is rejected with `422` (`errors[].field` `audio`, `intro` or `outro`, `errors[].code` `silent_audio`), and existing audio is kept. Silent TTS output returns `502 tts.upstream_failed`.
+- Story audio during upload or TTS, and speech assets during upload. Two-pass `loudnorm` measures the mono downmix, then applies linear gain when possible to preserve dynamics while targeting -16 LUFS with a -1 dBTP ceiling. It uses dynamic mode when linear gain would breach that ceiling or its loudness-range constraints. Ungated clips use single-pass `loudnorm` and remain true-peak-limited. An uploaded file that is silent, or below -50 LUFS, is rejected with `422` (`errors[].field` `audio`, `errors[].code` `silent_audio`), and existing audio is kept. Silent TTS output returns `502 tts.upstream_failed`.
 - The final bulletin mix, after Babbel adds the sound assets. This also runs in two passes, measured on the stereo mix, so the balance between jingle and voice survives normalization.
 
 Babbel does not normalize sound assets. It converts them to stereo 48 kHz 16-bit PCM WAV as-is, so the level balance between speech and bed survives until the bulletin mix.
@@ -236,7 +236,7 @@ Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with fo
 - The upgrade imports the jingle, intro and outro of every station-voice as its assets `jingle`, `intro` and `outro`, with the mix point, loop and fade-out of the jingle, so nothing has to be uploaded again. Copy the old behaviour with a format that uses them: the intro and outro as `voice` blocks and the jingle as the bed.
 - The routes `/api/v1/station-voices/{id}/audio`, `/intro` and `/outro` are gone, and so are the station-voice fields for their files, URLs and durations, `mix_point`, `bed_loop` and `bed_fade_out`, with their list filters and sort keys. A request that still sends a removed field gets 400 `unknown_field`.
 
-The import runs at startup, before migration 5 drops the old columns. If a configured file is missing or a cue falls outside its recording, Babbel logs the station, voice and slot, keeps the old columns and starts without migration 5. Restore the file, upload the slot to `/api/v1/station-voices/{id}/assets/{slot}` or remove the station-voice, then restart. `-check-migrations` reports whether migration 5 is still waiting.
+The import runs at startup, before migration 5 drops the old columns. If a configured file is missing or a cue falls outside its recording, Babbel logs the station, voice and slot, keeps the old columns and starts without migration 5. Restore the file, upload the slot to `/api/v1/station-voices/{id}/assets/{slot}` or remove the station-voice, then restart. `-check-migrations` only reports that migration 5 is pending; the startup log names what holds it.
 
 ### Audio tools
 
@@ -327,7 +327,9 @@ Babbel sends alerts for these conditions only. Zabbix, `/health` and the alert l
 | Key | Condition | Policy | Recovery |
 |---|---|---|---|
 | `database` | The database ping that Babbel does every minute fails. | Thresholded | The next ping that succeeds. |
-| `bulletin:station:<id>` | A bulletin for the station cannot be made: there are no stories, or a database or audio step fails or times out. Or the radio automation endpoint cannot find or read the bulletin file it serves. | Immediate | The next bulletin that is stored or served to the radio automation. |
+| `bulletin:station:<id>` | A bulletin for the station cannot be made: a database or audio step fails or times out. Or the radio automation endpoint cannot find or read the bulletin file it serves. | Immediate | The next bulletin that is stored or served to the radio automation. |
+| `bulletin_format:<id>` | The station has no format, so generation fails with `bulletin.no_format`. | Immediate | The next bulletin that is stored. |
+| `bulletin_shortage:<id>` | The station has fewer playable stories than story blocks, for example "2 playable stories for 3 story blocks". | Immediate | The next selection that fills every story block. |
 | `tts` | ElevenLabs fails, rate limits or cannot be reached. | Thresholded | The next TTS generation that succeeds. |
 | `tts:credentials` | ElevenLabs rejects the credentials. | Immediate | The next TTS generation that succeeds. |
 | `mail` | An alert e-mail cannot be sent. | No e-mail; only Zabbix, `/health` and the alert log show it. | The next alert e-mail that is sent. |
@@ -336,7 +338,7 @@ An immediate condition becomes active the first time it occurs, a thresholded on
 
 Babbel also sends an e-mail straight away when it cannot start, when the HTTP server stops unexpectedly, or when a part of it does not shut down cleanly. These e-mails have no recovery and do not show in Zabbix or the alert log.
 
-Everything else only goes to the log, for example a missing story audio file or optional asset, a bulletin with stories of different voices, a failed scheduler job, a broken transfer to the radio automation, a bad automation key and a locked user account. These log at warn or error level.
+Everything else only goes to the log, for example a missing story audio file, a bulletin with stories of different voices, a failed scheduler job, a broken transfer to the radio automation, a bad automation key and a locked user account. These log at warn or error level.
 
 ### Alert log
 
