@@ -14,7 +14,7 @@ import (
 const validFormat = `{
   "version": 1,
   "elements": [
-    {"id": "opener", "type": "sound", "scope": "station", "slot": "opener", "required": true},
+    {"id": "opener", "type": "sound", "scope": "station", "slot": "opener"},
     {"id": "intro", "type": "voice", "scope": "station_voice", "slot": "intro", "required": false, "offset": -2.5},
     {"id": "s1", "type": "story"},
     {"id": "sting", "type": "sound", "scope": "station", "slot": "sting", "required": false},
@@ -23,7 +23,7 @@ const validFormat = `{
     {"id": "outro", "type": "voice", "scope": "station_voice", "slot": "outro", "required": false}
   ],
   "bed": {"scope": "station_voice", "slot": "jingle", "required": false, "first": "intro", "last": "outro",
-    "lead_in": {"cue": "mix_point"}, "gain": 0, "loop": true, "end": "fade", "fade_seconds": null}
+    "lead_in": {"cue": "mix_point"}, "gain": -3, "loop": true, "end": "fade", "fade_seconds": null}
 }`
 
 func TestValidateFormat(t *testing.T) {

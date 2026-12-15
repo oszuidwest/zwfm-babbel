@@ -14,19 +14,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 )
 
-// planFormat is the contract's example format: opener, intro 2.5 s before
-// the opener ends, story, optional sting, story, gap, outro, one bed.
-const planFormat = `{"version": 1, "elements": [
-  {"id": "opener", "type": "sound", "scope": "station", "slot": "opener"},
-  {"id": "intro", "type": "voice", "scope": "station_voice", "slot": "intro", "required": false, "offset": -2.5},
-  {"id": "s1", "type": "story"},
-  {"id": "sting", "type": "sound", "scope": "station", "slot": "sting", "required": false},
-  {"id": "s2", "type": "story"},
-  {"id": "silence", "type": "gap", "duration": 0.5},
-  {"id": "outro", "type": "voice", "scope": "station_voice", "slot": "outro", "required": false}],
- "bed": {"scope": "station_voice", "slot": "jingle", "required": false, "first": "intro", "last": "outro",
-  "lead_in": {"cue": "mix_point"}, "gain": -3, "loop": true, "end": "fade", "fade_seconds": null}}`
-
 func TestBuildPlan(t *testing.T) {
 	sound := func(file string) models.Asset { return models.Asset{File: file, Kind: models.AssetSound} }
 	speech := func(file string) models.Asset { return models.Asset{File: file, Kind: models.AssetSpeech} }
@@ -89,7 +76,7 @@ func TestBuildPlan(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var format models.Format
-			if err := json.Unmarshal([]byte(planFormat), &format); err != nil {
+			if err := json.Unmarshal([]byte(validFormat), &format); err != nil {
 				t.Fatal(err)
 			}
 			if tt.edit != nil {

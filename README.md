@@ -34,9 +34,9 @@ Refer to [QUICKSTART.md](QUICKSTART.md) for the installation instructions.
 ## Newsroom Workflow
 
 1. **Setup**: Configure the stations, the newsreaders, and the optional ElevenLabs TTS settings.
-2. **Set formats and upload assets**: Give each station a format, the order of its bulletin, and upload the sounds and spoken parts it uses.
+2. **Upload assets and set formats**: Upload the sounds and spoken parts a station's format requires, for the station and for each of its newsreaders, then save the format. A format of only story blocks can be saved at once.
 3. **Create stories**: Upload audio files, or use text-to-speech to make them.
-4. **Generate**: The API makes bulletins with the correct jingles.
+4. **Generate**: Babbel fills the story blocks and renders the station's format.
 5. **Broadcast**: The automation systems get the bulletins through HTTP.
 
 ## Story Selection

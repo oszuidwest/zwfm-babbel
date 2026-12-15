@@ -39,10 +39,11 @@ func buildPlan(
 	assets := planAssets{resolve, owners}
 	var plan audio.Plan
 	var previous models.ElementType
-	first, last := -1, -1 // the surviving blocks in the bed's range
-	inBed := false
+	first, last := 0, -1 // indices in the surviving blocks
 	for _, e := range format.Elements {
-		inBed = inBed || format.Bed != nil && e.ID == format.Bed.First
+		if format.Bed != nil && e.ID == format.Bed.First {
+			first = len(plan.Blocks)
+		}
 		var story string
 		if e.Type == models.ElementStory {
 			story, stories = stories[0], stories[1:]
@@ -57,20 +58,16 @@ func buildPlan(
 			} else if spoken(previous) && spoken(e.Type) {
 				block.Offset = pauseSeconds
 			}
-			if inBed {
-				if first < 0 {
-					first = len(plan.Blocks)
-				}
-				last = len(plan.Blocks)
-			}
 			plan.Blocks = append(plan.Blocks, *block)
 			previous = e.Type
 		}
-		inBed = inBed && e.ID != format.Bed.Last
+		if format.Bed != nil && e.ID == format.Bed.Last {
+			last = len(plan.Blocks) - 1
+		}
 	}
 
 	// An empty anchor range is dry, whatever the bed's asset.
-	if first < 0 {
+	if last < first {
 		return plan, nil
 	}
 	bed, err := assets.bed(format.Bed, first, last)
