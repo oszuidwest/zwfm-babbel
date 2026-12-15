@@ -133,10 +133,7 @@ func (s *Service) ConvertSoundToWAV(ctx context.Context, inputPath, outputPath s
 	if err := s.probeAudio(ctx, inputPath); err != nil {
 		return 0, err
 	}
-	if err := s.convertToWAV(ctx, inputPath, outputPath, Stereo, ""); err != nil {
-		return 0, err
-	}
-	return s.wavLength(ctx, outputPath)
+	return s.convertToWAV(ctx, inputPath, outputPath, Stereo, "")
 }
 
 // ConvertStoryToWAV converts story audio to mono WAV, targeting -16 LUFS with
@@ -167,10 +164,7 @@ func (s *Service) ConvertStoryToWAV(ctx context.Context, inputPath, outputPath s
 		return 0, &SilentError{stats: stats}
 	}
 
-	if err := s.convertToWAV(ctx, inputPath, outputPath, Mono, storyNormalizationFilter(prefix, stats)); err != nil {
-		return 0, err
-	}
-	duration, err := s.wavLength(ctx, outputPath)
+	duration, err := s.convertToWAV(ctx, inputPath, outputPath, Mono, storyNormalizationFilter(prefix, stats))
 	if err != nil {
 		return 0, err
 	}
@@ -272,7 +266,7 @@ func positiveInt(value string) bool {
 
 func (s *Service) convertToWAV(
 	ctx context.Context, inputPath, outputPath string, channels ChannelCount, audioFilter string,
-) error {
+) (float64, error) {
 	args := []string{"-i", inputPath}
 	if audioFilter != "" {
 		args = append(args, "-af", audioFilter)
@@ -288,9 +282,9 @@ func (s *Service) convertToWAV(
 	cmd := exec.CommandContext(ctx, s.config.Audio.FFmpegPath, args...)
 
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("ffmpeg failed to convert audio: %w", commandError(ctx, err))
+		return 0, fmt.Errorf("ffmpeg failed to convert audio: %w", commandError(ctx, err))
 	}
-	return nil
+	return s.wavLength(ctx, outputPath)
 }
 
 // measureLoudnessWithArgs measures loudness using caller-supplied FFmpeg arguments.

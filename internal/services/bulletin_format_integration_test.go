@@ -291,4 +291,7 @@ func TestBulletinService_ImpossibleTiming(t *testing.T) {
 	_, err := f.service.Create(t.Context(), id)
 	f.assertConfigConflict(t, err, apperrors.CodeBulletinInvalidTiming, fmt.Sprintf(
 		"The format of station %d does not fit its audio: the bed cannot backtime: the 1.000 s window cannot hold the 4.000 s head and the 2.000 s ending", id))
+	if want := []string{fmt.Sprintf("bulletin_shortage:%d", id)}; !slices.Equal(f.alerts.resolved, want) {
+		t.Errorf("resolved alerts = %v, want %v after filling the story block", f.alerts.resolved, want)
+	}
 }
