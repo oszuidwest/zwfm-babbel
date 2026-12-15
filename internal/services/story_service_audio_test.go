@@ -114,8 +114,8 @@ func TestStoryService_RejectsUndecodableUploadAndKeepsExistingAudio(t *testing.T
 		t.Fatalf("error = %v, want an audio field error with code %s", err, apperrors.CodeUndecodable)
 	}
 	// The handler logs the cause's message.
-	if !errors.Is(err, audio.ErrUndecodable) || !strings.Contains(invalid.Unwrap().Error(), audio.ErrUndecodable.Error()) {
-		t.Fatalf("cause = %v, want the audio.ErrUndecodable message", invalid.Unwrap())
+	if !errors.Is(err, audio.ErrUndecodable) || !strings.Contains(invalid.Unwrap().Error(), "Invalid data") {
+		t.Fatalf("cause = %v, want ffprobe's diagnostic", invalid.Unwrap())
 	}
 	// #nosec G304 - canonical path inside t.TempDir
 	if got, err := os.ReadFile(finalPath); err != nil || !bytes.Equal(got, existing) {
