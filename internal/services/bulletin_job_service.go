@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
@@ -237,7 +237,10 @@ func resolveJobOutcome(workerCtx context.Context, err error) jobResolution {
 // backtime. It is no server failure, and a retry would fail the same.
 func bulletinConflict(err error) *apperrors.ConflictError {
 	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
-	if ok && strings.HasPrefix(conflict.Code, "bulletin.") {
+	if ok && slices.Contains([]string{
+		apperrors.CodeBulletinNoFormat, apperrors.CodeBulletinNoStories, apperrors.CodeBulletinInsufficientStories,
+		apperrors.CodeBulletinMissingAsset, apperrors.CodeBulletinInvalidBacktime,
+	}, conflict.Code) {
 		return conflict
 	}
 	return nil

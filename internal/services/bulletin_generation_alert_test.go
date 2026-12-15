@@ -40,6 +40,7 @@ func TestBulletinGenerationAlertsOnlyRealFailures(t *testing.T) {
 		{"commit failure after the budget expired", expired, apperrors.Database("Bulletin", "create", errors.New("invalid connection")), true},
 		{"shutdown", canceled, apperrors.Database("Bulletin", "create", errors.New("connection closed during shutdown")), false},
 		{"job state conflict", t.Context(), apperrors.Database("Bulletin", "create", repository.ErrBulletinJobStateConflict), false},
+		{"story removed during rendering", t.Context(), apperrors.TranslateRepoError("Bulletin", apperrors.OpCreate, repository.ErrForeignKeyViolation), false},
 		{"unknown station", t.Context(), apperrors.NotFoundWithID("Station", 7), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

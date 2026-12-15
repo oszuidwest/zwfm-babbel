@@ -66,7 +66,7 @@ func importStationVoiceAudio(ctx context.Context, conn *sql.Conn, cfg *config.Co
 			}
 		}
 		if err == nil {
-			err = verifyAsset(cfg, asset)
+			err = verifyAsset(cfg, rec.slot, asset)
 		}
 		if err != nil {
 			problems++
@@ -169,7 +169,14 @@ func linkRecording(cfg *config.Config, rec recording) (*models.Asset, error) {
 
 // verifyAsset checks that a's file is a readable WAV of the length its row
 // records and that its cues fall inside it.
-func verifyAsset(cfg *config.Config, a *models.Asset) error {
+func verifyAsset(cfg *config.Config, slot string, a *models.Asset) error {
+	want := models.AssetSpeech
+	if slot == "jingle" {
+		want = models.AssetSound
+	}
+	if a.Kind != want {
+		return fmt.Errorf("asset is %s, the old %s requires %s", a.Kind, slot, want)
+	}
 	length, err := audio.WAVDuration(utils.AssetPath(cfg, a.File))
 	if err != nil {
 		return fmt.Errorf("verify asset file: %w", err)

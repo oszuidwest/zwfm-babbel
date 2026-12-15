@@ -79,6 +79,11 @@ func TestLayout(t *testing.T) {
 		want: timeline{blocks: []block{at(0, 3), at(3, 5)},
 			bed: &bed{start: frames(2), fadeFrom: frames(3), end: frames(4)}, end: frames(6)},
 	}, {
+		name: "overlap ends the bed before it starts",
+		in: withBed(files(file{length: 5}, file{length: 1}, file{length: 1, offset: -4}),
+			Bed{First: 1, Last: 2, End: models.BedEndCut}, 10),
+		wantErr: "bed ends 2.000 s before it starts",
+	}, {
 		name: "one-shot fade shortened to the audio left",
 		in:   story(Bed{End: models.BedEndFade, FadeSeconds: 2}, 5.5),
 		want: timeline{blocks: underBed, bed: &bed{fadeFrom: frames(5), end: frames(5.5)}, end: frames(5.5)},

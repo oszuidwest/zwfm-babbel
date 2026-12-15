@@ -189,5 +189,11 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 		t.Fatal(err)
 	}
 	writeWAV(t, ceesOutro, 2)
+	// A replacement sound in the intro slot cannot serve as the old speech.
+	mustExec(t, conn, "UPDATE station_voice_assets SET kind = 'sound' WHERE station_voice_id = 1 AND slot = 'intro'")
+	want["Anna intro"] = "sound 3 mix=-1 loop=-1--1 fade=-1"
+	start(false, "Anna intro")
+	mustExec(t, conn, "UPDATE station_voice_assets SET kind = 'speech' WHERE station_voice_id = 1 AND slot = 'intro'")
+	want["Anna intro"] = "speech 3 mix=-1 loop=-1--1 fade=-1"
 	start(true)
 }

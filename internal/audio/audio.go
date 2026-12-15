@@ -547,6 +547,10 @@ func placeBed(p Bed, blocks []block, length int64) (bed, error) {
 		return b.backtime(p.Loop, loopFrom, loopTo, length)
 	}
 
+	if window < 0 {
+		return bed{}, fmt.Errorf("bed ends %.3f s before it starts", seconds(-window))
+	}
+
 	tail := int64(0)
 	if p.End == models.BedEndFade {
 		tail = frames(p.FadeSeconds)
