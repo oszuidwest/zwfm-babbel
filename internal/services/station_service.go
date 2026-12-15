@@ -25,12 +25,11 @@ func NewStationService(repo *repository.StationRepository, assetRepo *repository
 // UpdateStationRequest carries PATCH-style station fields.
 // Nil pointers leave the corresponding field unchanged.
 type UpdateStationRequest struct {
-	Name         *string  `json:"name"`
-	PauseSeconds *float64 `json:"pause_seconds"`
+	Name *string `json:"name"`
 }
 
 // Create persists a station after rejecting duplicate names.
-func (s *StationService) Create(ctx context.Context, name string, pauseSeconds float64) (*models.Station, error) {
+func (s *StationService) Create(ctx context.Context, name string) (*models.Station, error) {
 	taken, err := s.repo.IsNameTaken(ctx, name, nil)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
@@ -39,7 +38,7 @@ func (s *StationService) Create(ctx context.Context, name string, pauseSeconds f
 		return nil, apperrors.Duplicate("Station", "name", name)
 	}
 
-	station, err := s.repo.Create(ctx, name, pauseSeconds)
+	station, err := s.repo.Create(ctx, name)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpCreate, err)
 	}
@@ -60,10 +59,7 @@ func (s *StationService) Update(ctx context.Context, id int64, req *UpdateStatio
 		}
 	}
 
-	updates := &repository.StationUpdate{
-		Name:         req.Name,
-		PauseSeconds: req.PauseSeconds,
-	}
+	updates := &repository.StationUpdate{Name: req.Name}
 
 	if err := s.repo.Update(ctx, id, updates); err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpUpdate, err)

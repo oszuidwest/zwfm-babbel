@@ -239,11 +239,9 @@ func WriteTempFile(dir string, r io.Reader, pattern string) (string, error) {
 }
 
 // StationRequest is the JSON body for creating or replacing radio station
-// settings. A pointer distinguishes an omitted PauseSeconds, which falls back
-// to the default pause, from an explicit zero.
+// settings.
 type StationRequest struct {
-	Name         string   `json:"name" binding:"required,notblank,max=255"`
-	PauseSeconds *float64 `json:"pause_seconds" binding:"omitempty,gte=0,lte=60"`
+	Name string `json:"name" binding:"required,notblank,max=255"`
 }
 
 // VoiceRequest is the JSON body for creating a newsreader voice. The service

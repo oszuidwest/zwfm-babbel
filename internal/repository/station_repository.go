@@ -11,8 +11,7 @@ import (
 // StationUpdate contains optional fields for updating a station.
 // Nil pointer fields are not updated.
 type StationUpdate struct {
-	Name         *string  `gorm:"column:name"`
-	PauseSeconds *float64 `gorm:"column:pause_seconds"`
+	Name *string `gorm:"column:name"`
 }
 
 // StationRepository provides station data access using GORM.
@@ -28,11 +27,8 @@ func NewStationRepository(db *gorm.DB) *StationRepository {
 }
 
 // Create inserts a new station and returns the created record.
-func (r *StationRepository) Create(ctx context.Context, name string, pauseSeconds float64) (*models.Station, error) {
-	station := &models.Station{
-		Name:         name,
-		PauseSeconds: pauseSeconds,
-	}
+func (r *StationRepository) Create(ctx context.Context, name string) (*models.Station, error) {
+	station := &models.Station{Name: name}
 
 	db := DBFromContext(ctx, r.db)
 	if err := db.WithContext(ctx).Create(station).Error; err != nil {
@@ -53,11 +49,10 @@ func (r *StationRepository) Update(ctx context.Context, id int64, u *StationUpda
 }
 
 var stationFieldMapping = FieldMapping{
-	"id":            {Column: "id", Type: filterInteger},
-	"name":          {Column: "name", Type: filterString},
-	"pause_seconds": {Column: "pause_seconds", Type: filterNumber},
-	"created_at":    {Column: "created_at", Type: filterDateTime},
-	"updated_at":    {Column: "updated_at", Type: filterDateTime},
+	"id":         {Column: "id", Type: filterInteger},
+	"name":       {Column: "name", Type: filterString},
+	"created_at": {Column: "created_at", Type: filterDateTime},
+	"updated_at": {Column: "updated_at", Type: filterDateTime},
 }
 
 var stationSearchFields = []string{"name"}

@@ -107,8 +107,7 @@ describe('Permissions', () => {
 
     test('when editor creates station, then succeeds', async () => {
       const stationData = {
-        name: `Editor Test Station ${Date.now()}`,
-        pause_seconds: 2.0
+        name: `Editor Test Station ${Date.now()}`
       };
 
       const response = await global.api.apiCall('POST', '/stations', stationData);
@@ -187,8 +186,7 @@ describe('Permissions', () => {
 
     test.each([
       ['when viewer creates station, then forbidden', 'POST', '/stations', () => ({
-        name: `ViewerStation_${Date.now()}`,
-        pause_seconds: 2.0
+        name: `ViewerStation_${Date.now()}`
       })],
       ['when viewer creates voice, then forbidden', 'POST', '/voices', () => ({
         name: `ViewerVoice_${Date.now()}`

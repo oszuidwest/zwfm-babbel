@@ -123,7 +123,7 @@ Each station has a format: the ordered blocks of its bulletin and an optional be
 
 A `voice` or `sound` block and the bed name a slot of the station (scope `station`) or of the station-voice of the bulletin's newsreader (scope `station_voice`). Upload the audio of a slot with `POST /api/v1/stations/{id}/assets/{slot}` or `POST /api/v1/station-voices/{id}/assets/{slot}`, with the file in `audio` and its `kind` (`speech` or `sound`). A sound asset can carry a `mix_point`, a loop (`loop_start`, `loop_end`) and a default `fade_seconds`. A missing optional asset is skipped; a missing required asset fails the bulletin with `bulletin.missing_asset`, as does any asset of the wrong kind or a bed whose lead-in needs a mix point its asset lacks.
 
-The stories play in random order. A block starts where the previous one ends, plus its `offset` in seconds; without one, two spoken blocks are `pause_seconds` of the station apart. The bed runs from its `first` to its `last` block and ends with a cut, a fade or a backtimed ending. A format that does not fit its audio fails with `bulletin.invalid_timing`, for example a block that would start before the bulletin, or a backtimed ending whose head and recorded ending do not fit between the bed's anchors. See `openapi.yaml` for every field.
+The stories play in random order. A block starts where the previous one ends, plus its `offset` in seconds (0 when omitted, negative to overlap). A pause is a `gap` block. The bed runs from its `first` to its `last` block and ends with a cut, a fade or a backtimed ending. A format that does not fit its audio fails with `bulletin.invalid_timing`, for example a block that would start before the bulletin, or a backtimed ending whose head and recorded ending do not fit between the bed's anchors. See `openapi.yaml` for every field.
 
 ## Loudness Normalization
 
@@ -145,13 +145,13 @@ The target is -16 LUFS, not the usual -23 LUFS. Low audio levels can cause a rad
 
 ### Silence trimming
 
-Recordings often start and end with a moment of silence. Babbel keeps that silence by default, and adds `pause_seconds` on top of it, so the gaps between stories depend on how each recording was cut. Set `BABBEL_AUDIO_TRIM_SILENCE_DB` to remove it:
+Recordings often start and end with a moment of silence. Babbel keeps that silence by default, and adds the format's gaps on top of it, so the pauses between stories depend on how each recording was cut. Set `BABBEL_AUDIO_TRIM_SILENCE_DB` to remove it:
 
 | Env var | Default | Description |
 |---|---|---|
 | `BABBEL_AUDIO_TRIM_SILENCE_DB` | unset | A level in dBFS from -90 to -20, for example `-50`. Babbel removes the leading and trailing story audio that stays below this level. |
 
-Babbel trims the mono downmix before both `loudnorm` passes, so the measurement covers only the audio that stays. It compares the RMS level over 10 ms windows with the threshold, at the start and, on the reversed audio, at the end. The reversal buffers the whole story, roughly 25 MB per minute of audio during a conversion. Silence inside a story stays. Babbel inserts `pause_seconds` of silence between stories. Quiet audio left at either edge adds to that gap.
+Babbel trims the mono downmix before both `loudnorm` passes, so the measurement covers only the audio that stays. It compares the RMS level over 10 ms windows with the threshold, at the start and, on the reversed audio, at the end. The reversal buffers the whole story, roughly 25 MB per minute of audio during a conversion. Silence inside a story stays. Quiet audio left at either edge adds to the gap the format sets between stories.
 
 Trimming applies to story uploads, TTS output and speech assets, not to sound assets. A file with less than 100 ms of audio left after trimming is rejected as `silent_audio`. Babbel does not trim audio that it already stored: upload the audio again, or generate it again, to trim it.
 

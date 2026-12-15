@@ -218,7 +218,7 @@ func (s *BulletinService) resolvePlan(
 	for i, story := range stories {
 		paths[i] = story.Path
 	}
-	return buildPlan(station.Format, paths, resolve, owners, station.PauseSeconds)
+	return buildPlan(station.Format, paths, resolve, owners)
 }
 
 // pinAsset resolves the asset in slot of the owner in scope and pins its

@@ -797,7 +797,6 @@ paths:
         Available filter fields:
         - `id` - Station ID
         - `name` - Station name (supports like operator for substring matching)
-        - `pause_seconds` - Pause duration between stories
         - `created_at` - Creation timestamp
         - `updated_at` - Last update timestamp
         
@@ -805,7 +804,6 @@ paths:
         Available sort fields:
         - `id` - Station ID
         - `name` - Station name (default: ascending)
-        - `pause_seconds` - Pause duration
         - `created_at` - Creation timestamp
         - `updated_at` - Last update timestamp
         
@@ -813,9 +811,8 @@ paths:
         - Search by name: `?search=Radio`
         - Filter by name (contains): `?filter[name][like]=FM`
         - Sort by creation date: `?sort=-created_at`
-        - Filter by pause: `?filter[pause_seconds][gte]=1`
-        - Field selection: `?fields=id,name,pause_seconds`
-        - Complex query: `?search=Radio&filter[pause_seconds][gte]=1&sort=name&fields=id,name`
+        - Field selection: `?fields=id,name`
+        - Complex query: `?search=Radio&sort=name&fields=id,name`
       tags:
         - Stations
       parameters:
@@ -839,12 +836,10 @@ paths:
                     data:
                       - id: 1
                         name: "Radio Station 1"
-                        pause_seconds: 2.0
                         created_at: "2024-01-15T10:30:00Z"
                         updated_at: "2024-01-15T10:30:00Z"
                       - id: 2
                         name: "News FM"
-                        pause_seconds: 1.5
                         created_at: "2024-01-16T14:20:00Z"
                         updated_at: "2024-01-16T14:20:00Z"
                     total: 2
@@ -856,7 +851,6 @@ paths:
                     data:
                       - id: 1
                         name: "Radio Station 1"
-                        pause_seconds: 2.0
                         created_at: "2024-01-15T10:30:00Z"
                         updated_at: "2024-01-15T10:30:00Z"
                     total: 1
@@ -3707,7 +3701,6 @@ components:
         properties:
           id: { $ref: '#/components/schemas/IntegerFilter' }
           name: { $ref: '#/components/schemas/StringFilter' }
-          pause_seconds: { $ref: '#/components/schemas/NumberFilter' }
           created_at: { $ref: '#/components/schemas/DateTimeFilter' }
           updated_at: { $ref: '#/components/schemas/DateTimeFilter' }
     voiceFilter:
@@ -4263,7 +4256,6 @@ components:
       required:
         - id
         - name
-        - pause_seconds
         - created_at
         - updated_at
       properties:
@@ -4277,12 +4269,6 @@ components:
           maxLength: 255
           description: Unique station name (must be unique across all stations)
           x-unique: true
-        pause_seconds:
-          type: number
-          format: float
-          minimum: 0
-          maximum: 60
-          description: Pause time in seconds between messages in bulletin
         created_at:
           type: string
           format: date-time
@@ -4303,16 +4289,6 @@ components:
           pattern: '[^\s\x85]'
           description: Unique station name (must be unique across all stations)
           x-unique: true
-        pause_seconds:
-          type: number
-          format: float
-          minimum: 0
-          maximum: 60
-          default: 1.0
-          description: |
-            Pause time in seconds between messages in bulletin. Omitting the
-            field applies the default of 1 second; an explicit 0 disables the
-            pause.
 
     Voice:
       type: object
@@ -4497,16 +4473,6 @@ components:
           pattern: '[^\s\x85]'
           description: Unique station name (must be unique across all stations)
           x-unique: true
-        pause_seconds:
-          type: number
-          format: float
-          minimum: 0
-          maximum: 60
-          default: 1.0
-          description: |
-            Pause time in seconds between messages in bulletin. Omitting the
-            field applies the default of 1 second; an explicit 0 disables the
-            pause.
 
     StationFormat:
       type: object
@@ -4525,10 +4491,9 @@ components:
         bed. Every story block must be filled from the station's eligible
         stories, so the number of story blocks is the number of playable
         stories a bulletin needs. Each block starts at the preceding block's
-        end plus its `offset`; without an offset, the station's
-        `pause_seconds` separates two adjacent spoken blocks (voice or
-        story) and nothing else is added. A missing optional asset skips its
-        block before the times are set.
+        end plus its `offset`, 0 when omitted; a pause is a `gap` block. A
+        missing optional asset skips its block, and its offset, before the
+        times are set.
       required: [version, elements]
       properties:
         version:
@@ -4582,7 +4547,7 @@ components:
           type: number
           minimum: -3600
           maximum: 3600
-          description: Seconds after the preceding block's end; negative overlaps it
+          description: Seconds after the preceding block's end, 0 when omitted; negative overlaps it
 
     FormatBed:
       type: object
@@ -6087,9 +6052,6 @@ components:
                   - field: "name"
                     code: "required"
                     message: "is required"
-                  - field: "pause_seconds"
-                    code: "out_of_range"
-                    message: "must be at most 60"
             reference_not_found:
               summary: A body reference names a resource that does not exist
               value:

@@ -9,16 +9,16 @@ describe('Stations', () => {
   // index.
   const setupQueryTestData = async () => {
     const fixtures = [
-      // [name, pause_seconds, created_at, updated_at]
-      ['B', 2, 3, 4],
-      ['A', 4, 0, 6],
-      ['D', 1, 2, 7],
-      ['C', 3, 1, 5]
+      // [name, created_at, updated_at]
+      ['B', 3, 4],
+      ['A', 0, 6],
+      ['D', 2, 7],
+      ['C', 1, 5]
     ];
     const ids = [];
     const timestamps = [];
-    for (const [index, [letter, pauseSeconds, createdAt, updatedAt]] of fixtures.entries()) {
-      const station = await global.helpers.createStation(global.resources, `QuerySort${letter}_${index < 3 ? 'querykeep' : 'querydrop'}`, pauseSeconds);
+    for (const [index, [letter, createdAt, updatedAt]] of fixtures.entries()) {
+      const station = await global.helpers.createStation(global.resources, `QuerySort${letter}_${index < 3 ? 'querykeep' : 'querydrop'}`);
       ids.push(station.id);
       timestamps.push([station.id, { created_at: createdAt, updated_at: updatedAt }]);
     }
@@ -35,11 +35,7 @@ describe('Stations', () => {
     let voiceId;
 
     beforeAll(async () => {
-      const station = await global.helpers.createStation(
-        global.resources,
-        'DependencyTestStation',
-        2.0
-      );
+      const station = await global.helpers.createStation(global.resources, 'DependencyTestStation');
       stationId = station.id;
 
       const voice = await global.helpers.createVoice(global.resources, 'DependencyTestVoice');
@@ -62,35 +58,17 @@ describe('Stations', () => {
     });
   });
 
-  describe('Station Configuration Limits', () => {
-    test('when pause_seconds at maximum, then accepted', async () => {
-      const data = {
-        name: `MaxPauseTest_${Date.now()}`,
-        pause_seconds: 60.0
-      };
+  describe('Station Request Body', () => {
+    test('when body has the removed pause_seconds field, then returns 400', async () => {
+      const response = await global.api.apiCall('POST', '/stations', {
+        name: `PauseRejectTest_${Date.now()}`,
+        pause_seconds: 2.0
+      });
 
-      const response = await global.api.apiCall('POST', '/stations', data);
-
-      expect(response.status).toBe(201);
-
-      if (response.data?.id) {
-        global.resources.track('stations', response.data.id);
-      }
-    });
-
-    test('when pause_seconds at minimum, then accepted', async () => {
-      const data = {
-        name: `MinValuesTest_${Date.now()}`,
-        pause_seconds: 0
-      };
-
-      const response = await global.api.apiCall('POST', '/stations', data);
-
-      expect(response.status).toBe(201);
-
-      if (response.data?.id) {
-        global.resources.track('stations', response.data.id);
-      }
+      expect(response.status).toBe(400);
+      expect(response.data.errors).toEqual([
+        expect.objectContaining({ field: 'pause_seconds', code: 'unknown_field' })
+      ]);
     });
   });
 });

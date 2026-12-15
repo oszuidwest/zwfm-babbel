@@ -41,8 +41,7 @@ describe('Bulletin Cleanup', () => {
       stationName: 'Cleanup Test Station',
       voiceName: 'Cleanup Test Voice',
       storyTitle: 'CleanupTestStory',
-      storyText: 'Story for testing bulletin cleanup behavior.',
-      pauseSeconds: 2.0
+      storyText: 'Story for testing bulletin cleanup behavior.'
     });
     testStationId = station.id;
 
@@ -139,8 +138,7 @@ describe('Bulletin Cleanup', () => {
         stationName: 'Automation Purge Test',
         voiceName: 'Automation Purge Voice',
         storyTitle: 'AutomationPurgeStory',
-        storyText: 'Story for testing automation after purge.',
-        pauseSeconds: 2.0
+        storyText: 'Story for testing automation after purge.'
       });
 
       const initialResponse = await global.helpers.publicBulletinRequest(station.id, {
