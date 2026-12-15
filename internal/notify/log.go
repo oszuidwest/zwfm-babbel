@@ -20,46 +20,43 @@ type logRecord struct {
 	Summary string    `json:"summary"`
 }
 
-// record writes a transition of an alert to the process log and queues it
-// for the alert log. Callers hold stateMu, so the lines keep the transition
-// order, and call writeLog after releasing it.
+// record queues a transition of an alert for the process log and the alert
+// log. Callers hold stateMu, so the queue keeps the transition order, and
+// call writeLogLater after releasing it.
 func (s *Service) record(at time.Time, kind, key, summary string) {
-	if kind == "alert" {
-		logger.Error("Alert", "key", key, "summary", summary)
-	} else {
-		logger.Info("Alert resolved", "key", key, "summary", summary)
-	}
-	if s.logPath == "" {
-		return
-	}
-	line, _ := json.Marshal(logRecord{Time: at.UTC(), Type: kind, Key: key, Summary: summary}) // Strings only.
-	s.logged = append(s.logged, append(line, '\n'))
+	s.logged = append(s.logged, logRecord{Time: at.UTC(), Type: kind, Key: key, Summary: summary})
 	s.logNew.Store(true)
 }
 
-// writeLogLater writes the queued lines in the background, so no caller, a
-// request or an e-mail worker, waits on the disk.
+// writeLogLater writes the queued transitions in the background, so no
+// caller, a request or an e-mail worker, waits on stdout or the disk.
 func (s *Service) writeLogLater() {
 	if s.logNew.CompareAndSwap(true, false) {
 		go s.writeLog()
 	}
 }
 
-// writeLog appends the queued lines to the alert log. Each call takes the
-// whole queue under logMu, so batches stay in order and a call returns only
-// after every line queued before it is written.
+// writeLog writes the queued transitions to the process log and the alert
+// log. Each call takes the whole queue under logMu, so batches stay in order
+// and a call returns only after every transition queued before it is written.
 func (s *Service) writeLog() {
-	if s.logPath == "" {
-		return
-	}
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
 	s.stateMu.Lock()
-	lines := s.logged
+	records := s.logged
 	s.logged = nil
 	s.stateMu.Unlock()
-	for _, line := range lines {
-		if err := appendLine(s.logPath, line); err != nil {
+	for _, r := range records {
+		if r.Type == "alert" {
+			logger.Error("Alert", "key", r.Key, "summary", r.Summary)
+		} else {
+			logger.Info("Alert resolved", "key", r.Key, "summary", r.Summary)
+		}
+		if s.logPath == "" {
+			continue
+		}
+		line, _ := json.Marshal(r) // Strings and a time only.
+		if err := appendLine(s.logPath, append(line, '\n')); err != nil {
 			logger.Warn("Alert log not written", "path", s.logPath, "error", err)
 		}
 	}

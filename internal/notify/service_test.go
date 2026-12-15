@@ -371,6 +371,28 @@ func TestServiceFlappingAlertCancelsQueuedRecovery(t *testing.T) {
 	}
 }
 
+// A thresholded recurrence that cancels a queued recovery makes the
+// condition active again, also after the failure window has expired.
+func TestServiceRecurrenceCancellingRecoveryReactivates(t *testing.T) {
+	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+	svc, recorder := newTestService(&now)
+	defer svc.Close()
+	gate := &gatedMailer{inner: recorder, started: make(chan struct{}, 2), release: make(chan struct{})}
+	svc.mailer = gate
+	defer close(gate.release) // before Close, also when the test fails
+	event := Event{Key: "database", Summary: "Database down", RequiresThreshold: true}
+	for range failureThreshold {
+		svc.Alert(t.Context(), event)
+	}
+	<-gate.started
+	svc.Resolve(t.Context(), event.Key, "Database recovered", "")
+	now = now.Add(2 * failureWindow)
+	svc.Alert(t.Context(), event)
+	if got := activeKeys(svc); !slices.Equal(got, []string{event.Key}) {
+		t.Fatalf("active = %q, want the condition active again", got)
+	}
+}
+
 func TestServiceIndependentKeysDeliverConcurrently(t *testing.T) {
 	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
 	svc, recorder := newTestService(&now)

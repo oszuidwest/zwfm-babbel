@@ -104,7 +104,7 @@ type Service struct {
 
 	stateMu sync.Mutex
 	states  map[string]*alertState
-	logged  [][]byte // alert log lines not yet written, guarded by stateMu
+	logged  []logRecord // transitions not yet logged, guarded by stateMu
 	logMu   sync.Mutex
 	logNew  atomic.Bool // logged has lines no writer has been started for
 
@@ -173,8 +173,12 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 		s.states[event.Key] = state
 	}
 	// A re-occurrence cancels a recovery still waiting on the in-flight alert
-	// e-mail: the incident never actually cleared, so the recovery must not go out.
-	state.queuedResolve = nil
+	// e-mail: the incident never actually cleared, so the recovery must not go
+	// out and this occurrence makes the condition active again.
+	if state.queuedResolve != nil {
+		state.queuedResolve = nil
+		state.windowStarted, state.count = now, event.threshold()-1
+	}
 	if now.Sub(state.windowStarted) > failureWindow {
 		state.windowStarted = now
 		state.count = 0
