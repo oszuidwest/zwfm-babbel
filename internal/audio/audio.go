@@ -395,13 +395,17 @@ func (s *Service) CreateBulletin(
 
 	// The pinned inputs share the processed files' filesystem, which hard
 	// links need, and the cleanup of abandoned processing directories.
-	pinPath, cleanup, err := utils.ProcessingPath(filepath.Join(s.config.Audio.ProcessedPath, "bulletin"), "bulletin")
+	dir, err := os.MkdirTemp(s.config.Audio.ProcessedPath, "bulletin_*"+utils.ProcessingDirSuffix)
 	if err != nil {
 		return 0, fmt.Errorf("create bulletin input directory: %w", err)
 	}
-	defer cleanup()
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			logger.Error("Failed to remove bulletin input directory", "path", dir, "error", err)
+		}
+	}()
 
-	plan, err := s.planBulletin(ctx, filepath.Dir(pinPath), station, stories, jingle)
+	plan, err := s.planBulletin(ctx, dir, station, stories, jingle)
 	if err != nil {
 		return 0, err
 	}
@@ -424,6 +428,8 @@ type block struct {
 
 // bed plays its file's head once and, when loopLen is positive, repeats the
 // loopLen frames from loopFrom. It fades out from fadeFrom and stops at end.
+// The bed starts at frame zero, so loopFrom counts in the file and fadeFrom
+// and end on the timeline alike.
 type bed struct {
 	path                             string
 	loopFrom, loopLen, fadeFrom, end int64
@@ -495,7 +501,7 @@ func (s *Service) planBulletin(
 		b.end = min(b.end, bedLength)
 		tail = min(tail, bedLength-plan.end)
 	}
-	// Skip fade tails shorter than one millisecond.
+	// Skip fade tails shorter than one millisecond, as 1.3.0 did.
 	if tail >= bulletinSampleRate/1000 {
 		b.end = plan.end + tail
 		plan.end = b.end
@@ -545,12 +551,10 @@ func (s *Service) renderBulletin(ctx context.Context, plan timeline, outputPath 
 // summed at their own levels and padded to the planned end.
 func (t timeline) graph() (inputs, filters []string) {
 	// Only a stereo bed needs the mono speech upmixed; a dry mix stays mono
-	// until the output. Under a bed every input is halved, which keeps a loud
-	// jingle's mix below the 0 LUFS that loudnorm accepts as measured_I; the
-	// second pass restores the level.
-	upmix, weights := "", ""
+	// until the output.
+	upmix := ""
 	if t.bed != nil {
-		upmix, weights = "aformat=channel_layouts=stereo,", ":weights=0.5"
+		upmix = "aformat=channel_layouts=stereo,"
 	}
 	var mix strings.Builder
 	for i, b := range t.blocks {
@@ -558,10 +562,9 @@ func (t timeline) graph() (inputs, filters []string) {
 		filters = append(filters, fmt.Sprintf("[%d:a]%sadelay=%dS:all=1[block%d]", i, upmix, b.start, i))
 		fmt.Fprintf(&mix, "[block%d]", i)
 	}
-	n := len(t.blocks)
 	if b := t.bed; b != nil {
 		inputs = append(inputs, "-i", b.path)
-		source := fmt.Sprintf("[%d:a]", n)
+		source := fmt.Sprintf("[%d:a]", len(t.blocks))
 		if b.loopLen > 0 {
 			filters = append(filters,
 				source+"asplit=2[bed_once][bed_rest]",
@@ -577,10 +580,11 @@ func (t timeline) graph() (inputs, filters []string) {
 		}
 		filters = append(filters, shaped+"[bed]")
 		mix.WriteString("[bed]")
-		n++
 	}
-	filters = append(filters, fmt.Sprintf("%samix=inputs=%d%s:normalize=0:duration=longest,apad=whole_len=%d[mixed]",
-		mix.String(), n, weights, t.end))
+	// Halving the sum keeps a loud jingle's mix below the 0 LUFS that
+	// loudnorm accepts as measured_I; the second pass restores the level.
+	filters = append(filters, fmt.Sprintf("%samix=inputs=%d:normalize=0:duration=longest,volume=0.5,apad=whole_len=%d[mixed]",
+		mix.String(), len(inputs)/2, t.end))
 	return inputs, filters
 }
 

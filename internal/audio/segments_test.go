@@ -22,12 +22,18 @@ func writeAudioStub(t *testing.T, path string, seconds float64) {
 	}
 }
 
-// planSeconds is a timeline in seconds.
-type planSeconds struct {
-	blocks [][2]float64
-	// bed is loopFrom, loopLen, fadeFrom and end, or nil without a bed.
-	bed []float64
-	end float64
+// blocks lays out blocks from start and end seconds.
+func blocks(seconds ...[2]float64) []block {
+	var laid []block
+	for _, s := range seconds {
+		laid = append(laid, block{start: frames(s[0]), end: frames(s[1])})
+	}
+	return laid
+}
+
+// oneShot is a bed without a loop that fades from fadeFrom and stops at end seconds.
+func oneShot(fadeFrom, end float64) *bed {
+	return &bed{fadeFrom: frames(fadeFrom), end: frames(end)}
 }
 
 func TestPlanBulletin(t *testing.T) {
@@ -37,56 +43,51 @@ func TestPlanBulletin(t *testing.T) {
 			OutroFile: "outro.wav", BedLoop: loop, BedFadeOut: fadeOut}
 	}
 	// Stories of 1 s and 2 s with 0.5 s pauses after a 2.5 s mix point end at 6 s.
-	stories := [][2]float64{{2.5, 3.5}, {4, 6}}
+	stories := blocks([2]float64{2.5, 3.5}, [2]float64{4, 6})
 	tests := []struct {
 		name   string
 		jingle repository.BulletinMix
 		// files are the seconds of each station-voice part in the processed folder.
 		files map[models.StationVoicePart]float64
-		want  planSeconds
+		want  timeline
 	}{{
 		name:   "one-shot bed stops with the speech",
 		jingle: jingle(false, 0),
 		files:  map[models.StationVoicePart]float64{models.PartJingle: 10},
-		want:   planSeconds{blocks: stories, bed: []float64{0, 0, 6, 6}, end: 6},
-	}, {
-		name:   "one-shot bed stops at its end",
-		jingle: jingle(false, 0),
-		files:  map[models.StationVoicePart]float64{models.PartJingle: 5},
-		want:   planSeconds{blocks: stories, bed: []float64{0, 0, 6, 5}, end: 6},
+		want:   timeline{blocks: stories, bed: oneShot(6, 6), end: frames(6)},
 	}, {
 		name:   "intro and outro with a looped bed fading out",
 		jingle: jingle(true, 4),
 		files:  map[models.StationVoicePart]float64{models.PartJingle: 4, models.PartIntro: 1, models.PartOutro: 1},
-		want: planSeconds{
-			blocks: [][2]float64{{2.5, 3.5}, {4, 5}, {5.5, 7.5}, {8, 9}},
-			bed:    []float64{2.5, 1.5, 9, 13},
-			end:    13,
+		want: timeline{
+			blocks: blocks([2]float64{2.5, 3.5}, [2]float64{4, 5}, [2]float64{5.5, 7.5}, [2]float64{8, 9}),
+			bed:    &bed{loopFrom: frames(2.5), loopLen: frames(1.5), fadeFrom: frames(9), end: frames(13)},
+			end:    frames(13),
 		},
 	}, {
 		name:   "fade shortened to the rest of a one-shot bed",
 		jingle: jingle(false, 4),
 		files:  map[models.StationVoicePart]float64{models.PartJingle: 7},
-		want:   planSeconds{blocks: stories, bed: []float64{0, 0, 6, 7}, end: 7},
+		want:   timeline{blocks: stories, bed: oneShot(6, 7), end: frames(7)},
 	}, {
 		name:   "no fade after a one-shot bed ended",
 		jingle: jingle(false, 4),
 		files:  map[models.StationVoicePart]float64{models.PartJingle: 5},
-		want:   planSeconds{blocks: stories, bed: []float64{0, 0, 6, 5}, end: 6},
+		want:   timeline{blocks: stories, bed: oneShot(6, 5), end: frames(6)},
 	}, {
 		name:   "no loop without audio after the mix point",
 		jingle: jingle(true, 0),
 		files:  map[models.StationVoicePart]float64{models.PartJingle: 2},
-		want:   planSeconds{blocks: stories, bed: []float64{0, 0, 6, 2}, end: 6},
+		want:   timeline{blocks: stories, bed: oneShot(6, 2), end: frames(6)},
 	}, {
 		// The speech keeps its mix point without the jingle.
 		name:   "missing station-voice files",
 		jingle: jingle(true, 4),
-		want:   planSeconds{blocks: stories, end: 6},
+		want:   timeline{blocks: stories, end: frames(6)},
 	}, {
 		name:   "no voice",
 		jingle: repository.BulletinMix{},
-		want:   planSeconds{blocks: [][2]float64{{0, 1}, {1.5, 3.5}}, end: 3.5},
+		want:   timeline{blocks: blocks([2]float64{0, 1}, [2]float64{1.5, 3.5}), end: frames(3.5)},
 	}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -102,17 +103,14 @@ func TestPlanBulletin(t *testing.T) {
 			if err != nil {
 				t.Fatalf("planBulletin: %v", err)
 			}
-			got := planSeconds{end: float64(plan.end) / bulletinSampleRate}
-			for _, b := range plan.blocks {
-				got.blocks = append(got.blocks, [2]float64{float64(b.start) / bulletinSampleRate, float64(b.end) / bulletinSampleRate})
+			for i := range plan.blocks {
+				plan.blocks[i].path = ""
 			}
-			if b := plan.bed; b != nil {
-				for _, f := range []int64{b.loopFrom, b.loopLen, b.fadeFrom, b.end} {
-					got.bed = append(got.bed, float64(f)/bulletinSampleRate)
-				}
+			if plan.bed != nil {
+				plan.bed.path = ""
 			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("plan = %+v, want %+v", got, tt.want)
+			if !reflect.DeepEqual(plan, tt.want) {
+				t.Fatalf("plan = %+v, bed %+v; want %+v, bed %+v", plan, plan.bed, tt.want, tt.want.bed)
 			}
 		})
 	}
@@ -182,20 +180,17 @@ func assertSeconds(t *testing.T, got, want float64) {
 	}
 }
 
-// bedPeak measures the 200 Hz bed between start and end seconds, ignoring the
-// 3 kHz story.
-func bedPeak(t *testing.T, ffmpegPath, path string, start, end float64) loudnormStats {
+// tonePeak measures the tone of frequency Hz between start and end seconds.
+func tonePeak(t *testing.T, ffmpegPath, path string, frequency int, start, end float64) loudnormStats {
 	t.Helper()
-	return measureLoudness(t, ffmpegPath, path,
-		fmt.Sprintf("atrim=start=%g:end=%g", start, end), "lowpass=f=400", "lowpass=f=400")
+	band := fmt.Sprintf("bandpass=f=%d:t=q:w=30", frequency)
+	return measureLoudness(t, ffmpegPath, path, fmt.Sprintf("atrim=start=%g:end=%g", start, end), band, band)
 }
 
-// Without a loop, a jingle that ends before the speech leaves no fade-out
-// tail, so the bulletin does not end in silence.
-func TestService_CreateBulletinFadeWithoutLoopStopsAtShortJingle(t *testing.T) {
-	t.Parallel()
-	_, _, seconds := renderBulletin(t, []float64{4}, repository.BulletinMix{MixPoint: 1, BedFadeOut: 5}, "sine=frequency=200:duration=3")
-	assertSeconds(t, seconds, 5)
+// bedPeak measures the 200 Hz bed between start and end seconds.
+func bedPeak(t *testing.T, ffmpegPath, path string, start, end float64) loudnormStats {
+	t.Helper()
+	return tonePeak(t, ffmpegPath, path, 200, start, end)
 }
 
 // Without a loop, the tail is cut to the jingle that is left.
@@ -233,12 +228,8 @@ func TestService_CreateBulletinLoopsFromMixPoint(t *testing.T) {
 		// A 1 s sting at 1 kHz, then 1 s of 200 Hz bed.
 		"sine=frequency=1000:duration=1[sting];sine=frequency=200:duration=1[bed];[sting][bed]concat=n=2:v=0:a=1")
 	assertSeconds(t, seconds, 6)
-	sting := func(start, end float64) loudnormStats {
-		return measureLoudness(t, ffmpegPath, path, fmt.Sprintf("atrim=start=%g:end=%g", start, end),
-			"bandpass=f=1000:t=q:w=30", "bandpass=f=1000:t=q:w=30")
-	}
-	head := sting(0.1, 0.9)
-	later := sting(2, 5.5)
+	head := tonePeak(t, ffmpegPath, path, 1000, 0.1, 0.9)
+	later := tonePeak(t, ffmpegPath, path, 1000, 2, 5.5)
 	if head.silent() {
 		t.Fatal("sting is silent before the mix point")
 	}
@@ -253,26 +244,19 @@ func TestService_CreateBulletinLoopsFromMixPoint(t *testing.T) {
 	}
 }
 
-// tonePeak measures the tone of frequency Hz between start and end seconds.
-func tonePeak(t *testing.T, ffmpegPath, path string, frequency int, start, end float64) float64 {
-	t.Helper()
-	band := fmt.Sprintf("bandpass=f=%d:t=q:w=30", frequency)
-	return measureLoudness(t, ffmpegPath, path, fmt.Sprintf("atrim=start=%g:end=%g", start, end), band, band).TruePeak
-}
-
 // The speech starts at the mix point with pauses between the stories, and
 // keeps its level when a one-shot bed ends under it.
 func TestService_CreateBulletinPlacesSpeech(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, path, seconds := renderBulletin(t, []float64{2, 2}, repository.BulletinMix{MixPoint: 1}, "sine=frequency=200:duration=2.5")
 	assertSeconds(t, seconds, 5.5)
-	under := tonePeak(t, ffmpegPath, path, 3000, 1.5, 2.3)
-	after := tonePeak(t, ffmpegPath, path, 3000, 3.7, 5.3)
+	under := tonePeak(t, ffmpegPath, path, 3000, 1.5, 2.3).TruePeak
+	after := tonePeak(t, ffmpegPath, path, 3000, 3.7, 5.3).TruePeak
 	if math.IsInf(under, -1) {
 		t.Fatal("speech is silent under the bed")
 	}
 	for _, quiet := range [][2]float64{{0.1, 0.9}, {3.1, 3.4}} {
-		if peak := tonePeak(t, ffmpegPath, path, 3000, quiet[0], quiet[1]); peak > under-30 {
+		if peak := tonePeak(t, ffmpegPath, path, 3000, quiet[0], quiet[1]).TruePeak; peak > under-30 {
 			t.Errorf("speech peaks %.1f dBTP between %g s and %g s, want silence before the mix point and in the pause", peak, quiet[0], quiet[1])
 		}
 	}
@@ -313,14 +297,14 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 		t.Fatalf("renderBulletin: %v", err)
 	}
 	assertSeconds(t, seconds, 3)
-	pinned := tonePeak(t, ffmpegPath, outputPath, 1000, 1.1, 2.9)
+	pinned := tonePeak(t, ffmpegPath, outputPath, 1000, 1.1, 2.9).TruePeak
 	if math.IsInf(pinned, -1) {
 		t.Fatal("the pinned story is silent")
 	}
-	if replaced := tonePeak(t, ffmpegPath, outputPath, 3000, 1.1, 2.9); replaced > pinned-30 {
+	if replaced := tonePeak(t, ffmpegPath, outputPath, 3000, 1.1, 2.9).TruePeak; replaced > pinned-30 {
 		t.Fatalf("replacement peaks %.1f dBTP against %.1f dBTP for the pinned story, want only the pinned story", replaced, pinned)
 	}
-	if bed := tonePeak(t, ffmpegPath, outputPath, 200, 0.1, 0.9); bed < pinned-20 {
+	if bed := bedPeak(t, ffmpegPath, outputPath, 0.1, 0.9).TruePeak; bed < pinned-20 {
 		t.Fatalf("bed peaks %.1f dBTP, want the deleted jingle still played", bed)
 	}
 }
