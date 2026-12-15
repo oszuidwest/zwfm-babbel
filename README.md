@@ -231,7 +231,7 @@ Babbel 1.1 recorded no migrations. Update a database of Babbel 1.1 with Babbel 1
 
 Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with formats and assets.
 
-- Formats are required. The upgrade creates none, so a station makes no bulletins until staff set its format. Until then, generation fails with `bulletin.no_format` and automation returns 409 when it has to generate.
+- Formats are required. The upgrade creates none, so a station makes no bulletins until staff set its format. Until then, generation fails with `bulletin.no_format` and automation returns 409 when it has to generate. At startup the worker resumes queued and interrupted bulletin jobs, so resubmit any that fail with `bulletin.no_format` once the station has a format.
 - The number of `story` blocks replaces `max_stories_per_block`, which is gone from the station API. A format with five story blocks needs five playable stories for every bulletin.
 - `pause_seconds` is gone from the station API too, and the upgrade drops it: note each station's pause first if you want to keep its spacing. A format places every pause, with a `gap` block or a positive `offset`; spoken blocks without one play back to back.
 - The upgrade imports the jingle, intro and outro of every station-voice as its assets `jingle`, `intro` and `outro`, with the mix point, loop and fade-out of the jingle, so nothing has to be uploaded again. Copy the old behaviour with a format that uses them: the intro and outro as `voice` blocks, the jingle as the bed and the station's old pause as the offset of every spoken block after the first. When an optional intro is missing, the first story still waits its offset.
