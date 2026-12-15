@@ -20,7 +20,6 @@ func (s *BulletinCleanupService) cleanInputLeftovers(now time.Time) error {
 	if tempInfo, err := os.Stat(dir); err == nil {
 		for _, persistent := range []string{s.config.Audio.ProcessedPath, s.config.Audio.OutputPath} {
 			if info, err := os.Stat(persistent); err == nil && os.SameFile(tempInfo, info) {
-				logger.Error("Temporary audio directory is a persistent audio directory; not sweeping it", "path", dir, "persistent", persistent)
 				return fmt.Errorf("temporary audio directory %s is also %s; not sweeping it", dir, persistent)
 			}
 		}
@@ -31,14 +30,13 @@ func (s *BulletinCleanupService) cleanInputLeftovers(now time.Time) error {
 }
 
 // sweepOldEntries removes the entries of dir that match and are older than
-// processingMinAge, logging each removal and failure. An entry whose type
+// processingMinAge, logging removals and returning failures. An entry whose type
 // changed since ReadDir is skipped, only directories are removed recursively
 // (os.RemoveAll does not follow symlinks inside them), and an entry that
 // vanishes during the sweep is not an error.
 func sweepOldEntries(dir, dirDesc, entryDesc string, now time.Time, match func(fs.DirEntry) bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		logger.Error("Failed to read "+dirDesc+" directory", "path", dir, "error", err)
 		return fmt.Errorf("read %s directory: %w", dirDesc, err)
 	}
 
@@ -54,7 +52,6 @@ func sweepOldEntries(dir, dirDesc, entryDesc string, now time.Time, match func(f
 			continue // The owning request removed it after ReadDir.
 		}
 		if err != nil {
-			logger.Error("Failed to stat "+entryDesc, "path", path, "error", err)
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("stat %s %s: %w", entryDesc, path, err))
 			continue
 		}
@@ -66,7 +63,6 @@ func sweepOldEntries(dir, dirDesc, entryDesc string, now time.Time, match func(f
 			remove = os.RemoveAll // Only matched conversion directories.
 		}
 		if err := remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			logger.Error("Failed to remove "+entryDesc, "path", path, "error", err)
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove %s %s: %w", entryDesc, path, err))
 			continue
 		}

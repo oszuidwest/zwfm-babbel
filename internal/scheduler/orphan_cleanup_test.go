@@ -1,12 +1,12 @@
 package scheduler
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,25 +57,17 @@ func TestCleanOrphanedFilesConcurrentRemoval(t *testing.T) {
 				return os.Remove(candidate)
 			}
 			removed, freed, err := service.cleanOrphanedFiles(t.Context())
-			if !errors.Is(err, tt.failure) || removed != 1 || freed != 5 {
-				t.Fatalf("cleanup = %d, %d, %v; want one 5-byte orphan removed and error %v", removed, freed, err, tt.failure)
+			if removed != 1 || freed != 5 || logs.Len() != 0 {
+				t.Fatalf("cleanup removed %d files, freed %d bytes, logs = %s; want one 5-byte orphan removed and no logs", removed, freed, logs)
 			}
-			assertOrphanFailureLog(t, logs.Bytes(), path, tt.stage, tt.failure)
+			assertOrphanError(t, err, tt.stage, path, tt.failure)
 		})
 	}
 }
 
-func assertOrphanFailureLog(t *testing.T, logs []byte, path, stage string, failure error) {
+func assertOrphanError(t *testing.T, err error, stage, path string, want error) {
 	t.Helper()
-	if failure == nil {
-		if len(logs) != 0 {
-			t.Fatalf("logs = %s, want none for vanished orphan", logs)
-		}
-		return
-	}
-	var record map[string]any
-	if err := json.Unmarshal(logs, &record); err != nil || record["level"] != "ERROR" || record["path"] != path ||
-		record["msg"] != "Failed to "+stage+" orphaned file" || record["error"] != failure.Error() {
-		t.Fatalf("logs = %s, want one Error for %s of %s", logs, stage, path)
+	if !errors.Is(err, want) || err != nil && !strings.Contains(err.Error(), stage+" orphan "+path) {
+		t.Errorf("error = %v, want %v for %s of %s", err, want, stage, path)
 	}
 }

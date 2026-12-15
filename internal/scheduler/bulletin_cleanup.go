@@ -128,7 +128,6 @@ func (s *BulletinCleanupService) purgeExpiredBulletins(
 			info, statErr := os.Stat(filePath)
 			if statErr != nil && !os.IsNotExist(statErr) {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("stat bulletin %d: %w", b.ID, statErr))
-				logger.Error("Failed to stat bulletin file", "path", filePath, "error", statErr)
 				continue
 			}
 			if info != nil {
@@ -136,7 +135,6 @@ func (s *BulletinCleanupService) purgeExpiredBulletins(
 			}
 			if err := os.Remove(filePath); err != nil && !os.IsNotExist(err) {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove bulletin %d: %w", b.ID, err))
-				logger.Error("Failed to remove bulletin file", "path", filePath, "error", err)
 				continue
 			}
 		}
@@ -145,7 +143,6 @@ func (s *BulletinCleanupService) purgeExpiredBulletins(
 				return stats, errors.Join(cleanupErr, purgeInterrupted(ctxErr, len(bulletins)-i))
 			}
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("mark bulletin %d purged: %w", b.ID, err))
-			logger.Error("Failed to mark bulletin as purged", "bulletin_id", b.ID, "error", err)
 			continue
 		}
 		if b.AudioFile != "" {
@@ -206,7 +203,6 @@ func (s *BulletinCleanupService) cleanOrphanedFiles(ctx context.Context) (int, i
 			continue // Publication renamed or discarded the candidate after ReadDir.
 		}
 		if err != nil {
-			logger.Error("Failed to stat orphaned file", "path", fullPath, "error", err)
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("stat orphan %s: %w", fullPath, err))
 			continue
 		}
@@ -219,7 +215,6 @@ func (s *BulletinCleanupService) cleanOrphanedFiles(ctx context.Context) (int, i
 			if errors.Is(err, fs.ErrNotExist) {
 				continue // Another owner already removed it; count only our removals.
 			}
-			logger.Error("Failed to remove orphaned file", "path", fullPath, "error", err)
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove orphan %s: %w", fullPath, err))
 			continue
 		}

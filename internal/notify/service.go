@@ -199,10 +199,9 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 	}
 }
 
-// finishAlertSend applies the delivery outcome for an alert key. Success
-// starts the cooldown; failure leaves the state
-// untouched so the next occurrence retries immediately. A recovery queued
-// while the alert was in flight is sent only when the alert was delivered.
+// finishAlertSend starts the cooldown on success. A failed send leaves the
+// next eligible occurrence free to retry. A queued recovery goes out only
+// if an alert for the incident was delivered.
 func (s *Service) finishAlertSend(key string, sentAt time.Time, sendErr error) {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
