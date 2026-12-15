@@ -107,7 +107,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsImported(t *
 			(3, 1, 3, 'a.wav', '', 'o.wav', 0, FALSE, 0),
 			(4, 1, 4, 'a.wav', '', '', 6, TRUE, 0)`)
 	path := func(voiceID int64, slot string) string {
-		return filepath.Join(cfg.Audio.ProcessedPath, fmt.Sprintf(stationVoiceFile, 1, voiceID, slot))
+		return filepath.Join(cfg.Audio.ProcessedPath, fmt.Sprintf("station_1_voice_%d_%s.wav", voiceID, slot))
 	}
 	writeWAV(t, path(1, "jingle"), 10)
 	writeWAV(t, path(1, "intro"), 3)

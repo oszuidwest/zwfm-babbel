@@ -14,14 +14,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
 
-// stationVoiceSlots are the old station-voice recordings, in the order of
-// their columns. Each becomes the asset of its slot.
-var stationVoiceSlots = []string{"jingle", "intro", "outro"}
-
-// stationVoiceFile names a station-voice recording in the processed
-// directory by station, voice and slot.
-const stationVoiceFile = "station_%d_voice_%d_%s.wav"
-
 // recording is a jingle, intro or outro that a station-voice has configured
 // in its old columns.
 type recording struct {
@@ -49,13 +41,6 @@ func importStationVoiceAudio(ctx context.Context, conn *sql.Conn, cfg *config.Co
 	}
 	problems := 0
 	for _, rec := range recordings {
-		imported, err := hasAsset(ctx, conn, rec)
-		if err != nil {
-			return false, err
-		}
-		if imported {
-			continue
-		}
 		asset, err := linkRecording(cfg, rec)
 		if err != nil {
 			problems++
@@ -73,12 +58,20 @@ func importStationVoiceAudio(ctx context.Context, conn *sql.Conn, cfg *config.Co
 	return problems == 0, nil
 }
 
-// stationVoiceRecordings returns every recording the old columns configure.
+// stationVoiceRecordings returns configured recordings whose slot still has no asset.
 func stationVoiceRecordings(ctx context.Context, conn *sql.Conn, cfg *config.Config) ([]recording, error) {
 	rows, err := conn.QueryContext(ctx, `SELECT sv.id, sv.station_id, sv.voice_id, s.name, v.name,
-		sv.audio_file, sv.intro_file, sv.outro_file, COALESCE(sv.mix_point, 0), sv.bed_loop <> 0, sv.bed_fade_out
-		FROM station_voices sv JOIN stations s ON s.id = sv.station_id JOIN voices v ON v.id = sv.voice_id
-		ORDER BY sv.id`)
+		r.slot, COALESCE(sv.mix_point, 0), sv.bed_loop <> 0, sv.bed_fade_out
+		FROM (
+			SELECT id, 'jingle' AS slot FROM station_voices WHERE audio_file <> ''
+			UNION ALL SELECT id, 'intro' FROM station_voices WHERE intro_file <> ''
+			UNION ALL SELECT id, 'outro' FROM station_voices WHERE outro_file <> ''
+		) r
+		JOIN station_voices sv ON sv.id = r.id
+		JOIN stations s ON s.id = sv.station_id
+		JOIN voices v ON v.id = sv.voice_id
+		WHERE NOT EXISTS (SELECT 1 FROM station_voice_assets a WHERE a.station_voice_id = r.id AND a.slot = r.slot)
+		ORDER BY sv.id, FIELD(r.slot, 'jingle', 'intro', 'outro')`)
 	if err != nil {
 		return nil, fmt.Errorf("read station-voice recordings: %w", err)
 	}
@@ -87,34 +80,17 @@ func stationVoiceRecordings(ctx context.Context, conn *sql.Conn, cfg *config.Con
 	for rows.Next() {
 		var rec recording
 		var stationID, voiceID int64
-		var files [3]string // by stationVoiceSlots
 		if err := rows.Scan(&rec.stationVoiceID, &stationID, &voiceID, &rec.station, &rec.voice,
-			&files[0], &files[1], &files[2], &rec.mixPoint, &rec.bedLoop, &rec.fadeOut); err != nil {
+			&rec.slot, &rec.mixPoint, &rec.bedLoop, &rec.fadeOut); err != nil {
 			return nil, fmt.Errorf("read station-voice recordings: %w", err)
 		}
-		for i, slot := range stationVoiceSlots {
-			if files[i] != "" {
-				rec.slot = slot
-				rec.path = filepath.Join(cfg.Audio.ProcessedPath, fmt.Sprintf(stationVoiceFile, stationID, voiceID, slot))
-				recordings = append(recordings, rec)
-			}
-		}
+		rec.path = filepath.Join(cfg.Audio.ProcessedPath, fmt.Sprintf("station_%d_voice_%d_%s.wav", stationID, voiceID, rec.slot))
+		recordings = append(recordings, rec)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read station-voice recordings: %w", err)
 	}
 	return recordings, nil
-}
-
-// hasAsset reports whether rec's slot has an asset.
-func hasAsset(ctx context.Context, conn *sql.Conn, rec recording) (bool, error) {
-	var n int
-	err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM station_voice_assets WHERE station_voice_id = ? AND slot = ?",
-		rec.stationVoiceID, rec.slot).Scan(&n)
-	if err != nil {
-		return false, fmt.Errorf("read the %s asset of station-voice %d: %w", rec.slot, rec.stationVoiceID, err)
-	}
-	return n > 0, nil
 }
 
 func insertAsset(ctx context.Context, conn *sql.Conn, rec recording, a *models.Asset) error {

@@ -24,14 +24,13 @@ import (
 )
 
 type formatFixture struct {
-	db           *gorm.DB
-	cfg          *config.Config
-	ffmpeg       string
-	station      models.Station
-	stationVoice models.StationVoice
-	stations     *repository.StationRepository
-	service      *BulletinService
-	alerts       *capturingAlerter
+	db                        *gorm.DB
+	cfg                       *config.Config
+	ffmpeg                    string
+	stationID, stationVoiceID int64
+	stations                  *repository.StationRepository
+	service                   *BulletinService
+	alerts                    *capturingAlerter
 }
 
 // newFormatFixture creates a station without a format, one station-voice and
@@ -43,19 +42,14 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 	cfg := &config.Config{Audio: config.AudioConfig{
 		FFmpegPath: ffmpegPath, FFprobePath: ffprobePath, ProcessedPath: t.TempDir(), OutputPath: t.TempDir(),
 	}}
-	station := createTestStation(t, db)
-	voice := createNamedVoice(t, db, t.Name())
-	stationVoice := models.StationVoice{StationID: station.ID, VoiceID: voice.ID}
-	if err := db.Create(&stationVoice).Error; err != nil {
-		t.Fatal(err)
-	}
+	stationVoice := createStationVoiceFixture(t, db)
 	t.Cleanup(func() {
-		if err := db.Unscoped().Where("voice_id = ?", voice.ID).Delete(&models.Story{}).Error; err != nil {
+		if err := db.Unscoped().Where("voice_id = ?", stationVoice.VoiceID).Delete(&models.Story{}).Error; err != nil {
 			t.Errorf("delete stories: %v", err)
 		}
 	})
 	for i := range stories {
-		story := models.Story{Title: fmt.Sprintf("%s %d", t.Name(), i), Text: "Test", VoiceID: &voice.ID,
+		story := models.Story{Title: fmt.Sprintf("%s %d", t.Name(), i), Text: "Test", VoiceID: &stationVoice.VoiceID,
 			AudioFile: "story.wav", Status: models.StoryStatusActive, Weekdays: 127,
 			StartDate: models.Date(time.Now().AddDate(0, 0, -1)), EndDate: models.Date(time.Now().AddDate(0, 0, 1))}
 		if err := db.Create(&story).Error; err != nil {
@@ -69,14 +63,14 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 		}
 	}
 	t.Cleanup(func() {
-		if err := db.Where("station_id = ?", station.ID).Delete(&models.Bulletin{}).Error; err != nil {
+		if err := db.Where("station_id = ?", stationVoice.StationID).Delete(&models.Bulletin{}).Error; err != nil {
 			t.Errorf("delete bulletins: %v", err)
 		}
 	})
 
 	stations := repository.NewStationRepository(db)
 	alerts := &capturingAlerter{}
-	return &formatFixture{db: db, cfg: cfg, ffmpeg: ffmpegPath, station: station, stationVoice: stationVoice, stations: stations,
+	return &formatFixture{db: db, cfg: cfg, ffmpeg: ffmpegPath, stationID: stationVoice.StationID, stationVoiceID: stationVoice.ID, stations: stations,
 		alerts: alerts, service: NewBulletinService(BulletinServiceDeps{
 			TxManager: repository.NewTxManager(db), BulletinRepo: repository.NewBulletinRepository(db), StationRepo: stations,
 			StoryRepo: repository.NewStoryRepository(db), AssetRepo: repository.NewAssetRepository(db), AudioSvc: audio.NewService(cfg),
@@ -91,7 +85,7 @@ func (f *formatFixture) setStoryBlocks(t *testing.T, n int) {
 	for i := range n {
 		format.Elements = append(format.Elements, models.FormatElement{ID: fmt.Sprintf("s%d", i+1), Type: models.ElementStory})
 	}
-	if err := f.stations.SetFormat(t.Context(), f.station.ID, format); err != nil {
+	if err := f.stations.SetFormat(t.Context(), f.stationID, format); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -99,7 +93,7 @@ func (f *formatFixture) setStoryBlocks(t *testing.T, n int) {
 func (f *formatFixture) bulletinCount(t *testing.T) int64 {
 	t.Helper()
 	var n int64
-	if err := f.db.Model(&models.Bulletin{}).Where("station_id = ?", f.station.ID).Count(&n).Error; err != nil {
+	if err := f.db.Model(&models.Bulletin{}).Where("station_id = ?", f.stationID).Count(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -126,7 +120,7 @@ func (f *formatFixture) alertKeys() []string {
 // resolves both alerts.
 func TestBulletinService_FormatAndShortage(t *testing.T) {
 	f := newFormatFixture(t, 2)
-	id := f.station.ID
+	id := f.stationID
 	formatKey, shortageKey := fmt.Sprintf("bulletin_format:%d", id), fmt.Sprintf("bulletin_shortage:%d", id)
 
 	_, err := f.service.Create(t.Context(), id)
@@ -163,9 +157,9 @@ func TestBulletinService_FormatAndShortage(t *testing.T) {
 func TestBulletinService_ZeroPlayableStories(t *testing.T) {
 	f := newFormatFixture(t, 0)
 	f.setStoryBlocks(t, 3)
-	_, err := f.service.Create(t.Context(), f.station.ID)
+	_, err := f.service.Create(t.Context(), f.stationID)
 	assertShortage(t, err, apperrors.CodeBulletinNoStories, "0 playable stories for 3 story blocks")
-	if keys := f.alertKeys(); !slices.Equal(keys, []string{fmt.Sprintf("bulletin_shortage:%d", f.station.ID)}) {
+	if keys := f.alertKeys(); !slices.Equal(keys, []string{fmt.Sprintf("bulletin_shortage:%d", f.stationID)}) {
 		t.Fatalf("alerts = %v, want only the shortage alert", keys)
 	}
 }
@@ -178,7 +172,7 @@ func TestBulletinJobService_ShortageFailsTheJob(t *testing.T) {
 	f.setStoryBlocks(t, 3)
 	repo := repository.NewBulletinJobRepository(f.db)
 	jobs := NewBulletinJobService(repo, f.service, config.BulletinJobConfig{GenerationTimeout: time.Minute})
-	queued, err := jobs.Enqueue(t.Context(), f.station.ID)
+	queued, err := jobs.Enqueue(t.Context(), f.stationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,12 +219,12 @@ func (f *formatFixture) saveAsset(t *testing.T, scope models.AssetScope, owner i
 // bulletin.missing_asset with the bulletin alert.
 func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 	f := newFormatFixture(t, 2)
-	id := f.station.ID
+	id := f.stationID
 	f.saveAsset(t, models.AssetScopeStation, id, models.Asset{Slot: "opener", Kind: models.AssetSound},
 		"sine=frequency=600:duration=2")
-	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoice.ID, models.Asset{Slot: "intro", Kind: models.AssetSpeech},
+	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoiceID, models.Asset{Slot: "intro", Kind: models.AssetSpeech},
 		"sine=frequency=3000:duration=1")
-	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoice.ID,
+	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoiceID,
 		models.Asset{Slot: "jingle", Kind: models.AssetSound, MixPoint: new(1.0)}, "sine=frequency=200:duration=4")
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{
 		{ID: "opener", Type: models.ElementSound, Scope: models.AssetScopeStation, Slot: "opener"},
@@ -275,7 +269,7 @@ func (f *formatFixture) assertConfigConflict(t *testing.T, err error, code, deta
 		t.Fatalf("Create() error = %v, want %s %q", err, code, detail)
 	}
 	last := f.alerts.events[len(f.alerts.events)-1]
-	if last.Key != fmt.Sprintf("bulletin:station:%d", f.station.ID) || last.Details != detail {
+	if last.Key != fmt.Sprintf("bulletin:station:%d", f.stationID) || last.Details != detail {
 		t.Fatalf("last alert = %+v, want the bulletin alert with %q", last, detail)
 	}
 }
@@ -285,7 +279,7 @@ func (f *formatFixture) assertConfigConflict(t *testing.T, err error, code, deta
 // alert.
 func TestBulletinService_ImpossibleTiming(t *testing.T) {
 	f := newFormatFixture(t, 1)
-	id := f.station.ID
+	id := f.stationID
 	f.saveAsset(t, models.AssetScopeStation, id,
 		models.Asset{Slot: "bed", Kind: models.AssetSound, LoopStart: new(4.0), LoopEnd: new(8.0)}, "sine=frequency=200:duration=10")
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}},
