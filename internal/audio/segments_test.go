@@ -31,11 +31,6 @@ func blocks(seconds ...[2]float64) []block {
 	return laid
 }
 
-// oneShot is a bed without a loop that fades from fadeFrom and stops at end seconds.
-func oneShot(fadeFrom, end float64) *bed {
-	return &bed{fadeFrom: frames(fadeFrom), end: frames(end)}
-}
-
 func TestPlanBulletin(t *testing.T) {
 	voiceID := int64(4)
 	jingle := func(loop bool, fadeOut float64) repository.BulletinMix {
@@ -44,6 +39,9 @@ func TestPlanBulletin(t *testing.T) {
 	}
 	// Stories of 1 s and 2 s with 0.5 s pauses after a 2.5 s mix point end at 6 s.
 	stories := blocks([2]float64{2.5, 3.5}, [2]float64{4, 6})
+	// oneShot is a bed without a loop that fades from the end of the stories
+	// and stops at end seconds.
+	oneShot := func(end float64) *bed { return &bed{fadeFrom: frames(6), end: frames(end)} }
 	tests := []struct {
 		name   string
 		jingle repository.BulletinMix
@@ -54,7 +52,7 @@ func TestPlanBulletin(t *testing.T) {
 		name:   "one-shot bed stops with the speech",
 		jingle: jingle(false, 0),
 		files:  map[models.StationVoicePart]float64{models.PartJingle: 10},
-		want:   timeline{blocks: stories, bed: oneShot(6, 6), end: frames(6)},
+		want:   timeline{blocks: stories, bed: oneShot(6), end: frames(6)},
 	}, {
 		name:   "intro and outro with a looped bed fading out",
 		jingle: jingle(true, 4),
@@ -68,17 +66,17 @@ func TestPlanBulletin(t *testing.T) {
 		name:   "fade shortened to the rest of a one-shot bed",
 		jingle: jingle(false, 4),
 		files:  map[models.StationVoicePart]float64{models.PartJingle: 7},
-		want:   timeline{blocks: stories, bed: oneShot(6, 7), end: frames(7)},
+		want:   timeline{blocks: stories, bed: oneShot(7), end: frames(7)},
 	}, {
 		name:   "no fade after a one-shot bed ended",
 		jingle: jingle(false, 4),
 		files:  map[models.StationVoicePart]float64{models.PartJingle: 5},
-		want:   timeline{blocks: stories, bed: oneShot(6, 5), end: frames(6)},
+		want:   timeline{blocks: stories, bed: oneShot(5), end: frames(6)},
 	}, {
 		name:   "no loop without audio after the mix point",
 		jingle: jingle(true, 0),
 		files:  map[models.StationVoicePart]float64{models.PartJingle: 2},
-		want:   timeline{blocks: stories, bed: oneShot(6, 2), end: frames(6)},
+		want:   timeline{blocks: stories, bed: oneShot(2), end: frames(6)},
 	}, {
 		// The speech keeps its mix point without the jingle.
 		name:   "missing station-voice files",
