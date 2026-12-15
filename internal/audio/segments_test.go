@@ -76,7 +76,7 @@ func TestBuildBulletinMix(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			processedPath := t.TempDir()
-			service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}}, &alertRecorder{})
+			service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}})
 			for name, seconds := range tt.files {
 				writeAudioStub(t, filepath.Join(processedPath, name), seconds)
 			}
@@ -101,27 +101,18 @@ func TestBuildBulletinMix(t *testing.T) {
 
 func TestStationVoiceFilesDropUnreadableSegments(t *testing.T) {
 	processedPath := t.TempDir()
-	alerts := &alertRecorder{}
-	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}}, alerts)
+	service := NewService(&config.Config{Audio: config.AudioConfig{ProcessedPath: processedPath}})
 	voiceID := int64(4)
 	introPath := utils.StationVoicePath(service.config, 3, voiceID, models.PartIntro)
 	writeAudioStub(t, introPath, 1)
 	writeAudioStub(t, utils.StationVoicePath(service.config, 3, voiceID, models.PartJingle), 1)
 
-	// Each flag selects only its own segment, and an unset one resolves its alert.
-	if _, intro, outro := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &voiceID, JingleFile: "jingle.wav", OutroFile: "outro.wav"}); intro != "" || outro != "" {
+	// Each flag selects only its own segment.
+	if _, intro, outro := service.stationVoiceFiles(3, repository.BulletinMix{VoiceID: &voiceID, JingleFile: "jingle.wav", OutroFile: "outro.wav"}); intro != "" || outro != "" {
 		t.Fatalf("intro, outro = %q, %q; want the unset intro and the missing outro dropped", intro, outro)
 	}
-	if _, intro, _ := service.stationVoiceFiles(t.Context(), 3, repository.BulletinMix{VoiceID: &voiceID, JingleFile: "jingle.wav", IntroFile: "intro.wav"}); intro != introPath {
+	if _, intro, _ := service.stationVoiceFiles(3, repository.BulletinMix{VoiceID: &voiceID, JingleFile: "jingle.wav", IntroFile: "intro.wav"}); intro != introPath {
 		t.Fatalf("intro = %q, want the readable intro", intro)
-	}
-	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-outro:station:3" {
-		t.Fatalf("events = %+v, want one missing-outro alert", alerts.events)
-	}
-	want := []string{"bulletin:missing-jingle:station:3", "bulletin:missing-intro:station:3",
-		"bulletin:missing-jingle:station:3", "bulletin:missing-intro:station:3", "bulletin:missing-outro:station:3"}
-	if !slices.Equal(alerts.resolved, want) {
-		t.Fatalf("resolved = %v, want %v", alerts.resolved, want)
 	}
 }
 

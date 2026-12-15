@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,37 +31,45 @@ func TestAutomationQueryFailuresUseSharedErrorHandling(t *testing.T) {
 		for _, cause := range []error{context.Canceled, errors.New("driver connection lost"), fmt.Errorf("query exceeded deadline: %w", context.DeadlineExceeded)} {
 			t.Run(path+"/"+cause.Error(), func(t *testing.T) {
 				logs := testutil.CaptureLogs(t, slog.LevelDebug)
-				alerts := &automationAlertRecorder{}
 				db := failingAutomationQueryDB(t, cause)
-				h := NewAutomationHandler(services.NewBulletinService(services.BulletinServiceDeps{BulletinRepo: repository.NewBulletinRepository(db)}),
-					services.NewStationService(repository.NewStationRepository(db)), &config.Config{Automation: config.AutomationConfig{Key: "expected"}}, alerts)
+				alerts := &automationAlertRecorder{}
+				h := NewAutomationHandler(services.NewBulletinService(services.BulletinServiceDeps{BulletinRepo: repository.NewBulletinRepository(db), Alerts: alerts}),
+					services.NewStationService(repository.NewStationRepository(db)), &config.Config{Automation: config.AutomationConfig{Key: "expected"}})
 				c, rec := newProblemContext(t)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				wantStatus, wantLevel, wantAlerts := http.StatusInternalServerError, "ERROR", 1
+				wantStatus, wantLevel := http.StatusInternalServerError, "ERROR"
 				if errors.Is(cause, context.Canceled) {
 					cancel()
-					wantStatus, wantLevel, wantAlerts = utils.StatusClientClosedRequest, "DEBUG", 0
+					wantStatus, wantLevel = utils.StatusClientClosedRequest, "DEBUG"
 				} else if errors.Is(cause, context.DeadlineExceeded) {
 					wantStatus = http.StatusGatewayTimeout
 				}
 				c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/public/stations/7/bulletin.wav?key=expected&max_age=60", nil)
 				c.Params = gin.Params{{Key: "id", Value: "7"}}
-				c.Set(alertContextKey, alerts)
 				if path == "station" {
 					h.GetPublicBulletin(c)
 				} else {
 					h.lookupFreshBulletin(c, ctx, 7, time.Minute)
 				}
-				if rec.Code != wantStatus || len(alerts.events) != wantAlerts {
-					t.Fatalf("status = %d, alerts = %+v", rec.Code, alerts.events)
+				if rec.Code != wantStatus {
+					t.Fatalf("status = %d, want %d", rec.Code, wantStatus)
 				}
 				var record map[string]any
 				if err := json.Unmarshal(logs.Bytes(), &record); err != nil || record["level"] != wantLevel {
 					t.Fatalf("logs = %s; want one %s record", logs, wantLevel)
 				}
-				if wantAlerts > 0 && (record["cause"] != cause.Error() || !strings.Contains(alerts.events[0].Details, cause.Error()) || !alerts.events[0].RequiresThreshold) {
-					t.Fatalf("record = %v, alerts = %+v; want original cause and thresholded database alert", record, alerts.events)
+				if wantLevel == "ERROR" && record["cause"] != cause.Error() {
+					t.Fatalf("record = %v; want the original cause", record)
+				}
+				// Only a known station gets an alert: the cache lookup runs after
+				// the station check, a failed station check names no station.
+				wantKeys := []string{}
+				if wantLevel == "ERROR" && path == "cache" {
+					wantKeys = []string{"bulletin:station:7"}
+				}
+				if !slices.Equal(alerts.keys(), wantKeys) {
+					t.Fatalf("alerts = %+v; want keys %q", alerts.events, wantKeys)
 				}
 			})
 		}
@@ -79,9 +88,7 @@ func failingAutomationQueryDB(t *testing.T, cause error) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.Callback().Query().Before("gorm:query").Register("test:fail-query", func(tx *gorm.DB) { _ = tx.AddError(cause) }); err != nil {
-		t.Fatal(err)
-	}
+	_ = db.AddError(cause)
 	return db
 }
 
@@ -95,15 +102,13 @@ func TestAutomationCanceledLockWaitIsNotServerFailure(t *testing.T) {
 	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	h := NewAutomationHandler(svc, nil, &config.Config{Automation: config.AutomationConfig{GenerationTimeout: time.Minute}}, nil)
+	h := NewAutomationHandler(svc, nil, &config.Config{Automation: config.AutomationConfig{GenerationTimeout: time.Minute}})
 	c, rec := newProblemContext(t)
 	c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/public/stations/7/bulletin.wav", nil)
-	alerts := &automationAlertRecorder{}
-	c.Set(alertContextKey, alerts)
 	h.getOrGenerateBulletin(c, &bulletinRequest{stationID: 7}, 0)
 	var record map[string]any
-	if rec.Code != utils.StatusClientClosedRequest || len(alerts.events) != 0 || json.Unmarshal(logs.Bytes(), &record) != nil || record["level"] != "DEBUG" {
-		t.Fatalf("status = %d, alerts = %+v, logs = %s", rec.Code, alerts.events, logs)
+	if rec.Code != utils.StatusClientClosedRequest || json.Unmarshal(logs.Bytes(), &record) != nil || record["level"] != "DEBUG" {
+		t.Fatalf("status = %d, logs = %s", rec.Code, logs)
 	}
 }
 
@@ -111,7 +116,6 @@ func TestHandleServiceError_TimeoutLogsCauseAndRoute(t *testing.T) {
 	for _, database := range []bool{false, true} {
 		t.Run(fmt.Sprint(database), func(t *testing.T) {
 			logs := testutil.CaptureLogs(t, slog.LevelDebug)
-			alerts := &automationAlertRecorder{}
 			cause := fmt.Errorf("driver read stalled: %w", context.DeadlineExceeded)
 			err := cause
 			resource := "Operation"
@@ -120,7 +124,6 @@ func TestHandleServiceError_TimeoutLogsCauseAndRoute(t *testing.T) {
 				resource = "Bulletin"
 			}
 			router := gin.New()
-			router.Use(NotificationMiddleware(alerts))
 			router.GET("/bulletins/:id", func(c *gin.Context) { handleServiceError(c, err, resource) })
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bulletins/7?key=secret", nil))
@@ -129,11 +132,6 @@ func TestHandleServiceError_TimeoutLogsCauseAndRoute(t *testing.T) {
 				record["resource"] != resource || record["error_type"] != "timeout" || record["route"] != "GET /bulletins/:id" ||
 				!strings.Contains(fmt.Sprint(record["cause"]), "deadline exceeded") {
 				t.Fatalf("status = %d, logs = %s", rec.Code, logs)
-			}
-			if database && (len(alerts.events) != 1 || !strings.Contains(alerts.events[0].Details, cause.Error())) {
-				t.Fatalf("alerts = %+v; want database cause", alerts.events)
-			} else if !database && len(alerts.events) != 0 {
-				t.Fatalf("non-database timeout alerts = %+v", alerts.events)
 			}
 		})
 	}

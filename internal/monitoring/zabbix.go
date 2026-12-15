@@ -23,10 +23,9 @@ const (
 
 // Station is one station's state in the snapshot.
 type Station struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Eligible   int    `json:"eligible"`
-	QueuedJobs int    `json:"queued_jobs"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Eligible int    `json:"eligible"`
 	// LastBulletinAge is in seconds, or -1 when the station has none.
 	LastBulletinAge int64 `json:"last_bulletin_age"`
 }

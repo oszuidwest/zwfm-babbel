@@ -13,7 +13,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/audio"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -32,7 +31,6 @@ type StationVoiceServiceDeps struct {
 	VoiceRepo        *repository.VoiceRepository
 	AudioSvc         *audio.Service
 	Config           *config.Config
-	Alerts           notify.Alerter
 }
 
 type stationVoiceRepository interface {
@@ -55,7 +53,6 @@ type StationVoiceService struct {
 	voiceRepo        *repository.VoiceRepository
 	audioSvc         *audio.Service
 	config           *config.Config
-	alerts           notify.Alerter
 }
 
 // NewStationVoiceService returns a station-voice service wired to deps.
@@ -67,7 +64,6 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 		voiceRepo:        deps.VoiceRepo,
 		audioSvc:         deps.AudioSvc,
 		config:           deps.Config,
-		alerts:           notify.OrDiscard(deps.Alerts),
 	}
 }
 
@@ -276,7 +272,6 @@ func (s *StationVoiceService) publish(ctx context.Context, stationVoice *models.
 	convertedPath string, duration *float64,
 ) error {
 	outputPath := utils.StationVoicePath(s.config, stationVoice.StationID, stationVoice.VoiceID, part)
-	alertKey := fmt.Sprintf("stationvoice:unrecorded-%s:%d", part.Route(), stationVoice.ID)
 	// Check the pair and rename under the row lock, so a concurrent Update
 	// cannot move the row and a concurrent Delete cannot remove the row and its
 	// files before the rename. A failed check, update or rename rolls back and
@@ -316,23 +311,12 @@ func (s *StationVoiceService) publish(ctx context.Context, stationVoice *models.
 		}
 		if published {
 			err = fmt.Errorf("station-voice %d %s published to %s but commit failed: %w", stationVoice.ID, part, outputPath, err)
-			// Report the live file now and per station-voice: on a timeout the
-			// handler logs neither this cause nor an alert, and its database
-			// alert is per route and waits for a threshold.
+			// Uploading the part again records it.
 			logger.Error("Station-voice audio is live but its database record may be missing",
 				"part", part, "station_voice_id", stationVoice.ID, "path", outputPath, "error", err)
-			s.alerts.Alert(ctx, notify.Event{
-				Key:     alertKey,
-				Summary: fmt.Sprintf("Station-voice %d %s is live but its database record may be missing", stationVoice.ID, part),
-				Details: err.Error() + fmt.Sprintf("\n\nUpload this station-voice's %s again to record it.", part),
-			})
 		}
 		return apperrors.TranslateRepoErrorWithID("StationVoice", stationVoice.ID, apperrors.OpUpdate, err)
 	}
-	s.alerts.Resolve(ctx, alertKey,
-		fmt.Sprintf("Station-voice %d %s recorded again", stationVoice.ID, part),
-		fmt.Sprintf("A later publication saved the station-voice's %s file.", part))
-
 	logger.Info("Processed audio for station-voice", "part", part, "station_voice_id", stationVoice.ID, "filename", outputPath)
 	return nil
 }

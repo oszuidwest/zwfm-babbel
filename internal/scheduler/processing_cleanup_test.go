@@ -114,15 +114,9 @@ func TestCleanProcessingLeftoversReportsMissingDirectory(t *testing.T) {
 	logs := testutil.CaptureLogs(t, slog.LevelInfo)
 	dir := filepath.Join(t.TempDir(), "missing")
 	service := &BulletinCleanupService{config: &config.Config{Audio: config.AudioConfig{ProcessedPath: dir}}}
-	if err := service.cleanProcessingLeftovers(time.Now()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("cleanProcessingLeftovers = %v, want ErrNotExist", err)
-	}
-	// Unmarshal rejects an empty buffer and a second record. Comparing the
-	// decoded path keeps JSON escaping out of the check.
-	var record map[string]any
-	if err := json.Unmarshal(logs.Bytes(), &record); err != nil ||
-		record["msg"] != "Failed to read processed audio directory" || record["path"] != dir {
-		t.Errorf("logs = %s, want one directory failure record for %s", logs, dir)
+	err := service.cleanProcessingLeftovers(time.Now())
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), dir) || logs.Len() != 0 {
+		t.Errorf("error = %v, logs = %s; want the missing directory reported to the runner", err, logs)
 	}
 }
 
@@ -155,7 +149,7 @@ func TestCleanProcessingLeftoversContinuesAfterRemovalFailure(t *testing.T) {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error = %v, want failure for %s", err, name)
 		}
-		assertProcessingLog(t, records, filepath.Join(dir, name), "Failed to remove audio conversion leftover")
+		assertProcessingLog(t, records, filepath.Join(dir, name))
 	}
 }
 
@@ -244,7 +238,7 @@ func TestCleanProcessingLeftoversReportsStatFailure(t *testing.T) {
 	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), failed) {
 		t.Fatalf("cleanProcessingLeftovers = %v, want stat failure for %s", err, failed)
 	}
-	assertProcessingLog(t, processingLogRecords(t, logs), failed, "Failed to stat audio conversion leftover")
+	assertProcessingLog(t, processingLogRecords(t, logs), failed)
 	if _, err := os.Lstat(kept); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Lstat = %v, want remaining leftover removed", err)
 	}
@@ -260,7 +254,7 @@ func TestBulletinCleanupSweepsProcessingLeftoversBeforeDatabaseQuery(t *testing.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "story_42_123.processing")
 	writeCleanupDir(t, path, time.Now().Add(-25*time.Hour))
-	service := NewBulletinCleanupService(db, &config.Config{Audio: config.AudioConfig{ProcessedPath: dir, TempPath: t.TempDir()}}, nil)
+	service := NewBulletinCleanupService(db, &config.Config{Audio: config.AudioConfig{ProcessedPath: dir, TempPath: t.TempDir()}})
 	if err := service.cleanup(t.Context()); !errors.Is(err, queryErr) {
 		t.Fatalf("cleanup = %v, want database failure", err)
 	}
@@ -278,10 +272,13 @@ func TestBulletinCleanupSweepsProcessingLeftoversBeforeDatabaseQuery(t *testing.
 func TestBulletinCleanupReportsProcessingFailureAfterDatabaseSuccess(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{Audio: config.AudioConfig{ProcessedPath: filepath.Join(dir, "missing"), OutputPath: dir, TempPath: t.TempDir()}}
-	service := NewBulletinCleanupService(offlineDB(t), cfg, nil)
-	err := service.cleanup(t.Context())
-	if pathErr, ok := errors.AsType[*fs.PathError](err); !ok || pathErr.Path != cfg.Audio.ProcessedPath {
-		t.Fatalf("cleanup = %v, want processed audio directory failure", err)
+	service := NewBulletinCleanupService(offlineDB(t), cfg)
+	logs := testutil.CaptureLogs(t, slog.LevelError)
+	service.runner.runOnce(t.Context())
+	var record map[string]any
+	if json.Unmarshal(logs.Bytes(), &record) != nil || record["msg"] != "Scheduler job failed" ||
+		!strings.Contains(fmt.Sprint(record["error"]), cfg.Audio.ProcessedPath) {
+		t.Errorf("logs = %s, want one scheduler error naming the missing directory", logs)
 	}
 }
 

@@ -12,21 +12,12 @@ import (
 
 // A missing processed file is a storage fault: it logs at Error even though
 // the bulletin then fails with no_stories, which only logs at Warn.
-func TestBulletinServiceAlertsForMissingStoryAudio(t *testing.T) {
-	alerts := &capturingAlerter{}
-	service := &BulletinService{
-		config: &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}},
-		alerts: alerts,
-	}
+func TestBulletinServiceLogsMissingStoryAudio(t *testing.T) {
+	service := &BulletinService{config: &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}}}
 	logs := testutil.CaptureLogs(t, slog.LevelInfo)
 
-	stories := []repository.BulletinStoryData{{ID: 42}}
-	got := service.filterStoriesWithMissingAudio(t.Context(), stories, 7)
-	if len(got) != 0 {
+	if got := service.filterStoriesWithMissingAudio([]repository.BulletinStoryData{{ID: 42}}, 7); len(got) != 0 {
 		t.Fatalf("kept stories = %d, want 0", len(got))
-	}
-	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:missing-story-audio:station:7:story:42" {
-		t.Fatalf("events = %+v", alerts.events)
 	}
 	// Unmarshal rejects an empty buffer and a second record.
 	var record map[string]any
@@ -35,19 +26,13 @@ func TestBulletinServiceAlertsForMissingStoryAudio(t *testing.T) {
 	}
 }
 
-func TestBulletinServiceAlertsForMultipleVoicesRegardlessOfFirstStory(t *testing.T) {
-	alerts := &capturingAlerter{}
-	service := &BulletinService{alerts: alerts}
+func TestLogMixedVoicesRegardlessOfFirstStory(t *testing.T) {
+	logs := testutil.CaptureLogs(t, slog.LevelInfo)
 	voiceOne, voiceTwo := int64(11), int64(22)
-	stories := []repository.BulletinStoryData{
-		{ID: 1},
-		{ID: 2, VoiceID: &voiceOne},
-		{ID: 3, VoiceID: &voiceTwo},
-	}
-
-	service.reportVoiceConsistency(t.Context(), 7, stories)
-	if len(alerts.events) != 1 || alerts.events[0].Key != "bulletin:multiple-voices:station:7" {
-		t.Fatalf("events = %+v", alerts.events)
+	logMixedVoices(7, []repository.BulletinStoryData{{ID: 1}, {ID: 2, VoiceID: &voiceOne}, {ID: 3, VoiceID: &voiceTwo}})
+	var record map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &record); err != nil || record["level"] != "WARN" {
+		t.Fatalf("logs = %s, want one WARN record", logs)
 	}
 }
 

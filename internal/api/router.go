@@ -15,7 +15,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
-	"github.com/oszuidwest/zwfm-babbel/internal/scheduler"
 	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/tts"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
@@ -52,7 +51,7 @@ func SetupRouter(
 
 	utils.InitializeValidators()
 
-	r := setupEngine(cfg, deps.authService, alerts)
+	r := setupEngine(cfg, deps.authService)
 	registerPublicRoutes(r, deps)
 	registerAPIRoutes(r, deps)
 	registerHealthRoute(r, db, alerts)
@@ -74,7 +73,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 	ttsSettingsRepo := repository.NewTTSSettingsRepository(db)
 	pronunciationRuleRepo := repository.NewPronunciationRuleRepository(db)
 
-	audioSvc := audio.NewService(cfg, alerts)
+	audioSvc := audio.NewService(cfg)
 	ttsSvc := tts.NewService(&cfg.TTS)
 	ttsSettingsSvc := services.NewTTSSettingsService(ttsSettingsRepo, txManager)
 	pronunciationInjector := services.NewPronunciationInjector(pronunciationRuleRepo)
@@ -93,7 +92,6 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		bulletinJobRepo,
 		bulletinSvc,
 		cfg.BulletinJobs,
-		alerts,
 	)
 	storySvc := services.NewStoryService(services.StoryServiceDeps{
 		StoryRepo:             storyRepo,
@@ -110,7 +108,6 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 	voiceSvc := services.NewVoiceService(voiceRepo)
 	userSvc := services.NewUserService(userRepo, txManager, passwordPolicy)
 	stationVoiceSvc := services.NewStationVoiceService(services.StationVoiceServiceDeps{
-		Alerts:           alerts,
 		TxManager:        txManager,
 		StationVoiceRepo: stationVoiceRepo,
 		StationRepo:      stationRepo,
@@ -133,9 +130,9 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		PronunciationRulesSvc: pronunciationRulesSvc,
 		TTSEnabled:            ttsSvc != nil,
 	})
-	automationHandler := handlers.NewAutomationHandler(bulletinSvc, stationSvc, cfg, alerts)
+	automationHandler := handlers.NewAutomationHandler(bulletinSvc, stationSvc, cfg)
 
-	authService, err := auth.NewService(buildAuthConfig(cfg), db, alerts)
+	authService, err := auth.NewService(buildAuthConfig(cfg), db)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create auth service: %w", err)
 	}
@@ -190,14 +187,13 @@ func buildAuthConfig(cfg *config.Config) *auth.Config {
 	}
 }
 
-func setupEngine(cfg *config.Config, authService *auth.Service, alerts *notify.Service) *gin.Engine {
+func setupEngine(cfg *config.Config, authService *auth.Service) *gin.Engine {
 	r := gin.New()
 	// Query strings may contain automation API keys.
 	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{
 		SkipQueryString: true,
 	}))
 	r.Use(gin.Recovery())
-	r.Use(handlers.NotificationMiddleware(alerts))
 	r.Use(authService.SessionMiddleware())
 	// CORS may abort preflight requests, so set security headers first.
 	r.Use(securityHeaders(cfg))
@@ -383,11 +379,17 @@ func registerPronunciationRulesRoutes(protected *gin.RouterGroup, deps *routerDe
 	)
 }
 
-func registerHealthRoute(r *gin.Engine, db *gorm.DB, alerts notify.Alerter) {
+// registerHealthRoute serves a database ping and the number of active alerts.
+// Only the periodic health service counts a failed ping as an alert.
+func registerHealthRoute(r *gin.Engine, db *gorm.DB, alerts *notify.Service) {
 	r.GET("/health", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 		defer cancel()
-		if err := scheduler.CheckDatabase(ctx, db, alerts); err != nil {
+		sqlDB, err := db.DB()
+		if err == nil {
+			err = sqlDB.PingContext(ctx)
+		}
+		if err != nil {
 			utils.ProblemExtended(
 				c,
 				http.StatusServiceUnavailable,
@@ -400,6 +402,7 @@ func registerHealthRoute(r *gin.Engine, db *gorm.DB, alerts notify.Alerter) {
 		utils.Success(c, handlers.HealthResponse{
 			Status:  "ok",
 			Service: "babbel-api",
+			Alerts:  len(alerts.ActiveAlerts()),
 		})
 	})
 }

@@ -19,8 +19,7 @@ func (s *Service) ActiveAlerts() []ActiveAlert {
 	defer s.stateMu.Unlock()
 	alerts := make([]ActiveAlert, 0, len(s.states))
 	for key, state := range s.states {
-		// A recovery waiting on the in-flight alert e-mail already ended it.
-		if state.summary != "" && state.queuedResolve == nil {
+		if state.summary != "" {
 			alerts = append(alerts, ActiveAlert{Key: key, Summary: state.summary})
 		}
 	}

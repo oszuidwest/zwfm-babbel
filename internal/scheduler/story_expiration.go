@@ -3,11 +3,11 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
 
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
@@ -20,12 +20,11 @@ type StoryExpirationService struct {
 
 // NewStoryExpirationService returns a stopped expiration service.
 // Call [StoryExpirationService.Start] to begin hourly checks.
-func NewStoryExpirationService(db *gorm.DB, alerts notify.Alerter) *StoryExpirationService {
-	alerts = notify.OrDiscard(alerts)
+func NewStoryExpirationService(db *gorm.DB) *StoryExpirationService {
 	s := &StoryExpirationService{
 		repo: repository.NewStoryRepository(db),
 	}
-	s.runner = newRunner("story expiration service", time.Hour, 30*time.Second, s.expireStories, alerts)
+	s.runner = newRunner("story expiration service", time.Hour, 30*time.Second, s.expireStories)
 	return s
 }
 
@@ -43,14 +42,13 @@ func (s *StoryExpirationService) Stop() {
 
 // expireStories marks active stories past end_date as expired.
 // Draft stories are not activated automatically because publication remains an
-// editorial decision. The runner turns a returned error into an alert.
+// editorial decision. The runner logs a returned error.
 func (s *StoryExpirationService) expireStories(ctx context.Context) error {
 	logger.Info("Running story expiration check...")
 
 	count, err := s.repo.ExpireStoriesPastEndDate(ctx)
 	if err != nil {
-		logger.Error("Failed to expire stories", "error", err)
-		return err
+		return fmt.Errorf("expire stories: %w", err)
 	}
 
 	if count > 0 {

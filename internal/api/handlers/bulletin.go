@@ -140,13 +140,19 @@ func (h *Handlers) requireStation(c *gin.Context, stationID int64) bool {
 	return true
 }
 
-var errUnverifiedDelivery = errors.New("audio delivery could not be verified")
+var (
+	errUnverifiedDelivery = errors.New("audio delivery could not be verified")
+	// errAudioRead marks a delivery that broke on reading the file, not on
+	// writing to the client.
+	errAudioRead = errors.New("audio file read failed")
+)
 
 // serveAudioFile serves a download with range and conditional request support.
 // It handles the response and returns file access or delivery errors, including
 // errUnverifiedDelivery when the writer does not support flushing or a partial
-// response carried no audio.
-func serveAudioFile(c *gin.Context, file *os.File, info os.FileInfo, filename string, bulletinID int64, cached bool) error {
+// response carried no audio. A failed read or seek of the file wins over any
+// other outcome and is returned as errAudioRead.
+func serveAudioFile(c *gin.Context, file *os.File, info os.FileInfo, filename string, bulletinID int64, cached bool) (err error) {
 	w := newRangeProblemWriter(c, info.Size())
 	c.Header("Content-Description", "File Transfer")
 	c.Header("Content-Transfer-Encoding", "binary")
@@ -155,6 +161,11 @@ func serveAudioFile(c *gin.Context, file *os.File, info os.FileInfo, filename st
 	c.Header("X-Bulletin-Id", strconv.FormatInt(bulletinID, 10))
 	c.Header("X-Bulletin-Cached", strconv.FormatBool(cached))
 	reader := &audioReadTracker{source: file, size: info.Size()}
+	defer func() {
+		if readErr := reader.failure(); readErr != nil {
+			err = fmt.Errorf("%w: %w", errAudioRead, readErr)
+		}
+	}()
 	http.ServeContent(w, c.Request, filename, info.ModTime(), reader)
 	if w.Status() == http.StatusRequestedRangeNotSatisfiable {
 		return nil
@@ -171,13 +182,9 @@ func serveAudioFile(c *gin.Context, file *os.File, info os.FileInfo, filename st
 	} else if flushErr != nil {
 		return flushErr
 	}
-	// Detect incomplete deliveries hidden by ServeContent, naming the storage
-	// failure when a read caused them.
+	// Detect incomplete deliveries hidden by ServeContent.
 	if c.Request.Method != http.MethodHead {
 		if length, err := strconv.ParseInt(c.Writer.Header().Get("Content-Length"), 10, 64); err == nil && int64(c.Writer.Size()) != length {
-			if err := reader.failure(); err != nil {
-				return err
-			}
 			return io.ErrUnexpectedEOF
 		}
 		if w.Status() == http.StatusPartialContent && !reader.readAudio() {

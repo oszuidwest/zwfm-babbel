@@ -1,0 +1,53 @@
+package notify
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"time"
+
+	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
+)
+
+// maxLogBytes is the size at which the alert log moves to a .1 file, which
+// replaces the previous one.
+const maxLogBytes = 10 << 20
+
+// logRecord is one line of the alert log.
+type logRecord struct {
+	Time    time.Time `json:"ts"`
+	Type    string    `json:"type"` // "alert" or "resolved"
+	Key     string    `json:"key"`
+	Summary string    `json:"summary"`
+}
+
+// record writes a transition of an alert to the process log and the alert
+// log. Callers hold stateMu, so the lines keep the transition order.
+func (s *Service) record(at time.Time, kind, key, summary string) {
+	if kind == "alert" {
+		logger.Error("Alert", "key", key, "summary", summary)
+	} else {
+		logger.Info("Alert resolved", "key", key, "summary", summary)
+	}
+	if s.logPath == "" {
+		return
+	}
+	line, _ := json.Marshal(logRecord{Time: at.UTC(), Type: kind, Key: key, Summary: summary}) // Strings only.
+	if err := appendLine(s.logPath, append(line, '\n')); err != nil {
+		logger.Warn("Alert log not written", "path", s.logPath, "error", err)
+	}
+}
+
+func appendLine(path string, line []byte) error {
+	if info, err := os.Stat(path); err == nil && info.Size()+int64(len(line)) > maxLogBytes {
+		if err := os.Rename(path, path+".1"); err != nil {
+			return err
+		}
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640) //nolint:gosec // The path is a code constant.
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(line)
+	return errors.Join(err, f.Close())
+}

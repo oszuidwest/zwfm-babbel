@@ -9,7 +9,7 @@ import (
 )
 
 // Stations returns a reader of every station with its eligible stories for
-// now, queued jobs and the age of its latest bulletin.
+// now and the age of its latest bulletin.
 func Stations(db *gorm.DB) func(ctx context.Context) ([]Station, error) {
 	repo := repository.NewStationRepository(db)
 	return func(ctx context.Context) ([]Station, error) {
@@ -25,7 +25,7 @@ func Stations(db *gorm.DB) func(ctx context.Context) ([]Station, error) {
 			if s.LastBulletinAt != nil {
 				age = max(0, int64(now.Sub(*s.LastBulletinAt).Seconds()))
 			}
-			stations = append(stations, Station{ID: s.ID, Name: s.Name, Eligible: s.Eligible, QueuedJobs: s.QueuedJobs, LastBulletinAge: age})
+			stations = append(stations, Station{ID: s.ID, Name: s.Name, Eligible: s.Eligible, LastBulletinAge: age})
 		}
 		return stations, nil
 	}

@@ -12,13 +12,12 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	gorillasessions "github.com/gorilla/sessions"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 )
 
 // Both requests load the same old session before either consumes its state.
 func TestFinishOAuthFlow_ConcurrentCallbacksConsumeStateOnce(t *testing.T) {
 	cfg := &Config{Session: SessionConfig{CookieName: "oauth-state-test", CookiePath: "/", MaxAge: 3600}}
-	s := &Service{config: cfg, store: newSessionStore(cfg.Session), alerts: notify.Discard}
+	s := &Service{config: cfg, store: newSessionStore(cfg.Session)}
 	s.store = &lockedStateStore{Store: s.store, service: s, t: t}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	var requests sync.WaitGroup
@@ -86,7 +85,7 @@ func TestFinishOAuthFlow_ConcurrentCallbacksConsumeStateOnce(t *testing.T) {
 func TestFinishOAuthFlow_StateSaveFailureStopsExchange(t *testing.T) {
 	cause := errors.New("session backend unavailable")
 	store := &failedStateStore{err: cause}
-	s := &Service{config: &Config{Session: SessionConfig{CookieName: "session"}}, store: store, alerts: notify.Discard}
+	s := &Service{config: &Config{Session: SessionConfig{CookieName: "session"}}, store: store}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/callback?state=state&code=code", nil)
 	err := s.FinishOAuthFlow(c)
@@ -130,7 +129,7 @@ func (s *lockedStateStore) Save(r *http.Request, w http.ResponseWriter, session 
 
 func TestFinishOAuthFlow_InvalidCookieRejectsLogin(t *testing.T) {
 	cfg := &Config{Session: SessionConfig{CookieName: "session"}}
-	s := &Service{config: cfg, store: newSessionStore(cfg.Session), alerts: notify.Discard}
+	s := &Service{config: cfg, store: newSessionStore(cfg.Session)}
 	var err error
 	router := gin.New()
 	router.GET("/callback", s.SessionMiddleware(), func(c *gin.Context) { err = s.FinishOAuthFlow(c) })
@@ -146,7 +145,7 @@ func TestFinishOAuthFlow_InvalidCookieRejectsLogin(t *testing.T) {
 // OAuth state, and the response carries one working cookie.
 func TestCreateSessionReplacesSession(t *testing.T) {
 	cfg := &Config{Session: SessionConfig{CookieName: "session", MaxAge: 3600}}
-	s := &Service{config: cfg, store: newSessionStore(cfg.Session), alerts: notify.Discard}
+	s := &Service{config: cfg, store: newSessionStore(cfg.Session)}
 	router := gin.New()
 	router.Use(s.SessionMiddleware())
 	router.GET("/start", func(c *gin.Context) {
@@ -196,7 +195,7 @@ func TestCreateSessionReplacesSession(t *testing.T) {
 // which would then remove it.
 func TestCreateSessionWaitsForStateLock(t *testing.T) {
 	cfg := &Config{Session: SessionConfig{CookieName: "session"}}
-	s := &Service{config: cfg, store: newSessionStore(cfg.Session), alerts: notify.Discard}
+	s := &Service{config: cfg, store: newSessionStore(cfg.Session)}
 	router := gin.New()
 	router.Use(s.SessionMiddleware())
 	router.GET("/login", func(c *gin.Context) { _ = s.CreateSession(c, 1, "") })
@@ -233,7 +232,7 @@ func TestClearSessionUserReloadsStoredSession(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := &Config{Session: SessionConfig{CookieName: "session", MaxAge: 3600}}
-			s := &Service{config: cfg, store: newSessionStore(cfg.Session), alerts: notify.Discard}
+			s := &Service{config: cfg, store: newSessionStore(cfg.Session)}
 			router := gin.New()
 			router.Use(s.SessionMiddleware())
 			router.GET("/start", func(c *gin.Context) {

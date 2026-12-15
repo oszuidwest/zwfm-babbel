@@ -151,60 +151,6 @@ func TestHandleServiceError_UpstreamRespectsStatus(t *testing.T) {
 	}
 }
 
-func TestHandleServiceErrorAlertsOnlyOperationalFailures(t *testing.T) {
-	tests := []struct {
-		name       string
-		err        error
-		wantEvents int
-		wantKey    string
-	}{
-		{
-			name:       "database error alerts",
-			err:        apperrors.Database("Story", "query", errors.New("connection lost")),
-			wantEvents: 1,
-			wantKey:    "database:request:POST unmatched",
-		},
-		{
-			name: "validation error does not alert",
-			err:  apperrors.Invalid("title", apperrors.CodeRequired, "is required"),
-		},
-		{
-			name: "not found does not alert",
-			err:  apperrors.NotFoundWithID("Story", 9),
-		},
-		{
-			name:       "upload audio failure alerts",
-			err:        apperrors.Audio("StationVoice", "finalize", errors.New("read-only file system")),
-			wantEvents: 1,
-			wantKey:    "audio:request:POST unmatched",
-		},
-		{
-			name:       "upload audio timeout alerts",
-			err:        apperrors.Audio("Story", "probe", fmt.Errorf("ffprobe: %w", context.DeadlineExceeded)),
-			wantEvents: 1,
-			wantKey:    "audio:request:POST unmatched",
-		},
-		{name: "bulletin audio alerts in its service", err: apperrors.Audio("Bulletin", "generate", errors.New("ffmpeg failed"))},
-		{name: "TTS audio alerts in its service", err: apperrors.Audio("Story", "tts_generate", errors.New("provider failed"))},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c, _ := newProblemContext(t)
-			alerts := &automationAlertRecorder{}
-			c.Set(alertContextKey, alerts)
-
-			handleServiceError(c, tt.err, "Story")
-			if len(alerts.events) != tt.wantEvents {
-				t.Fatalf("event count = %d, want %d", len(alerts.events), tt.wantEvents)
-			}
-			if tt.wantKey != "" && alerts.events[0].Key != tt.wantKey {
-				t.Fatalf("event key = %q, want %q", alerts.events[0].Key, tt.wantKey)
-			}
-		})
-	}
-}
-
 func TestHandleServiceError_NotInitializedUsesCustomCode(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -295,7 +241,6 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 		wantLevel  string
 		wantType   string
 		wantCause  string
-		wantAlerts int
 	}{
 		// Client errors.
 		{
@@ -400,29 +345,29 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 		{
 			name:       "database failure",
 			respond:    serviceError(apperrors.Database("Story", "query", errors.New("connection lost"))),
-			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "database_error", wantCause: "connection lost", wantAlerts: 1,
+			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "database_error", wantCause: "connection lost",
 		},
 		{
 			name:       "canceled query on a live request",
 			respond:    serviceError(canceledQuery),
-			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "database_error", wantCause: "query: context canceled", wantAlerts: 1,
+			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "database_error", wantCause: "query: context canceled",
 		},
 		{
 			name: "canceled query on an expired request deadline",
 			respond: endRequest(func(parent context.Context) (context.Context, context.CancelFunc) {
 				return context.WithDeadline(parent, time.Now().Add(-time.Second))
 			}, canceledQuery),
-			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "database_error", wantCause: "query: context canceled", wantAlerts: 1,
+			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "database_error", wantCause: "query: context canceled",
 		},
 		{
 			name:       "other database failure on a canceled request",
 			respond:    endRequest(context.WithCancel, apperrors.Database("Story", "query", errors.New("connection lost"))),
-			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "database_error", wantCause: "connection lost", wantAlerts: 1,
+			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "database_error", wantCause: "connection lost",
 		},
 		{
 			name:       "audio processing failure",
 			respond:    serviceError(apperrors.Audio("Story", "convert", errors.New("ffmpeg failed"))),
-			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "audio_failed", wantCause: "ffmpeg failed", wantAlerts: 1,
+			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "audio_failed", wantCause: "ffmpeg failed",
 		},
 		{
 			name:       "missing migration",
@@ -439,7 +384,7 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 			name:       "duplicate in a server failure",
 			respond:    serviceError(apperrors.Database("Bulletin", "create", duplicateKey)),
 			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantType: "database_error",
-			wantCause: "duplicate key violation: Duplicate entry 'Zuid' for key 'stations.name'", wantAlerts: 1,
+			wantCause: "duplicate key violation: Duplicate entry 'Zuid' for key 'stations.name'",
 		},
 		{
 			name:       "timeout",
@@ -449,7 +394,7 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 		{
 			name:       "unhandled error",
 			respond:    serviceError(errors.New("boom")),
-			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR", wantAlerts: 1,
+			wantStatus: http.StatusInternalServerError, wantLevel: "ERROR",
 		},
 	}
 	for _, tt := range tests {
@@ -457,9 +402,6 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 			logs := testutil.CaptureLogs(t, slog.LevelDebug)
 			c, rec := newProblemContext(t)
 			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/stories?trashed=only", nil)
-			alerts := &automationAlertRecorder{}
-			c.Set(alertContextKey, alerts)
-
 			tt.respond(c)
 
 			if rec.Code != tt.wantStatus {
@@ -482,9 +424,6 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 				}
 			} else if tt.wantType != "" && record["resource"] == nil {
 				t.Fatalf("record = %v, want a resource", record)
-			}
-			if len(alerts.events) != tt.wantAlerts {
-				t.Fatalf("alerts = %d, want %d", len(alerts.events), tt.wantAlerts)
 			}
 		})
 	}
@@ -579,23 +518,6 @@ func TestHandleServiceError_ContractStatuses(t *testing.T) {
 				t.Fatalf("problem = %+v, want code %q without field errors", problem, tt.wantCode)
 			}
 		})
-	}
-}
-
-func TestNotificationMiddlewareAcceptsNilAlerter(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.Use(NotificationMiddleware(nil))
-	router.GET("/health", func(c *gin.Context) {
-		c.Status(http.StatusOK)
-	})
-
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
 }
 

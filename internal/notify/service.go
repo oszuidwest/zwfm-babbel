@@ -1,5 +1,6 @@
-// Package notify tracks operational alert conditions and sends deduplicated
-// alert e-mails through Microsoft Graph when delivery is configured.
+// Package notify tracks operational alert conditions, records each alert and
+// recovery in the log and the alert log, and sends deduplicated alert e-mails
+// through Microsoft Graph when delivery is configured.
 package notify
 
 import (
@@ -70,9 +71,17 @@ type alertState struct {
 	summary string
 }
 
-// queuedResolve holds a recovery that arrived while the alert e-mail for the
-// same key was still in flight. It is decided once that delivery completes:
-// sent after a delivered alert, dropped after a failed one.
+// occur counts an occurrence at now, in a new failure window once the
+// current one has passed.
+func (st *alertState) occur(now time.Time) {
+	if now.Sub(st.windowStarted) > failureWindow {
+		st.windowStarted, st.count = now, 0
+	}
+	st.count++
+}
+
+// queuedResolve holds a recovery until the in-flight alert e-mail for the
+// same key completes. finishAlertSend decides whether to send it.
 type queuedResolve struct {
 	ctx     context.Context
 	summary string
@@ -89,8 +98,13 @@ const (
 	failureWindow    = 10 * time.Minute
 )
 
+// mailAlertKey is active while alert e-mails cannot be sent. It never sends
+// an e-mail itself: Zabbix, /health and the alert log show it.
+const mailAlertKey = "mail"
+
 // Service applies occurrence thresholds and cooldowns before sending mail.
 type Service struct {
+	logPath    string
 	recipients []string
 	mailer     mailer
 	now        func() time.Time
@@ -111,7 +125,11 @@ func New(cfg *config.NotificationConfig) *Service {
 		states: make(map[string]*alertState),
 		chains: make(map[string]chan struct{}),
 	}
-	if cfg == nil || !cfg.Email.IsComplete() {
+	if cfg == nil {
+		return s
+	}
+	s.logPath = cfg.LogPath
+	if !cfg.Email.IsComplete() {
 		return s
 	}
 	client, err := graphmail.New(graphmail.Config{
@@ -149,24 +167,23 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 		s.states[event.Key] = state
 	}
 	// A re-occurrence cancels a recovery still waiting on the in-flight alert
-	// e-mail: the incident never actually cleared, so the recovery must not go out.
+	// e-mail: the incident never actually cleared, so the recovery must not go
+	// out and this occurrence makes the condition active again.
+	reactivate := state.queuedResolve != nil
 	state.queuedResolve = nil
-	if now.Sub(state.windowStarted) > failureWindow {
-		state.windowStarted = now
-		state.count = 0
+	state.occur(now)
+	meetsThreshold := reactivate || !event.RequiresThreshold || state.count >= failureThreshold
+	if state.summary == "" {
+		if !meetsThreshold {
+			return
+		}
+		s.record(now, "alert", event.Key, event.Summary)
 	}
-	state.count++
-	threshold := 1
-	if event.RequiresThreshold {
-		threshold = failureThreshold
-	}
-	if state.count >= threshold || state.summary != "" {
-		state.summary = event.Summary
-	}
+	state.summary = event.Summary
 	if !s.IsConfigured() {
 		return
 	}
-	shouldSend := !state.sendPending && state.count >= threshold &&
+	shouldSend := !state.sendPending && meetsThreshold &&
 		(state.lastSent.IsZero() || now.Sub(state.lastSent) >= cooldown)
 	if !shouldSend {
 		return
@@ -174,17 +191,15 @@ func (s *Service) Alert(ctx context.Context, event Event) {
 
 	// Enqueue while holding stateMu so the per-key delivery order always
 	// matches the state-transition order.
-	state.sendPending = true
 	subject, body := formatMessage("[ALERT]", event, now, state.count)
-	if !s.sendAsync(ctx, event.Key, subject, body, func(err error) { s.finishAlertSend(event.Key, now, err) }) {
-		state.sendPending = false
-	}
+	state.sendPending = s.sendAsync(ctx, event.Key, subject, body, func(err error) {
+		s.finishAlertSend(event.Key, now, err)
+	})
 }
 
-// finishAlertSend applies the delivery outcome for an alert key. Success
-// starts the cooldown; failure leaves the state
-// untouched so the next occurrence retries immediately. A recovery queued
-// while the alert was in flight is sent only when the alert was delivered.
+// finishAlertSend starts the cooldown on success. A failed send leaves the
+// next eligible occurrence free to retry. A queued recovery goes out only
+// if an alert for the incident was delivered.
 func (s *Service) finishAlertSend(key string, sentAt time.Time, sendErr error) {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
@@ -230,7 +245,12 @@ func (s *Service) Resolve(ctx context.Context, key, summary, details string) {
 	if state == nil {
 		return
 	}
+	if state.summary != "" {
+		s.record(s.now(), "resolved", key, summary)
+		state.summary = ""
+	}
 	if state.sendPending {
+		// Only the recovery e-mail waits for the alert e-mail in flight.
 		state.queuedResolve = &queuedResolve{ctx: ctx, summary: summary, details: details, at: s.now()}
 		return
 	}
@@ -260,10 +280,9 @@ func (s *Service) Close() {
 // cancellation. Deliveries for the same alert key run in enqueue order, so an
 // alert always leaves before the recovery or follow-up alert behind it;
 // independent keys deliver concurrently. onDone, when set, receives the
-// delivery outcome after the attempt completes. It reports whether the
-// delivery was enqueued; a closed service drops it and the caller must undo
-// any pending state itself. Callers may hold stateMu: enqueueing never blocks
-// and onDone is never invoked synchronously.
+// delivery outcome after the attempt completes. sendAsync returns false if
+// the service is closed. Callers may hold stateMu because onDone always
+// runs asynchronously.
 func (s *Service) sendAsync(parent context.Context, key, subject, body string, onDone func(error)) bool {
 	s.workMu.Lock()
 	if s.isClosed {
@@ -295,6 +314,7 @@ func (s *Service) sendAsync(parent context.Context, key, subject, body string, o
 		} else {
 			logger.Info("Notification e-mail sent", "subject", subject)
 		}
+		s.trackDelivery(err)
 		if onDone != nil {
 			onDone(err)
 		}
@@ -303,12 +323,30 @@ func (s *Service) sendAsync(parent context.Context, key, subject, body string, o
 	return true
 }
 
+// trackDelivery keeps mailAlertKey active from a failed alert e-mail until
+// the next one that is sent.
+func (s *Service) trackDelivery(err error) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	now := s.now()
+	switch state := s.states[mailAlertKey]; {
+	case err != nil && state == nil:
+		const summary = "Alert e-mails cannot be sent"
+		s.states[mailAlertKey] = &alertState{summary: summary}
+		s.record(now, "alert", mailAlertKey, summary)
+	case err == nil && state != nil:
+		delete(s.states, mailAlertKey)
+		s.record(now, "resolved", mailAlertKey, "Alert e-mails are sent again")
+	}
+}
+
 // pruneStates removes conditions that never became active once their failure
 // window has passed; such a state has no e-mail in flight or delivered. An
 // active condition stays until its recovery.
 func (s *Service) pruneStates(now time.Time) {
 	for key, state := range s.states {
-		if state.summary == "" && now.Sub(state.windowStarted) > failureWindow {
+		// A state with an e-mail in flight may still owe a recovery.
+		if state.summary == "" && !state.sendPending && now.Sub(state.windowStarted) > failureWindow {
 			delete(s.states, key)
 		}
 	}

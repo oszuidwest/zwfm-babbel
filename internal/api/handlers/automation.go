@@ -15,7 +15,6 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -26,16 +25,14 @@ type AutomationHandler struct {
 	bulletinSvc *services.BulletinService
 	stationSvc  *services.StationService
 	config      *config.Config
-	alerts      notify.Alerter
 }
 
 // NewAutomationHandler creates a public automation endpoint handler.
-func NewAutomationHandler(bulletinSvc *services.BulletinService, stationSvc *services.StationService, cfg *config.Config, alerts notify.Alerter) *AutomationHandler {
+func NewAutomationHandler(bulletinSvc *services.BulletinService, stationSvc *services.StationService, cfg *config.Config) *AutomationHandler {
 	return &AutomationHandler{
 		bulletinSvc: bulletinSvc,
 		stationSvc:  stationSvc,
 		config:      cfg,
-		alerts:      notify.OrDiscard(alerts),
 	}
 }
 
@@ -82,17 +79,11 @@ func (h *AutomationHandler) validateBulletinRequest(c *gin.Context) *bulletinReq
 		return nil
 	}
 	if subtle.ConstantTimeCompare([]byte(providedKey), []byte(h.config.Automation.Key)) != 1 {
-		h.alerts.Alert(c.Request.Context(), notify.Event{
-			Key:               "security:automation-key",
-			Summary:           "Repeated invalid radio automation keys",
-			Details:           "Multiple requests to the public bulletin endpoint used an invalid key. The provided key is never logged or e-mailed.",
-			RequiresThreshold: true,
-		})
+		// The provided key is never logged.
+		logger.Warn("Automation: invalid API key", "station", c.Param("id"))
 		utils.ProblemAuthentication(c, "Invalid API key")
 		return nil
 	}
-	h.alerts.Resolve(c.Request.Context(), "security:automation-key",
-		"Radio automation key accepted again", "A request supplied the configured radio automation key.")
 
 	stationID, ok := utils.IDParam(c)
 	if !ok {
@@ -157,6 +148,7 @@ func (h *AutomationHandler) GetPublicBulletin(c *gin.Context) {
 func (h *AutomationHandler) lookupFreshBulletin(c *gin.Context, ctx context.Context, stationID int64, maxAge time.Duration) (*models.Bulletin, bool) {
 	bulletin, err := h.bulletinSvc.GetLatest(ctx, stationID, &maxAge)
 	if _, isNotFound := errors.AsType[*apperrors.NotFoundError](err); err != nil && !isNotFound {
+		h.bulletinSvc.ReportOutcome(ctx, stationID, err)
 		handleServiceError(c, err, "Bulletin")
 		return nil, false
 	}
@@ -199,49 +191,40 @@ func (h *AutomationHandler) getOrGenerateBulletin(c *gin.Context, req *bulletinR
 	return created, false, true
 }
 
-// serveBulletinAudio serves bulletin audio and reports availability and delivery failures.
+// serveBulletinAudio serves bulletin audio. A file that cannot be opened or
+// read raises the station's bulletin alert and a served bulletin resolves it;
+// a broken transfer to the client only logs, because the client can fetch again.
 func (h *AutomationHandler) serveBulletinAudio(c *gin.Context, audioFile string, bulletinID, stationID int64, cached bool) {
 	filePath := utils.BulletinPath(h.config, audioFile)
-	// Station keys allow alert recovery across bulletins.
-	station := strconv.FormatInt(stationID, 10)
-	alertKey := "bulletin:served-audio:station:" + station
-
 	file, err := os.Open(filePath) //nolint:gosec // Path uses the configured storage root and stored file names.
 	if err != nil {
-		h.audioAccessFailure(c, alertKey, filePath, bulletinID, stationID, err)
+		h.audioAccessFailure(c, filePath, bulletinID, stationID, err)
 		return
 	}
 	defer func() { _ = file.Close() }() // Read-only; close errors cannot affect the response.
 	info, err := file.Stat()
 	if err != nil {
-		h.audioAccessFailure(c, alertKey, filePath, bulletinID, stationID, err)
+		h.audioAccessFailure(c, filePath, bulletinID, stationID, err)
 		return
 	}
-	h.alerts.Resolve(c.Request.Context(), alertKey,
-		"Radio automation bulletin file recovered", "Bulletin audio is readable again.")
-	deliveryKey := "bulletin:delivery:station:" + station
 	if err := serveAudioFile(c, file, info, audioFile, bulletinID, cached); err != nil {
 		if errors.Is(err, errUnverifiedDelivery) {
 			logger.Warn("Automation: bulletin audio delivery could not be verified", "station_id", stationID, "bulletin_id", bulletinID)
 			return
 		}
+		if errors.Is(err, errAudioRead) {
+			h.bulletinSvc.ReportUnservable(c.Request.Context(), stationID, bulletinID, filePath, err)
+		}
 		logger.Error("Automation: failed to deliver bulletin audio", "station_id", stationID, "bulletin_id", bulletinID, "error", err)
-		h.alerts.Alert(context.WithoutCancel(c.Request.Context()), notify.Event{
-			Key: deliveryKey, Summary: "Radio automation bulletin delivery failed",
-			Details: fmt.Sprintf("Bulletin %d for station %d could not be fully written: %v", bulletinID, stationID, err),
-		})
 		return
 	}
 	if c.Writer.Status() == http.StatusOK || c.Writer.Status() == http.StatusPartialContent {
-		h.alerts.Resolve(c.Request.Context(), deliveryKey, "Radio automation bulletin delivery recovered", "Bulletin audio was written successfully again.")
+		h.bulletinSvc.ReportOutcome(c.Request.Context(), stationID, nil)
 	}
 }
 
-func (h *AutomationHandler) audioAccessFailure(c *gin.Context, key, path string, bulletinID, stationID int64, err error) {
-	h.alerts.Alert(c.Request.Context(), notify.Event{
-		Key: key, Summary: "Radio automation bulletin file is unavailable",
-		Details: fmt.Sprintf("Bulletin %d for station %d could not be served from %s: %v", bulletinID, stationID, path, err),
-	})
+func (h *AutomationHandler) audioAccessFailure(c *gin.Context, path string, bulletinID, stationID int64, err error) {
+	h.bulletinSvc.ReportUnservable(c.Request.Context(), stationID, bulletinID, path, err)
 	logger.Error("Automation: failed to access audio file", "path", path, "bulletin_id", bulletinID, "station_id", stationID, "error", err)
 	if errors.Is(err, os.ErrNotExist) {
 		utils.ProblemNotFound(c, "Audio file")

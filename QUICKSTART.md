@@ -93,7 +93,7 @@ SQL
 ```bash
 # Test API is running
 curl http://localhost:8080/health
-# Should return: {"service":"babbel-api","status":"ok"}
+# With no active alerts: {"status":"ok","service":"babbel-api","alerts":0}
 
 # Login (note: endpoint is /sessions, not /session/login). This reads the password
 # without showing it. Type it with JSON escapes: a " as \", a \ as \\, a tab as \t

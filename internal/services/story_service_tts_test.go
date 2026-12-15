@@ -206,8 +206,8 @@ func TestStoryService_GenerateTTSReportsUnreachableElevenLabsAsUpstream(t *testi
 	if !errors.Is(err, transportErr) {
 		t.Fatalf("error = %v, want the transport error as cause", err)
 	}
-	if len(alerts.events) != 1 || alerts.events[0].Key != "tts:upstream" || !alerts.events[0].RequiresThreshold {
-		t.Fatalf("alerts = %+v, want tts:upstream requiring a threshold", alerts.events)
+	if len(alerts.events) != 1 || alerts.events[0].Key != ttsAlertKey || !alerts.events[0].RequiresThreshold {
+		t.Fatalf("alerts = %+v, want a TTS alert requiring a threshold", alerts.events)
 	}
 }
 
@@ -333,38 +333,26 @@ func TestTranslateTTSError(t *testing.T) {
 }
 
 func TestStoryServiceAlertTTSError(t *testing.T) {
+	unavailable := notify.Event{Key: "tts", Summary: "ElevenLabs TTS is repeatedly unavailable", RequiresThreshold: true}
+	credentials := notify.Event{Key: "tts:credentials", Summary: "ElevenLabs credentials are invalid or expired"}
 	tests := []struct {
-		name                  string
-		err                   error
-		canceled              bool // the caller's context is cancelled
-		wantKey               string
-		wantRequiresThreshold bool
+		name     string
+		err      error
+		canceled bool // the caller's context is cancelled
+		want     notify.Event
 	}{
-		{name: "invalid credentials", err: &tts.APIError{StatusCode: http.StatusUnauthorized}, wantKey: "tts:credentials"},
-		{
-			name:                  "rate limit",
-			err:                   &tts.APIError{StatusCode: http.StatusTooManyRequests},
-			wantKey:               "tts:rate-limit",
-			wantRequiresThreshold: true,
-		},
-		{
-			name:                  "server error",
-			err:                   &tts.APIError{StatusCode: http.StatusServiceUnavailable},
-			wantKey:               "tts:upstream",
-			wantRequiresThreshold: true,
-		},
-		{name: "request timeout", err: context.DeadlineExceeded, wantKey: "tts:upstream", wantRequiresThreshold: true},
+		{name: "invalid credentials", err: &tts.APIError{StatusCode: http.StatusUnauthorized}, want: credentials},
+		{name: "rate limit", err: &tts.APIError{StatusCode: http.StatusTooManyRequests}, want: unavailable},
+		{name: "server error", err: &tts.APIError{StatusCode: http.StatusServiceUnavailable}, want: unavailable},
+		{name: "request timeout", err: context.DeadlineExceeded, want: unavailable},
 		{name: "voice not found is user error", err: &tts.APIError{StatusCode: http.StatusNotFound}},
 		{name: "caller disconnect", err: fmt.Errorf("request: %w", context.Canceled), canceled: true},
-		{name: "upstream cancellation", err: context.Canceled, wantKey: "tts:upstream", wantRequiresThreshold: true},
+		{name: "upstream cancellation", err: context.Canceled, want: unavailable},
 		{
-			name: "server error after caller disconnect", err: &tts.APIError{StatusCode: http.StatusServiceUnavailable}, canceled: true,
-			wantKey: "tts:upstream", wantRequiresThreshold: true,
+			name: "server error after caller disconnect", err: &tts.APIError{StatusCode: http.StatusServiceUnavailable},
+			canceled: true, want: unavailable,
 		},
-		{
-			name: "upstream rejects request", err: &tts.APIError{StatusCode: http.StatusUnprocessableEntity},
-			wantKey: "tts:upstream", wantRequiresThreshold: true,
-		},
+		{name: "upstream rejects request", err: &tts.APIError{StatusCode: http.StatusUnprocessableEntity}, want: unavailable},
 	}
 
 	for _, tt := range tests {
@@ -377,7 +365,7 @@ func TestStoryServiceAlertTTSError(t *testing.T) {
 			}
 			defer cancel()
 			service.alertTTSError(ctx, 123, tt.err)
-			if tt.wantKey == "" {
+			if tt.want.Key == "" {
 				if len(alerts.events) != 0 {
 					t.Fatalf("events = %+v, want none", alerts.events)
 				}
@@ -386,8 +374,9 @@ func TestStoryServiceAlertTTSError(t *testing.T) {
 			if len(alerts.events) != 1 {
 				t.Fatalf("event count = %d, want 1", len(alerts.events))
 			}
-			if got := alerts.events[0]; got.Key != tt.wantKey || got.RequiresThreshold != tt.wantRequiresThreshold {
-				t.Fatalf("event = %+v, want key %q RequiresThreshold %t", got, tt.wantKey, tt.wantRequiresThreshold)
+			got := alerts.events[0]
+			if got.Key != tt.want.Key || got.Summary != tt.want.Summary || got.RequiresThreshold != tt.want.RequiresThreshold {
+				t.Fatalf("event = %+v, want key %q, summary %q, RequiresThreshold %t", got, tt.want.Key, tt.want.Summary, tt.want.RequiresThreshold)
 			}
 		})
 	}

@@ -81,7 +81,7 @@ func TestSingletonGETsRejectQueryKeysBeforeCallingService(t *testing.T) {
 func TestNonListQueryValuesAreValidated(t *testing.T) {
 	t.Parallel()
 	h := &Handlers{ttsEnabled: true}
-	automation := NewAutomationHandler(nil, nil, &config.Config{Automation: config.AutomationConfig{Key: "expected"}}, nil)
+	automation := NewAutomationHandler(nil, nil, &config.Config{Automation: config.AutomationConfig{Key: "expected"}})
 	for _, tt := range []struct {
 		query, field, code string
 		handler            gin.HandlerFunc

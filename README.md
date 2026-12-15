@@ -129,7 +129,7 @@ Two station-voice settings change how the bed ends:
 
 Babbel times the fade-out from the real length of the audio files, and stores the length of the rendered bulletin as its `duration_seconds`.
 
-If the station-voice records no jingle, or the file of a recorded jingle, intro or outro is missing, Babbel makes the bulletin without it and sends an alert.
+If the station-voice records no jingle, or the file of a recorded jingle, intro or outro is missing, Babbel makes the bulletin without it and logs a warning.
 
 ## Loudness Normalization
 
@@ -229,7 +229,7 @@ docker compose run --rm --no-deps babbel ./babbel -check-migrations
 
 A migration cannot be undone. Once a newer version has applied one, an older version that applies its own migrations does not start on that database, because it records a migration the older version does not have. Babbel 1.1 does not check this and may start against a schema it does not know. To go back, restore the pre-update backup into an empty database before starting the older Babbel version.
 
-A second instance waits up to 1 minute for the lock. If the first is still migrating then, the second stops with an error; with a restart policy such as `restart: always` it starts again and waits once more, until the migration has finished.
+At startup Babbel waits up to 2 minutes for the database to accept connections, so a database that comes up after Babbel does not stop it. A second instance waits up to 1 minute for the lock. If the first is still migrating then, the second stops with an error; with a restart policy such as `restart: always` it starts again and waits once more, until the migration has finished.
 
 Babbel 1.1 recorded no migrations. Update a database of Babbel 1.1 with Babbel 1.2 first, which records its schema as migration 1, and then with this version. Babbel refuses, without changing anything, a database that has tables other than `schema_migrations` but records no migrations.
 
@@ -263,7 +263,7 @@ Use `GET` and `PUT /api/v1/settings/tts/pronunciations` to control the local IPA
 
 The server read timeout is 15s; authenticated audio uploads get 2 minutes to send their body. The write timeout is 360s. It covers the slowest synchronous route plus 2 minutes to stream audio to slow clients. An automation request may wait 120s for the station lock (then it returns 504) and spend another 120s generating. Reverse proxies must allow the same durations.
 
-If a bulletin cannot be written completely to the automation client, Babbel logs it and sends a per-station alert. The stories still count as broadcast.
+If a bulletin cannot be written completely to the automation client, Babbel logs it at error level. The stories still count as broadcast.
 
 ### Caching
 
@@ -289,11 +289,11 @@ When Babbel maps a service error to an error response, or a bulletin job fails, 
 
 A client error is a problem with the request. The response tells the client what to fix, and the access log records the status. At the default level, Babbel does not write these logs. These errors do not cause an alert. For invalid query parameters, the 422 response shows each field that is not valid, and the log line has the route and the field errors.
 
-A client that disconnects before Babbel responds cancels the request, and the database query then fails with `context canceled`. Babbel logs this at debug level, does not send an alert, and does not count it as a database failure. The access log records status 499, the code that nginx uses for a request that the client closed. A canceled context that is not the request context, for example during a server shutdown, is still a server failure. A disconnect after Babbel has published new story audio does not cancel the database update. If that update fails, the new file stays published but the database may not record it; Babbel then sends an alert that asks to publish the story's audio again.
+A client that disconnects before Babbel responds cancels the request, and the database query then fails with `context canceled`. Babbel logs this at debug level. The access log records status 499, the code that nginx uses for a request that the client closed. A canceled context that is not the request context, for example during a server shutdown, is still a server failure. A disconnect after Babbel has published new story audio does not cancel the database update. If that update fails, the new file stays published but the database may not record it. Babbel then logs the story ID, the path and the error; publish the story's audio again to record it.
 
-An operational signal is usually not a fault of the client or of Babbel, but it can need action from an administrator. These conditions can also cause alerts, some only after repeated failures, as [Operational e-mail notifications](#operational-e-mail-notifications) describes. A request for story, jingle or bulletin audio whose file is missing on disk logs the resource, the ID and the path at warn level, but does not cause an alert. The log also occurs for a bulletin whose file the cleanup job removed after the retention time. Bulletin generation and the radio automation endpoint send their own alerts for missing files, and log a missing story or bulletin file at error level.
+An operational signal is usually not a fault of the client or of Babbel, but it can need action from an administrator. These conditions can also cause alerts, some only after repeated failures, as [Operational e-mail notifications](#operational-e-mail-notifications) describes. A request for story, jingle or bulletin audio whose file is missing on disk logs the resource, the ID and the path at warn level. Once cleanup marks a bulletin as purged, a request for its audio returns 404 without this warning. Bulletin generation logs a missing story file at error level and leaves that story out; a missing jingle, intro or outro logs at warn level. The radio automation endpoint logs a bulletin file it cannot find or read at error level and raises the station's bulletin alert.
 
-A server failure can cause an alert, for example when database requests fail repeatedly. A story whose audio file is missing on disk logs at error level, even when the bulletin then fails with `bulletin.no_stories`. A log alert on `level=ERROR` does not fire for the client errors in this table. Babbel logs each failed ElevenLabs request once, at the level of the response Babbel returns for it, with the ElevenLabs error code and request ID when ElevenLabs sends them. ElevenLabs error responses, including rejected credentials, log at warn (an unknown voice ID at debug), not at error: without e-mail notifications, alert on `error_type=upstream_failed` and `error_type=rate_limited` as well as on `level=ERROR`. For an ElevenLabs error status, debug logs also show the status and the concurrency headers.
+A server failure is logged; it causes an alert only when it is one of the conditions in [Operational e-mail notifications](#operational-e-mail-notifications). A story whose audio file is missing on disk logs at error level, even when the bulletin then fails with `bulletin.no_stories`. A log alert on `level=ERROR` does not fire for the client errors in this table. Babbel logs each failed ElevenLabs request once, at the level of the response Babbel returns for it, with the ElevenLabs error code and request ID when ElevenLabs sends them. ElevenLabs error responses, including rejected credentials, log at warn (an unknown voice ID at debug), not at error. Without e-mail notifications, watch the alert log or Zabbix: they show the same alerts. For an ElevenLabs error status, debug logs also show the status and the concurrency headers.
 
 An OIDC login logs at warn level when the user cancels or the identity provider denies the user (`access_denied`), or when Babbel rejects the login, for example for an expired login state, a callback with an empty `error` value or a suspended account. Any other `error` value from the identity provider in a callback with a valid login state, for example `server_error` or `invalid_scope`, points to a problem with the provider or the client configuration and logs at error level, like a failed token exchange. The log line has the provider's `error` and `error_description` values, each cut to 1024 bytes. The message to the user does not include these values.
 
@@ -317,44 +317,48 @@ Do these steps to configure the e-mails:
 
 To disable the e-mails, keep the five `BABBEL_NOTIFICATIONS_EMAIL_*` values empty. If the configuration is not complete or not correct, Babbel does not start.
 
-Each condition has one of these three policies:
+Babbel sends alerts for these conditions only. Zabbix, `/health` and the alert log show the same ones.
 
-| Policy | When Babbel sends the alert |
-|---|---|
-| Immediate | When the condition occurs the first time. |
-| Thresholded | When the condition occurs 3 times in 10 minutes. |
-| Critical | Immediately before the process stops. The cooldown and the threshold do not apply. |
+| Key | Condition | Policy | Recovery |
+|---|---|---|---|
+| `database` | The database ping that Babbel does every minute fails. | Thresholded | The next ping that succeeds. |
+| `bulletin:station:<id>` | A bulletin for the station cannot be made: there are no stories, or a database or audio step fails or times out. Or the radio automation endpoint cannot find or read the bulletin file it serves. | Immediate | The next bulletin that is stored or served to the radio automation. |
+| `tts` | ElevenLabs fails, rate limits or cannot be reached. | Thresholded | The next TTS generation that succeeds. |
+| `tts:credentials` | ElevenLabs rejects the credentials. | Immediate | The next TTS generation that succeeds. |
+| `mail` | An alert e-mail cannot be sent. | No e-mail; only Zabbix, `/health` and the alert log show it. | The next alert e-mail that is sent. |
 
-The threshold of 3 times in 10 minutes and the cooldown of 1 hour between two alerts for the same active condition and resource are fixed.
+An immediate condition becomes active the first time it occurs, a thresholded one when it occurs 3 times in 10 minutes. Babbel sends the alert again at most once an hour while the condition lasts, and a recovery e-mail when it stops. The subject of an alert is `[ALERT] <summary> - Babbel`. The subject of a recovery is `[RESOLVED] <summary> - Babbel`.
 
-These conditions cause an immediate alert:
+Babbel also sends an e-mail straight away when it cannot start, when the HTTP server stops unexpectedly, or when a part of it does not shut down cleanly. These e-mails have no recovery and do not show in Zabbix or the alert log.
 
-- There are no stories for a bulletin.
-- The stories in a bulletin do not use the same voice.
-- The audio file of a story is missing, or a jingle, intro or outro is missing.
-- New story audio is live, but Babbel cannot confirm that its database record was saved. The next successful upload or TTS generation for that story sends the recovery. The same applies to a jingle, intro or outro of a station-voice.
-- Bulletin generation fails or times out, or the generated bulletin cannot be stored. The next stored bulletin for that station sends the recovery.
-- Babbel cannot read the bulletin output directory.
-- Babbel cannot parse the FFmpeg loudnorm output.
-- The ElevenLabs credentials are not valid.
-- The bulletin cleanup job or the story expiration job fails. These jobs run each day or each hour, too rarely to reach the failure threshold in the failure window. While the failure continues, each run after the cooldown sends the alert again.
-- A scheduler job stops because of a panic.
-- Babbel locks a user account after too many bad login attempts.
-- The OAuth state or the OAuth token data is not valid.
+Everything else only goes to the log, for example a missing story audio file, jingle, intro or outro, a bulletin with stories of different voices, a failed scheduler job, a broken transfer to the radio automation, a bad automation key and a locked user account. These log at warn or error level.
 
-These conditions cause a thresholded alert:
+### Alert log
 
-- ElevenLabs sends error 429 or an upstream error, cannot be reached, or does not reply in time.
-- A database request or the database connection fails.
-- Requests to the public bulletin endpoint use a bad automation key.
+Babbel writes one JSON line to `audio/alerts.jsonl` when a condition becomes active and one when it recovers. The file is in the audio volume, so it stays when the container is replaced.
 
-Babbel groups the alerts by condition and by resource. In the cooldown time, Babbel does not send the same alert again. When the condition stops, Babbel sends a recovery e-mail. The subject of an alert is `[ALERT] <summary> - Babbel`. The subject of a recovery is `[RESOLVED] <summary> - Babbel`.
+```json
+{"ts":"2026-12-14T09:12:00Z","type":"alert","key":"bulletin:station:2","summary":"No stories available for station 2"}
+{"ts":"2026-12-14T09:40:31Z","type":"resolved","key":"bulletin:station:2","summary":"Bulletins recovered for station 2"}
+```
 
-The `/health` endpoint also does a database check. If the database ping fails, the endpoint returns HTTP 503 with `status: "unhealthy"`. A background monitor does the same database check each minute. This monitor also operates when no load balancer polls the endpoint.
+The file records transitions even when e-mail is disabled. A repeated alert e-mail for a condition that is still active adds no line. At 10 MB the file moves to `alerts.jsonl.1`, which replaces the previous one. The process log also records each transition, at error level for an alert and at info level for a recovery.
+
+Babbel keeps the active conditions in memory. A condition that is still active when Babbel stops gets no `resolved` line, and after a restart Babbel starts without active conditions.
+
+### Health endpoint
+
+`GET /health` pings the database. It returns HTTP 503 with a problem response when the ping fails, and otherwise HTTP 200:
+
+```json
+{"status": "ok", "service": "babbel-api", "alerts": 1}
+```
+
+`alerts` counts the active conditions. An active condition does not change the status code, so a load balancer only takes Babbel out when the database is down. The endpoint needs no login, so it shows only the number; Zabbix, the e-mails and the alert log say which conditions are active. A call to it does not raise or resolve the `database` alert; only the ping Babbel does every minute does that.
 
 ### Monitoring with Zabbix
 
-Babbel can push its state to Zabbix with the sender protocol, the protocol of `zabbix_sender`. Zabbix then sees whether bulletins are still being made and how many stories meet the selection rules for each station, and mirrors the conditions that cause alert e-mails. This works whether or not e-mail is configured.
+Babbel can push its state to Zabbix with the sender protocol, the protocol of `zabbix_sender`. Zabbix then sees whether bulletins are still being made and how many stories meet the selection rules for each station, and shows the alert conditions. This works whether or not e-mail is configured.
 
 | Env var | Default | Description |
 |---|---:|---|
@@ -363,14 +367,14 @@ Babbel can push its state to Zabbix with the sender protocol, the protocol of `z
 
 Keep both `BABBEL_ZABBIX_SERVER` and `BABBEL_ZABBIX_HOST` empty to disable it. If only one is set, Babbel does not start.
 
-Import [`docs/zabbix/template.yaml`](docs/zabbix/template.yaml) (Zabbix 7.4) and link the template `Babbel by Zabbix trapper` to a host whose host name equals `BABBEL_ZABBIX_HOST`.
+Import [`docs/zabbix/template.yaml`](docs/zabbix/template.yaml) (Zabbix 7.4) and link the template `Babbel by Zabbix trapper` to a host whose host name equals `BABBEL_ZABBIX_HOST`. When you import a newer version over an older one, tick "Delete missing" so items and triggers that the template dropped go away.
 
 Every minute Babbel sends one JSON snapshot to the trapper item `babbel.status`. The template discovers the stations and the alert conditions from it, so Zabbix creates their items without further setup:
 
 ```json
 {
-  "stations": [{"id": 1, "name": "Radio One", "eligible": 4, "queued_jobs": 0, "last_bulletin_age": 1800}],
-  "alerts": [{"key": "bulletin:no-stories:station:2", "summary": "No stories available for station 2"}]
+  "stations": [{"id": 1, "name": "Radio One", "eligible": 4, "last_bulletin_age": 1800}],
+  "alerts": [{"key": "bulletin:station:2", "summary": "No stories available for station 2"}]
 }
 ```
 
@@ -378,17 +382,27 @@ Every minute Babbel sends one JSON snapshot to the trapper item `babbel.status`.
 |---|---|
 | `babbel.status` | the snapshot |
 | `babbel.station.eligible[<id>]` | stories a bulletin generated now could choose from |
-| `babbel.station.queued_jobs[<id>]` | queued bulletin jobs |
 | `babbel.station.last_bulletin_age[<id>]` | seconds since the latest bulletin, `-1` when there is none |
 | `babbel.alert["<key>"]` | `1` while the alert condition is active, `0` after its recovery |
 
-An alert condition is active from the occurrence that meets its policy (the first one, or the third within 10 minutes for thresholded conditions) until Babbel sees it recover, whether or not an alert e-mail went out for it. If a thresholded condition recovers and fails again while its alert e-mail is still being sent, that first new failure keeps it active, as it does for the e-mail. The summary never includes the e-mail details. Babbel keeps the conditions in memory, so a restart clears them and their items in Zabbix return to `0`. Zabbix sees the state once a minute: a condition that becomes active and recovers between two snapshots does not reach it, and a new condition gets its item from the first snapshot and its value from the next. Startup and shutdown failures only go out by e-mail.
+An alert condition is active from the occurrence that meets its policy until Babbel sees it recover, whether or not an alert e-mail went out for it. If a thresholded condition recovers and fails again while its alert e-mail is still being sent, that first new failure makes it active again, as it does for the e-mail. The summary never includes the e-mail details. Babbel keeps the conditions in memory, so a restart clears them and their items in Zabbix return to `0`. Zabbix sees the state once a minute: a condition that becomes active and recovers between two snapshots does not reach it, and a new condition gets its item from the first snapshot and its value from the next. Startup and shutdown failures only go out by e-mail. Disk space and the clock are not in the snapshot: monitor them on the host with the Zabbix agent.
 
 When Babbel cannot read the stations from the database, the snapshot leaves out `stations`: the station items then become unsupported instead of reporting zeros.
 
 Sending happens in the background: a Zabbix server that is down or slow never delays bulletins. Babbel logs the failed send and sends a fresh snapshot a minute later.
 
-The template's triggers: no snapshot for 5 minutes; no station data for 5 minutes; no eligible stories for a station for 10 minutes; more than `{$BABBEL_MAX_QUEUED_JOBS}` queued jobs for 10 minutes; each active alert condition; and no bulletin for more than `{$BABBEL_MAX_BULLETIN_AGE}` seconds, off until you set that macro above 0, on the host or per station as `{$BABBEL_MAX_BULLETIN_AGE:"<station id>"}`. A station that never had a bulletin reports `-1` and does not trigger it.
+The template's triggers: no snapshot for 5 minutes; no station data for 5 minutes; no eligible stories for a station for 10 minutes; each active alert condition; and no bulletin for a station for more than `{$BABBEL_MAX_BULLETIN_AGE}` seconds. A station that never had a bulletin reports `-1` and also triggers it.
+
+The last trigger only checks in the hours when a station makes bulletins. Set these macros on the host, or for one station with its ID as context, for example `{$BABBEL_BULLETIN_UNTIL:"3"}`:
+
+| Macro | Default | Description |
+|---|---:|---|
+| `{$BABBEL_MAX_BULLETIN_AGE}` | `5400` | Seconds after which a missing bulletin is a problem. `0` turns the trigger off. |
+| `{$BABBEL_BULLETIN_FROM}` | `080000` | Time (`HHMMSS`) from which the age is checked. Leave one bulletin interval after the first bulletin of the day. |
+| `{$BABBEL_BULLETIN_UNTIL}` | `200000` | Time (`HHMMSS`) until which the age is checked. It must be later than `FROM`: a window across midnight does not work. |
+| `{$BABBEL_BULLETIN_LAST_DAY}` | `7` | Last weekday that is checked: `5` checks Monday to Friday, `7` every day. |
+
+The times are in the time zone of the Zabbix server.
 
 ## API Documentation
 

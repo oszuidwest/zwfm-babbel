@@ -15,6 +15,7 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/auth"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
+	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"gorm.io/gorm"
 )
 
@@ -39,24 +40,27 @@ func TestAuthSingletonGETsRejectQueryBeforeReadingSession(t *testing.T) {
 }
 
 // Health checks may carry arbitrary probe parameters, so /health on the real
-// engine answers them instead of failing query validation.
+// engine answers them instead of failing query validation. An active alert
+// is counted and keeps the 200.
 func TestHealthStillIgnoresQueryKeys(t *testing.T) {
 	cfg := &config.Config{Auth: config.AuthConfig{Method: config.AuthMethodLocal}}
-	authService, err := auth.NewService(buildAuthConfig(cfg), nil, nil)
+	authService, err := auth.NewService(buildAuthConfig(cfg), nil)
 	if err != nil {
 		t.Fatalf("auth.NewService: %v", err)
 	}
 	gin.SetMode(gin.TestMode)
-	router := setupEngine(cfg, authService, nil)
+	router := setupEngine(cfg, authService)
 	sqlDB := sql.OpenDB(pingableConnector{})
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	registerHealthRoute(router, &gorm.DB{Config: &gorm.Config{ConnPool: sqlDB}}, nil)
+	alerts := notify.New(nil)
+	alerts.Alert(t.Context(), notify.Event{Key: "database", Summary: "Database unavailable"})
+	registerHealthRoute(router, &gorm.DB{Config: &gorm.Config{ConnPool: sqlDB}}, alerts)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health?foo=bar", nil))
 	var body handlers.HealthResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil ||
-		body.Status != "ok" || body.Service != "babbel-api" {
+		body.Status != "ok" || body.Service != "babbel-api" || body.Alerts != 1 {
 		t.Fatalf("response = %d %s, want the health check's 200 ok", rec.Code, rec.Body)
 	}
 }

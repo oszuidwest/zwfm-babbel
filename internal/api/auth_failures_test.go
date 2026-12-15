@@ -39,7 +39,7 @@ func TestGetCurrentUserLogsPermissionCause(t *testing.T) {
 }
 
 func TestOAuthCallbackWhenOAuthDisabled(t *testing.T) {
-	s, err := auth.NewService(&auth.Config{Method: config.AuthMethodLocal, Session: auth.SessionConfig{CookieName: "session"}}, nil, nil)
+	s, err := auth.NewService(&auth.Config{Method: config.AuthMethodLocal, Session: auth.SessionConfig{CookieName: "session"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestLogoutWhileDatabaseDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := auth.NewService(&auth.Config{Method: config.AuthMethodLocal, Session: auth.SessionConfig{CookieName: "session", CookiePath: "/", MaxAge: 3600}}, db, nil)
+	s, err := auth.NewService(&auth.Config{Method: config.AuthMethodLocal, Session: auth.SessionConfig{CookieName: "session", CookiePath: "/", MaxAge: 3600}}, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestLoginTellsRejectionFromDatabaseFailure(t *testing.T) {
 			if err := db.Callback().Raw().Before("gorm:raw").Register("test:raw", failWrite); err != nil {
 				t.Fatal(err)
 			}
-			s, err := auth.NewService(&auth.Config{Method: config.AuthMethodLocal, Session: auth.SessionConfig{CookieName: "session"}}, db, nil)
+			s, err := auth.NewService(&auth.Config{Method: config.AuthMethodLocal, Session: auth.SessionConfig{CookieName: "session"}}, db)
 			if err != nil {
 				t.Fatal(err)
 			}

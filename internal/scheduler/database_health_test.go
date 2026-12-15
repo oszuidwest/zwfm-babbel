@@ -9,49 +9,43 @@ import (
 	"testing"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/oszuidwest/zwfm-babbel/internal/notify"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 	"gorm.io/gorm"
 )
 
-func TestCheckDatabaseAcceptsNilAlerter(t *testing.T) {
-	db := &gorm.DB{Config: &gorm.Config{}}
-
-	err := CheckDatabase(t.Context(), db, nil)
-	if !errors.Is(err, gorm.ErrInvalidDB) {
-		t.Fatalf("CheckDatabase error = %v, want invalid database", err)
-	}
+type schedulerAlertRecorder struct {
+	events   []notify.Event
+	resolved []string
 }
 
-func TestCheckDatabaseCallerCancellationDoesNotNotify(t *testing.T) {
-	logs := testutil.CaptureLogs(t, slog.LevelDebug)
-	ctx, cancel := context.WithCancel(t.Context())
-	// The caller hangs up while the ping is still connecting.
-	db := dialDB(t, func(ctx context.Context, _, _ string) (net.Conn, error) {
-		cancel()
-		return nil, ctx.Err()
-	})
-	alerts := &schedulerAlertRecorder{}
-	err := CheckDatabase(ctx, db, alerts)
-	if !errors.Is(err, context.Canceled) || len(alerts.events) != 0 || len(alerts.resolved) != 0 || logs.Len() != 0 {
-		t.Fatalf("CheckDatabase = %v, events = %+v, resolved = %v, logs = %s", err, alerts.events, alerts.resolved, logs)
-	}
+func (a *schedulerAlertRecorder) Alert(_ context.Context, event notify.Event) {
+	a.events = append(a.events, event)
 }
 
-func TestCheckDatabaseDeadlineStillNotifies(t *testing.T) {
+func (a *schedulerAlertRecorder) Resolve(_ context.Context, key, _, _ string) {
+	a.resolved = append(a.resolved, key)
+}
+
+func TestDatabaseHealthDeadlineStillNotifies(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 0)
 	defer cancel()
 	alerts := &schedulerAlertRecorder{}
-	if err := CheckDatabase(ctx, offlineDB(t), alerts); !errors.Is(err, context.DeadlineExceeded) || len(alerts.events) != 1 {
-		t.Fatalf("CheckDatabase = %v, events = %+v; want a deadline to count", err, alerts.events)
+	if err := NewDatabaseHealthService(offlineDB(t), alerts).check(ctx); !errors.Is(err, context.DeadlineExceeded) || len(alerts.events) != 1 {
+		t.Fatalf("check = %v, events = %+v; want a deadline to count", err, alerts.events)
+	}
+	if got := alerts.events[0]; got.Key != "database" || !got.RequiresThreshold {
+		t.Fatalf("event = %+v, want a thresholded database alert", got)
 	}
 }
 
-func TestCheckDatabaseCancellationWithLiveContextNotifies(t *testing.T) {
+func TestDatabaseHealthCancellationWithLiveContextNotifies(t *testing.T) {
 	logs := testutil.CaptureLogs(t, slog.LevelDebug)
 	db := dialDB(t, func(context.Context, string, string) (net.Conn, error) { return nil, context.Canceled })
 	alerts := &schedulerAlertRecorder{}
-	if err := CheckDatabase(t.Context(), db, alerts); !errors.Is(err, context.Canceled) || len(alerts.events) != 1 || logs.Len() == 0 {
-		t.Fatalf("CheckDatabase = %v, events = %+v, logs = %s; want a cancellation the caller did not ask for to count", err, alerts.events, logs)
+	NewDatabaseHealthService(db, alerts).runner.runOnce(t.Context())
+	if len(alerts.events) != 1 || errorRecords(logs) != 1 {
+		t.Fatalf("events = %+v, logs = %s; want one event and one error for a cancellation the caller did not ask for", alerts.events, logs)
 	}
 }
 
@@ -71,7 +65,7 @@ func TestDatabaseHealthIndependentFailureStillNotifiesDuringStop(t *testing.T) {
 	cancel()
 	alerts := &schedulerAlertRecorder{}
 	s := NewDatabaseHealthService(&gorm.DB{Config: &gorm.Config{}}, alerts)
-	if err := s.check(ctx); err != nil || len(alerts.events) != 1 || alerts.events[0].Details != gorm.ErrInvalidDB.Error() {
+	if err := s.check(ctx); !errors.Is(err, gorm.ErrInvalidDB) || len(alerts.events) != 1 || alerts.events[0].Details != gorm.ErrInvalidDB.Error() {
 		t.Fatalf("check = %v, events = %+v; want independent invalid-database error", err, alerts.events)
 	}
 }

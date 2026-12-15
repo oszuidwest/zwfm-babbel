@@ -147,8 +147,8 @@ func (p StationVoicePart) Filename(stationID, voiceID int64) string {
 	return fmt.Sprintf("station_%d_voice_%d_%s.wav", stationID, voiceID, p)
 }
 
-// Route returns the name of p in its route under /station-voices/{id}, its
-// station_voices columns and its publication alert keys. There the jingle
+// Route returns the name of p in its route under /station-voices/{id} and its
+// station_voices columns. There the jingle
 // keeps its original name, audio.
 func (p StationVoicePart) Route() string {
 	if p == PartJingle {

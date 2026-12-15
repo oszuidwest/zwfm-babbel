@@ -201,7 +201,7 @@ func newOAuthTestRouter(t *testing.T) (*gin.Engine, *atomic.Bool) {
 			CookieName: "babbel_session",
 			CookiePath: "/",
 		},
-	}, nil, nil)
+	}, nil)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}

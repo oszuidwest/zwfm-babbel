@@ -135,13 +135,13 @@ func TestEngineRejectsMalformedQuery(t *testing.T) {
 		Auth:       config.AuthConfig{Method: config.AuthMethodLocal},
 		Automation: config.AutomationConfig{Key: "expected"},
 	}
-	authService, err := auth.NewService(buildAuthConfig(cfg), nil, nil)
+	authService, err := auth.NewService(buildAuthConfig(cfg), nil)
 	if err != nil {
 		t.Fatalf("auth.NewService: %v", err)
 	}
 	gin.SetMode(gin.TestMode)
-	router := setupEngine(cfg, authService, nil)
-	registerPublicRoutes(router, &routerDeps{automationHandler: handlers.NewAutomationHandler(nil, nil, cfg, nil)})
+	router := setupEngine(cfg, authService)
+	registerPublicRoutes(router, &routerDeps{automationHandler: handlers.NewAutomationHandler(nil, nil, cfg)})
 	router.Any("/probe", func(c *gin.Context) {
 		c.String(http.StatusOK, "reached")
 	})
@@ -225,7 +225,7 @@ func TestFixedPasswordPolicy(t *testing.T) {
 // TestLoginRateLimit checks that the login route lets a burst of 10 through,
 // answers the next one with 429, and lets one more through every 200 ms.
 func TestLoginRateLimit(t *testing.T) {
-	s, err := auth.NewService(&auth.Config{Method: config.AuthMethodLocal, Session: auth.SessionConfig{CookieName: "session"}}, nil, nil)
+	s, err := auth.NewService(&auth.Config{Method: config.AuthMethodLocal, Session: auth.SessionConfig{CookieName: "session"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
