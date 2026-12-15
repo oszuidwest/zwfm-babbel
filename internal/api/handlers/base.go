@@ -154,7 +154,7 @@ func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 		utils.ProblemExtended(c, http.StatusConflict,
 			shortage.Error(),
 			shortage.Code(),
-			"Add active stories with audio, or story blocks to fill, before generating a bulletin",
+			"Add playable stories, or remove story blocks from the station format",
 		)
 		return
 	}

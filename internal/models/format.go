@@ -176,11 +176,19 @@ func (v *formatIssues) element(path string, e FormatElement) {
 	default:
 		v.add(path+"type", "invalid_choice", "must be story, voice, sound or gap")
 	}
-	if !reference && (e.Scope != "" || e.Slot != "" || e.Required != nil) {
-		v.add(path+"type", "unsupported", "only voice and sound blocks take scope, slot and required")
+	if !reference {
+		v.unsupported(path+"scope", e.Scope != "")
+		v.unsupported(path+"slot", e.Slot != "")
+		v.unsupported(path+"required", e.Required != nil)
 	}
 	if e.Type != ElementGap && e.Duration != nil {
 		v.add(path+"duration", "unsupported", "only a gap takes a duration")
+	}
+}
+
+func (v *formatIssues) unsupported(field string, set bool) {
+	if set {
+		v.add(field, "unsupported", "only voice and sound blocks take this field")
 	}
 }
 

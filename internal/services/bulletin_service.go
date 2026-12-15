@@ -324,7 +324,7 @@ func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, er
 	if shortage, ok := errors.AsType[*apperrors.ShortageError](err); ok {
 		s.alerts.Alert(ctx, notify.Event{
 			Key:     shortageAlertKey(stationID),
-			Summary: fmt.Sprintf("Too few stories for station %d", stationID),
+			Summary: fmt.Sprintf("Too few stories for station %d: %s", stationID, shortage.Error()),
 			Details: shortage.Error() + ", so no on-air bulletin can be generated for this station.",
 		})
 		return

@@ -17,6 +17,12 @@ type PlanAsset struct {
 	FadeSeconds *float64
 }
 
+// PlanStory is a selected story and its recording.
+type PlanStory struct {
+	ID   int64
+	File string
+}
+
 // AssetRef names an asset slot in a scope. The caller resolves the
 // station_voice scope on the bulletin's station-voice.
 type AssetRef struct {
@@ -30,7 +36,7 @@ type PlanElement struct {
 	ID       string
 	Type     models.ElementType
 	Offset   float64
-	StoryID  int64      // story
+	Story    PlanStory  // story
 	Asset    *PlanAsset // voice and sound
 	Duration float64    // gap
 }
@@ -60,20 +66,19 @@ type BulletinPlan struct {
 // optional asset drops its block, or the bed, before offsets are applied; a
 // missing required one or an asset of the wrong kind fails.
 func buildPlan(
-	format *models.Format, storyIDs []int64, assets map[AssetRef]PlanAsset, pauseSeconds float64,
+	format *models.Format, stories []PlanStory, assets map[AssetRef]PlanAsset, pauseSeconds float64,
 ) (*BulletinPlan, error) {
-	if n := format.StoryBlocks(); n != len(storyIDs) {
-		return nil, fmt.Errorf("%d stories for %d story blocks", len(storyIDs), n)
+	if n := format.StoryBlocks(); n != len(stories) {
+		return nil, fmt.Errorf("%d stories for %d story blocks", len(stories), n)
 	}
 	resolver := planAssets(assets)
 	plan := &BulletinPlan{}
 	position := make(map[string]int, len(format.Elements)) // element ID to plan index
-	stories := storyIDs
 	for _, e := range format.Elements {
 		el := PlanElement{ID: e.ID, Type: e.Type}
 		switch e.Type {
 		case models.ElementStory:
-			el.StoryID, stories = stories[0], stories[1:]
+			el.Story, stories = stories[0], stories[1:]
 		case models.ElementGap:
 			el.Duration = *e.Duration
 		default:
@@ -129,13 +134,14 @@ func (a planAssets) bed(format *models.Format, position map[string]int) (*PlanBe
 	if bed == nil {
 		return nil, nil
 	}
-	asset, err := a.resolve("bed", bed.Scope, bed.Slot, "sound", bed.IsRequired())
-	if err != nil || asset == nil {
-		return nil, err
-	}
+	// An empty anchor range is dry, whatever the bed's asset.
 	first, last, ok := surviving(format, position, bed.First, bed.Last)
 	if !ok {
 		return nil, nil
+	}
+	asset, err := a.resolve("bed", bed.Scope, bed.Slot, "sound", bed.IsRequired())
+	if err != nil || asset == nil {
+		return nil, err
 	}
 	planBed := &PlanBed{Asset: *asset, First: first, Last: last, Gain: bed.Gain, Loop: bed.Loop, End: bed.End}
 	switch {

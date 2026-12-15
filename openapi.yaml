@@ -441,7 +441,7 @@ paths:
                     detail: "0 playable stories for 3 story blocks"
                     instance: "/public/stations/1/bulletin.wav"
                     code: "bulletin.no_stories"
-                    hint: "Add active stories with audio, or story blocks to fill, before generating a bulletin"
+                    hint: "Add playable stories, or remove story blocks from the station format"
                 insufficient_stories:
                   summary: Too few playable stories
                   value:
@@ -451,7 +451,7 @@ paths:
                     detail: "2 playable stories for 3 story blocks"
                     instance: "/public/stations/1/bulletin.wav"
                     code: "bulletin.insufficient_stories"
-                    hint: "Add active stories with audio, or story blocks to fill, before generating a bulletin"
+                    hint: "Add playable stories, or remove story blocks from the station format"
                 reference_missing:
                   summary: A resource disappeared during generation
                   value:
@@ -5945,7 +5945,7 @@ components:
                 detail: "0 playable stories for 3 story blocks"
                 instance: "/public/stations/1/bulletin.wav"
                 code: "bulletin.no_stories"
-                hint: "Add active stories with audio, or story blocks to fill, before generating a bulletin"
+                hint: "Add playable stories, or remove story blocks from the station format"
             jingle_locked:
               summary: Station-voice pair is locked by its audio
               value:

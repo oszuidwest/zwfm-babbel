@@ -59,7 +59,7 @@ func TestFormatValidate(t *testing.T) {
 			f.Elements[0].Scope, f.Elements[0].Slot = "voice", "Opener"
 		}, want: []string{"elements[0].scope:invalid_choice", "elements[0].slot:invalid_format"}},
 		{name: "story with a slot", edit: func(f *Format) { f.Elements[2].Slot = "x" },
-			want: []string{"elements[2].type:unsupported"}},
+			want: []string{"elements[2].slot:unsupported"}},
 		{name: "gap duration", edit: func(f *Format) { f.Elements[5].Duration = new(0.0) },
 			want: []string{"elements[5].duration:out_of_range"}},
 		{name: "unknown anchors", edit: func(f *Format) { f.Bed.First, f.Bed.Last = "nope", "" },

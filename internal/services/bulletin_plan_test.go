@@ -67,8 +67,10 @@ func TestBuildPlan(t *testing.T) {
 			f.Elements[2].Offset = new(0.0)
 			f.Bed.LeadIn, f.Bed.FadeSeconds, f.Bed.End = models.LeadIn{Seconds: new(2.0)}, new(0.0), "cut"
 		}, want: "opener@0 intro@-2.5 s1:11@0 sting@0 s2:22@0 silence@0 outro@0 bed[1..6 lead=2 fade=0]"},
-		{name: "empty bed range is dry", assets: without("intro"), edit: func(f *models.Format) { f.Bed.First, f.Bed.Last = "intro", "intro" },
-			want: "opener@0 s1:11@0 sting@0 s2:22@0 silence@0 outro@0"},
+		// Even a required bed that is missing: an empty range is dry.
+		{name: "empty bed range is dry", assets: without("intro", "jingle"), edit: func(f *models.Format) {
+			f.Bed.First, f.Bed.Last, f.Bed.Required = "intro", "intro", nil
+		}, want: "opener@0 s1:11@0 sting@0 s2:22@0 silence@0 outro@0"},
 		{name: "required opener missing", assets: without("opener"), wantErr: `opener: required station asset "opener" is missing`},
 		{name: "required bed missing", assets: without("jingle"), edit: func(f *models.Format) { f.Bed.Required = nil },
 			wantErr: `bed: required station_voice asset "jingle" is missing`},
@@ -89,7 +91,7 @@ func TestBuildPlan(t *testing.T) {
 			if tt.edit != nil {
 				tt.edit(&format)
 			}
-			plan, err := buildPlan(&format, []int64{11, 22}, tt.assets, 1)
+			plan, err := buildPlan(&format, []PlanStory{{11, "11.wav"}, {22, "22.wav"}}, tt.assets, 1)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want %q", err, tt.wantErr)
@@ -114,7 +116,7 @@ func describePlan(t *testing.T, plan *BulletinPlan) string {
 	for _, e := range plan.Elements {
 		id := e.ID
 		if e.Type == models.ElementStory {
-			id = fmt.Sprintf("%s:%d", id, e.StoryID)
+			id = fmt.Sprintf("%s:%d", id, e.Story.ID)
 		}
 		if (e.Asset == nil) != (e.Type == models.ElementStory || e.Type == models.ElementGap) {
 			t.Errorf("%s: asset = %v", e.ID, e.Asset)
@@ -129,7 +131,7 @@ func describePlan(t *testing.T, plan *BulletinPlan) string {
 
 func TestBuildPlanNeedsOneStoryPerBlock(t *testing.T) {
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}}}
-	if _, err := buildPlan(format, []int64{1, 2}, nil, 1); err == nil {
+	if _, err := buildPlan(format, []PlanStory{{1, "1.wav"}, {2, "2.wav"}}, nil, 1); err == nil {
 		t.Fatal("want an error for two stories in one story block")
 	}
 }
