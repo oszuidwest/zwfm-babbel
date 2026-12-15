@@ -8,12 +8,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// StationUpdate contains optional fields for updating a station.
-// Nil pointer fields are not updated.
-type StationUpdate struct {
-	Name *string `gorm:"column:name"`
-}
-
 // StationRepository provides station data access using GORM.
 type StationRepository struct {
 	*GormRepository[models.Station]
@@ -43,9 +37,9 @@ func (r *StationRepository) SetFormat(ctx context.Context, id int64, format *mod
 	return r.UpdateByID(ctx, id, &models.Station{Format: format})
 }
 
-// Update updates an existing station. Nil pointer fields are skipped.
-func (r *StationRepository) Update(ctx context.Context, id int64, u *StationUpdate) error {
-	return updateFields(ctx, id, u, r.UpdateByID)
+// Rename sets a station's name.
+func (r *StationRepository) Rename(ctx context.Context, id int64, name string) error {
+	return r.UpdateByID(ctx, id, &models.Station{Name: name})
 }
 
 var stationFieldMapping = FieldMapping{

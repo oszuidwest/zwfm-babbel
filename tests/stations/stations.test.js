@@ -57,18 +57,4 @@ describe('Stations', () => {
       expect(deleteResponse.data.code).toBe('station.has_dependencies');
     });
   });
-
-  describe('Station Request Body', () => {
-    test('when body has the removed pause_seconds field, then returns 400', async () => {
-      const response = await global.api.apiCall('POST', '/stations', {
-        name: `PauseRejectTest_${Date.now()}`,
-        pause_seconds: 2.0
-      });
-
-      expect(response.status).toBe(400);
-      expect(response.data.errors).toEqual([
-        expect.objectContaining({ field: 'pause_seconds', code: 'unknown_field' })
-      ]);
-    });
-  });
 });

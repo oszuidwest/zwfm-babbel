@@ -238,8 +238,7 @@ func WriteTempFile(dir string, r io.Reader, pattern string) (string, error) {
 	return out.Name(), nil
 }
 
-// StationRequest is the JSON body for creating or replacing radio station
-// settings.
+// StationRequest is the JSON body for creating or renaming a station.
 type StationRequest struct {
 	Name string `json:"name" binding:"required,notblank,max=255"`
 }

@@ -3,7 +3,6 @@ package handlers
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
 
@@ -55,7 +54,7 @@ func (h *Handlers) CreateStation(c *gin.Context) {
 	utils.CreatedWithLocation(c, station.ID, "/api/v1/stations", "Station created successfully")
 }
 
-// UpdateStation replaces the editable station configuration fields.
+// UpdateStation renames a station.
 func (h *Handlers) UpdateStation(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
@@ -67,7 +66,7 @@ func (h *Handlers) UpdateStation(c *gin.Context) {
 		return
 	}
 
-	updated, err := h.stationSvc.Update(c.Request.Context(), id, &services.UpdateStationRequest{Name: &req.Name})
+	updated, err := h.stationSvc.Update(c.Request.Context(), id, req.Name)
 	if err != nil {
 		handleServiceError(c, err, "Station")
 		return

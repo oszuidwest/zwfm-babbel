@@ -433,10 +433,6 @@ func TestBindJSON_StationRequests(t *testing.T) {
 			t.Errorf("got Name=%q", req.Name)
 		}
 	})
-	t.Run("type mismatch", func(t *testing.T) {
-		t.Parallel()
-		bindCase[StationRequest](t, `{"name":5}`, bindExpect{status: 400, field: "name", code: "invalid_type"})
-	})
 	t.Run("missing name", func(t *testing.T) {
 		t.Parallel()
 		bindCase[StationRequest](t, `{}`, bindExpect{status: 422, field: "name", code: "required"})

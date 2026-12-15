@@ -52,9 +52,7 @@ func buildPlan(
 			return audio.Plan{}, err
 		}
 		if block != nil {
-			if e.Offset != nil {
-				block.Offset = *e.Offset
-			}
+			block.Offset = e.Offset
 			plan.Blocks = append(plan.Blocks, *block)
 		}
 		if format.Bed != nil && e.ID == format.Bed.Last {

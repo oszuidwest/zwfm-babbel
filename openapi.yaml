@@ -874,7 +874,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StationCreateInput'
+              $ref: '#/components/schemas/StationInput'
       responses:
         '201':
           description: Station created
@@ -4465,20 +4465,6 @@ components:
             $ref: '#/components/schemas/PronunciationRuleInput'
           description: Complete replacement inline-IPA rule set. Empty array clears all rules.
 
-    StationCreateInput:
-      type: object
-      additionalProperties: false
-      required:
-        - name
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 255
-          pattern: '[^\s\x85]'
-          description: Unique station name (must be unique across all stations)
-          x-unique: true
-
     StationFormat:
       type: object
       required: [format]
@@ -4496,9 +4482,9 @@ components:
         bed. Every story block must be filled from the station's eligible
         stories, so the number of story blocks is the number of playable
         stories a bulletin needs. Each block starts at the preceding block's
-        end plus its `offset`, 0 when omitted; a pause is a `gap` block. A
-        missing optional asset skips its block, and its offset, before the
-        times are set.
+        end plus its `offset`, so a pause is a `gap` block or a positive
+        offset. A missing optional asset skips its block, and its offset,
+        before the times are set.
       required: [version, elements]
       properties:
         version:
@@ -4552,7 +4538,8 @@ components:
           type: number
           minimum: -3600
           maximum: 3600
-          description: Seconds after the preceding block's end, 0 when omitted; negative overlaps it
+          default: 0
+          description: Seconds after the preceding block's end; negative overlaps it
 
     FormatBed:
       type: object
