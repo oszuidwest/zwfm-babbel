@@ -49,11 +49,11 @@ type Config struct {
 // AllowedOrigins returns the comma-separated CORS and OAuth allowlist: the
 // origin of FrontendURL plus the ALLOWED_ORIGINS entries.
 func (c *Config) AllowedOrigins() string {
-	origin, err := originFromURL(c.FrontendURL)
+	frontend, err := parseAbsoluteURL(c.FrontendURL)
 	if err != nil {
 		return c.Server.AllowedOrigins
 	}
-	return origin + "," + c.Server.AllowedOrigins
+	return frontend.Scheme + "://" + frontend.Host + "," + c.Server.AllowedOrigins
 }
 
 // NotificationConfig defines alert e-mail delivery.
@@ -130,7 +130,9 @@ func (z *ZabbixConfig) Address() (string, error) {
 	if err != nil {
 		host, port = strings.Trim(z.Server, "[]"), "10051"
 	}
-	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || host == "" {
+	// A colon left in host is only valid in an IPv6 address.
+	invalidHost := host == "" || strings.Contains(host, ":") && net.ParseIP(host) == nil
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || invalidHost {
 		return "", fmt.Errorf("BABBEL_ZABBIX_SERVER must be host or host:port with a port from 1 to 65535, got %q", z.Server)
 	}
 	return net.JoinHostPort(host, port), nil
@@ -260,8 +262,10 @@ func (c *Config) Validate() error {
 	if err := c.validateCore(); err != nil {
 		return err
 	}
-	if err := c.validateAuth(); err != nil {
-		return err
+	if c.Auth.Method.SupportsOIDC() {
+		if err := c.validateOIDC(); err != nil {
+			return err
+		}
 	}
 	if err := c.validateAllowedOrigins(); err != nil {
 		return err
@@ -406,16 +410,6 @@ func (c *Config) validateCore() error {
 	if t := c.Audio.TrimSilenceDB; t != nil && !(*t >= -90 && *t <= -20) {
 		return fmt.Errorf("BABBEL_AUDIO_TRIM_SILENCE_DB must be between -90 and -20 dBFS (got %v)", *t)
 	}
-	return nil
-}
-
-func (c *Config) validateAuth() error {
-	if c.Auth.Method.SupportsOIDC() {
-		if err := c.validateOIDC(); err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 

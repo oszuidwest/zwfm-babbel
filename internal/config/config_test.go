@@ -300,15 +300,19 @@ func TestValidateAllowedOrigins(t *testing.T) {
 
 func TestAllowedOriginsAddsFrontendOrigin(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct{ frontend, extra, want string }{
-		{"", "", ""},
-		{"https://App.example.com/login", "", "https://app.example.com,"},
-		{"https://app.example.com/", "http://localhost:5173", "https://app.example.com,http://localhost:5173"},
-		{"", "http://localhost:5173", "http://localhost:5173"},
+	for _, tt := range []struct {
+		frontend, extra, origin string
+		want                    bool
+	}{
+		{"https://App.example.com/login", "", "https://app.example.com", true},
+		{"https://app.example.com/", "http://localhost:5173", "http://localhost:5173", true},
+		{"https://app.example.com/", "http://localhost:5173", "https://app.example.com", true},
+		{"http://[::1]:5173/", "", "http://[::1]:5173", true},
+		{"", "", "https://app.example.com", false},
 	} {
 		cfg := &Config{FrontendURL: tt.frontend, Server: ServerConfig{AllowedOrigins: tt.extra}}
-		if got := cfg.AllowedOrigins(); got != tt.want {
-			t.Errorf("AllowedOrigins() with %q and %q = %q, want %q", tt.frontend, tt.extra, got, tt.want)
+		if got := NewOriginChecker(cfg.AllowedOrigins()).Allowed(tt.origin); got != tt.want {
+			t.Errorf("frontend %q, extra %q: Allowed(%q) = %v, want %v", tt.frontend, tt.extra, tt.origin, got, tt.want)
 		}
 	}
 
@@ -530,6 +534,7 @@ func TestZabbixAddress(t *testing.T) {
 		"zabbix.example:x":     "",
 		"zabbix.example:":      "",
 		":10051":               "",
+		"zabbix.example:1:2":   "",
 	} {
 		got, err := (&ZabbixConfig{Server: server}).Address()
 		if got != want || (err != nil) != (want == "") {

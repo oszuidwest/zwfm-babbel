@@ -206,7 +206,7 @@ info:
 
     Cross-Origin Resource Sharing (CORS) is configurable:
     - The origin of `BABBEL_FRONTEND_URL` and the `BABBEL_ALLOWED_ORIGINS` entries are allowed
-    - Both empty/unset: API-only access (no browser access)
+    - Both empty/unset: no cross-origin browser access
     - Only these origins can access from browsers
     - Credentials (cookies) are supported when origin is allowed
     - Cross-origin writes from a browser on an unlisted origin get a 403. Requests
