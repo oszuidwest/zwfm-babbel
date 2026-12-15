@@ -333,9 +333,11 @@ func TestServiceFlappingAlertCancelsQueuedRecovery(t *testing.T) {
 	gate := &gatedMailer{inner: recorder, started: make(chan struct{}, 2), release: make(chan struct{})}
 	svc.mailer = gate
 	svc.logPath = filepath.Join(t.TempDir(), "alerts.jsonl")
-	event := Event{Key: "database:connection", Summary: "Database down"}
+	event := Event{Key: "database", Summary: "Database down", RequiresThreshold: true}
 
-	svc.Alert(t.Context(), event)
+	for range failureThreshold {
+		svc.Alert(t.Context(), event)
+	}
 	select {
 	case <-gate.started:
 	case <-time.After(time.Second):
@@ -345,8 +347,12 @@ func TestServiceFlappingAlertCancelsQueuedRecovery(t *testing.T) {
 	// The condition flaps while the alert e-mail is still in flight: the
 	// recovery must be cancelled by the alert that follows it.
 	svc.Resolve(t.Context(), event.Key, "Database recovered", "")
+	now = now.Add(2 * failureWindow) // The recurrence is the first failure in a new window.
 	svc.Alert(t.Context(), event)
 
+	if got := activeKeys(svc); !slices.Equal(got, []string{event.Key}) {
+		t.Errorf("after recurrence: active = %q, want %q", got, event.Key)
+	}
 	close(gate.release)
 	svc.work.Wait()
 	if got := recorder.count(); got != 1 {
@@ -367,28 +373,6 @@ func TestServiceFlappingAlertCancelsQueuedRecovery(t *testing.T) {
 	}
 	if alerts, recoveries := strings.Count(string(data), `"type":"alert"`), strings.Count(string(data), `"type":"resolved"`); alerts != 2 || recoveries != 2 {
 		t.Fatalf("alert log = %s, want 2 alerts and 2 recoveries", data)
-	}
-}
-
-// A thresholded recurrence that cancels a queued recovery makes the
-// condition active again, also after the failure window has expired.
-func TestServiceRecurrenceCancellingRecoveryReactivates(t *testing.T) {
-	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
-	svc, recorder := newTestService(&now)
-	defer svc.Close()
-	gate := &gatedMailer{inner: recorder, started: make(chan struct{}, 2), release: make(chan struct{})}
-	svc.mailer = gate
-	defer close(gate.release) // before Close, also when the test fails
-	event := Event{Key: "database", Summary: "Database down", RequiresThreshold: true}
-	for range failureThreshold {
-		svc.Alert(t.Context(), event)
-	}
-	<-gate.started
-	svc.Resolve(t.Context(), event.Key, "Database recovered", "")
-	now = now.Add(2 * failureWindow)
-	svc.Alert(t.Context(), event)
-	if got := activeKeys(svc); !slices.Equal(got, []string{event.Key}) {
-		t.Fatalf("active = %q, want the condition active again", got)
 	}
 }
 
