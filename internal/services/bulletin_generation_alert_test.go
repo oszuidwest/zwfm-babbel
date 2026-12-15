@@ -113,7 +113,8 @@ func TestBulletinCreateAlertsOnQueryFailure(t *testing.T) {
 }
 
 // A missing format and a shortage each raise their own alert with the
-// counts, also for zero; neither touches the station's bulletin alert.
+// counts, also for zero; neither touches the station's bulletin alert. A
+// missing asset raises the bulletin alert with its detail.
 func TestBulletinRefusalsRaiseTheirOwnAlert(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -124,6 +125,7 @@ func TestBulletinRefusalsRaiseTheirOwnAlert(t *testing.T) {
 		{apperrors.NoFormat(7), "bulletin_format:7", "no bulletin format"},
 		{apperrors.Shortage(7, 2, 3), "bulletin_shortage:7", "2 playable stories for 3 story blocks"},
 		{apperrors.Shortage(7, 0, 3), "bulletin_shortage:7", "0 playable stories for 3 story blocks"},
+		{apperrors.MissingAsset(`Required sound asset "opener" of station 7 is missing`), "bulletin:station:7", `asset "opener" of station 7`},
 	} {
 		alerts := &capturingAlerter{}
 		(&BulletinService{alerts: alerts}).ReportOutcome(t.Context(), 7, tt.err)

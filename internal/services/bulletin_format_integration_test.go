@@ -232,7 +232,8 @@ func (f *formatFixture) saveAsset(t *testing.T, scope models.AssetScope, owner i
 
 // A format plays the station's opener, the station-voice's intro over the
 // opener's end and its bed under the speech; a missing optional outro is
-// skipped, a missing required asset fails with the bulletin alert.
+// skipped, a missing required asset is bulletin.missing_asset with the
+// bulletin alert.
 func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 	f := newFormatFixture(t, 2)
 	id := f.station.ID
@@ -271,10 +272,37 @@ func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = f.service.Create(t.Context(), id)
-	if _, ok := errors.AsType[*apperrors.AudioError](err); !ok || !strings.Contains(err.Error()+fmt.Sprint(errors.Unwrap(err)), "opener") {
-		t.Fatalf("Create() without the required opener error = %v, want an audio failure naming it", err)
+	f.assertConfigConflict(t, err, apperrors.CodeBulletinMissingAsset,
+		fmt.Sprintf("Required sound asset \"opener\" of station %d is missing", id))
+}
+
+// assertConfigConflict checks the conflict and that the bulletin alert,
+// raised last, carries its detail.
+func (f *formatFixture) assertConfigConflict(t *testing.T, err error, code, detail string) {
+	t.Helper()
+	if conflict, ok := errors.AsType[*apperrors.ConflictError](err); !ok || conflict.Code != code || conflict.Message != detail {
+		t.Fatalf("Create() error = %v, want %s %q", err, code, detail)
 	}
-	if keys := f.alertKeys(); keys[len(keys)-1] != fmt.Sprintf("bulletin:station:%d", id) {
-		t.Fatalf("alerts = %v, want the bulletin alert last", keys)
+	last := f.alerts.events[len(f.alerts.events)-1]
+	if last.Key != fmt.Sprintf("bulletin:station:%d", f.station.ID) || last.Details != detail {
+		t.Fatalf("last alert = %+v, want the bulletin alert with %q", last, detail)
 	}
+}
+
+// A backtime bed whose head and ending outlast its window is
+// bulletin.invalid_backtime with the bulletin alert.
+func TestBulletinService_ImpossibleBacktime(t *testing.T) {
+	f := newFormatFixture(t, 1)
+	id := f.station.ID
+	f.saveAsset(t, models.AssetScopeStation, id,
+		models.Asset{Slot: "bed", Kind: models.AssetSound, LoopStart: new(4.0), LoopEnd: new(8.0)}, "sine=frequency=200:duration=10")
+	format := &models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}},
+		Bed: &models.FormatBed{Scope: models.AssetScopeStation, Slot: "bed", First: "s1", Last: "s1",
+			LeadIn: models.LeadIn{Seconds: new(0.0)}, End: models.BedEndBacktime}}
+	if _, err := f.stations.SetFormat(t.Context(), id, format); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.service.Create(t.Context(), id)
+	f.assertConfigConflict(t, err, apperrors.CodeBulletinInvalidBacktime, fmt.Sprintf(
+		"The bed of station %d cannot backtime: the 1.000 s window cannot hold the 4.000 s head and the 2.000 s ending", id))
 }

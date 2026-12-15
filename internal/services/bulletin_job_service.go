@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -202,7 +203,8 @@ const (
 var errGenerationPanic = errors.New("bulletin generation panicked")
 
 // resolveJobOutcome decides how to finalize an attempt. Deterministic failures
-// (a missing format, too few stories, panics, an elapsed generation budget,
+// (a missing format, too few stories, a missing asset, an impossible
+// backtime, panics, an elapsed generation budget,
 // real audio errors) stay terminal even when shutdown starts concurrently;
 // cancellations requeue. The audio layer joins ctx errors into killed FFmpeg
 // runs, but database drivers can surface cancellation as unrelated connection
@@ -230,13 +232,23 @@ func resolveJobOutcome(workerCtx context.Context, err error) jobResolution {
 	}
 }
 
-// isRefusal reports a generation the station's setup refuses: no format or
-// too few stories. It is no server failure, and a retry would fail the same.
+// isRefusal reports a generation the station's setup refuses: too few
+// stories or a setup conflict. It is no server failure, and a retry would
+// fail the same.
 func isRefusal(err error) bool {
-	if _, ok := errors.AsType[*apperrors.ShortageError](err); ok {
-		return true
+	_, shortage := errors.AsType[*apperrors.ShortageError](err)
+	return shortage || setupConflict(err) != nil
+}
+
+// setupConflict returns the conflict of no format, a missing asset or an
+// impossible backtime, or nil.
+func setupConflict(err error) *apperrors.ConflictError {
+	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
+	if ok && slices.Contains([]string{apperrors.CodeBulletinNoFormat, apperrors.CodeBulletinMissingAsset,
+		apperrors.CodeBulletinInvalidBacktime}, conflict.Code) {
+		return conflict
 	}
-	return isNoFormat(err)
+	return nil
 }
 
 func isNoFormat(err error) bool {
@@ -358,7 +370,7 @@ func bulletinJobError(err error) (code, detail string) {
 	if shortage, ok := errors.AsType[*apperrors.ShortageError](err); ok {
 		return shortage.Code(), shortage.Error()
 	}
-	if conflict, ok := errors.AsType[*apperrors.ConflictError](err); ok && conflict.Code == apperrors.CodeBulletinNoFormat {
+	if conflict := setupConflict(err); conflict != nil {
 		return conflict.Code, conflict.Message
 	}
 	if errors.Is(err, context.DeadlineExceeded) {

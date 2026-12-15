@@ -3,6 +3,7 @@ package services
 import (
 	"fmt"
 
+	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/audio"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -15,18 +16,37 @@ type AssetRef struct {
 	Slot  string
 }
 
+// assetOwners holds the IDs the asset scopes resolve on.
+type assetOwners struct{ station, stationVoice int64 }
+
+func (o assetOwners) id(scope models.AssetScope) int64 {
+	if scope == models.AssetScopeStationVoice {
+		return o.stationVoice
+	}
+	return o.station
+}
+
+// name gives slot and its owner, as in `"opener" of station 3`.
+func (o assetOwners) name(scope models.AssetScope, slot string) string {
+	owner := "station"
+	if scope == models.AssetScopeStationVoice {
+		owner = "station-voice"
+	}
+	return fmt.Sprintf("%q of %s %d", slot, owner, o.id(scope))
+}
+
 // buildPlan fills the format's story blocks from left to right with the
 // pinned story files in playback order and resolves its asset references in
-// assets, whose files are pinned too. A missing optional asset drops its
-// block, or the bed, before offsets are applied; a missing required one or an
-// asset of the wrong kind fails.
+// assets of owners, whose files are pinned too. A missing optional asset
+// drops its block, or the bed, before offsets are applied; a missing required
+// one or an asset of the wrong kind fails with bulletin.missing_asset.
 func buildPlan(
-	format *models.Format, stories []string, assets map[AssetRef]models.Asset, pauseSeconds float64,
+	format *models.Format, stories []string, assets map[AssetRef]models.Asset, owners assetOwners, pauseSeconds float64,
 ) (audio.Plan, error) {
 	if n := format.StoryBlocks(); n != len(stories) {
 		return audio.Plan{}, fmt.Errorf("%d stories for %d story blocks", len(stories), n)
 	}
-	resolver := planAssets(assets)
+	resolver := planAssets{assets, owners}
 	var plan audio.Plan
 	var previous models.ElementType
 	position := make(map[string]int, len(format.Elements)) // element ID to plan index
@@ -67,19 +87,23 @@ func buildPlan(
 }
 
 // planAssets resolves format references to the bulletin's assets.
-type planAssets map[AssetRef]models.Asset
+type planAssets struct {
+	assets map[AssetRef]models.Asset
+	owners assetOwners
+}
 
 // resolve returns the asset, or nil after logging a missing optional one.
 func (a planAssets) resolve(id string, scope models.AssetScope, slot string, kind models.AssetKind, required bool) (*models.Asset, error) {
-	asset, ok := a[AssetRef{scope, slot}]
+	asset, ok := a.assets[AssetRef{scope, slot}]
 	switch {
 	case !ok && required:
-		return nil, fmt.Errorf("%s: required %s asset %q is missing", id, scope, slot)
+		return nil, apperrors.MissingAsset(fmt.Sprintf("Required %s asset %s is missing", kind, a.owners.name(scope, slot)))
 	case !ok:
 		logger.Info("Skipping missing optional bulletin asset", "element", id, "scope", scope, "slot", slot)
 		return nil, nil
 	case asset.Kind != kind:
-		return nil, fmt.Errorf("%s: %s asset %q is %s, want %s", id, scope, slot, asset.Kind, kind)
+		return nil, apperrors.MissingAsset(fmt.Sprintf("Asset %s is %s, but the format needs %s",
+			a.owners.name(scope, slot), asset.Kind, kind))
 	}
 	return &asset, nil
 }
@@ -109,10 +133,12 @@ func (a planAssets) bed(format *models.Format, position map[string]int) (*audio.
 	case asset.MixPoint != nil:
 		planBed.LeadIn = *asset.MixPoint
 	default:
-		return nil, fmt.Errorf("bed: lead-in uses the mix point of %s asset %q, which has none", bed.Scope, bed.Slot)
+		return nil, apperrors.MissingAsset(fmt.Sprintf("Bed asset %s has no mix point for the lead-in",
+			a.owners.name(bed.Scope, bed.Slot)))
 	}
 	if bed.End == models.BedEndBacktime && asset.LoopEnd == nil {
-		return nil, fmt.Errorf("bed: backtime needs a recorded ending, but %s asset %q has no loop end", bed.Scope, bed.Slot)
+		return nil, apperrors.InvalidBacktime(fmt.Sprintf("Bed asset %s cannot backtime: it has no loop end",
+			a.owners.name(bed.Scope, bed.Slot)))
 	}
 	switch {
 	case bed.FadeSeconds != nil:

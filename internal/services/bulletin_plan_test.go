@@ -2,10 +2,12 @@ package services
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/audio"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 )
@@ -72,16 +74,16 @@ func TestBuildPlan(t *testing.T) {
 		{name: "empty bed range is dry", assets: without("intro", "jingle"), edit: func(f *models.Format) {
 			f.Bed.First, f.Bed.Last, f.Bed.Required = "intro", "intro", nil
 		}, want: "opener.wav@0 11.wav*@0 sting.wav@0 22.wav*@0 gap0.5@0 outro.wav*@0"},
-		{name: "required opener missing", assets: without("opener"), wantErr: `opener: required station asset "opener" is missing`},
+		{name: "required opener missing", assets: without("opener"), wantErr: `bulletin.missing_asset Required sound asset "opener" of station 3 is missing`},
 		{name: "required bed missing", assets: without("jingle"), edit: func(f *models.Format) { f.Bed.Required = nil },
-			wantErr: `bed: required station_voice asset "jingle" is missing`},
+			wantErr: `bulletin.missing_asset Required sound asset "jingle" of station-voice 7 is missing`},
 		{name: "wrong kind", assets: full, edit: func(f *models.Format) { f.Elements[0].Slot = "intro"; f.Elements[0].Scope = "station_voice" },
-			wantErr: `opener: station_voice asset "intro" is speech, want sound`},
+			wantErr: `bulletin.missing_asset Asset "intro" of station-voice 7 is speech, but the format needs sound`},
 		{name: "mix point cue without a mix point", assets: map[AssetRef]models.Asset{{"station", "opener"}: sound("o.wav"), {"station_voice", "jingle"}: sound("j.wav")},
-			wantErr: "bed: lead-in uses the mix point"},
+			wantErr: `bulletin.missing_asset Bed asset "jingle" of station-voice 7 has no mix point for the lead-in`},
 		{name: "backtime without a recorded ending", edit: func(f *models.Format) { f.Bed.End = "backtime" },
 			assets:  map[AssetRef]models.Asset{{"station", "opener"}: sound("o.wav"), {"station_voice", "jingle"}: {File: "j.wav", Kind: models.AssetSound, MixPoint: new(1.0)}},
-			wantErr: "bed: backtime needs a recorded ending"},
+			wantErr: `bulletin.invalid_backtime Bed asset "jingle" of station-voice 7 cannot backtime: it has no loop end`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,9 +94,10 @@ func TestBuildPlan(t *testing.T) {
 			if tt.edit != nil {
 				tt.edit(&format)
 			}
-			plan, err := buildPlan(&format, []string{"11.wav", "22.wav"}, tt.assets, 1)
+			plan, err := buildPlan(&format, []string{"11.wav", "22.wav"}, tt.assets, assetOwners{3, 7}, 1)
 			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				conflict, _ := errors.AsType[*apperrors.ConflictError](err)
+				if conflict == nil || conflict.Code+" "+conflict.Message != tt.wantErr {
 					t.Fatalf("err = %v, want %q", err, tt.wantErr)
 				}
 				return
@@ -131,7 +134,7 @@ func describePlan(plan audio.Plan) string {
 
 func TestBuildPlanNeedsOneStoryPerBlock(t *testing.T) {
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}}}
-	if _, err := buildPlan(format, []string{"1.wav", "2.wav"}, nil, 1); err == nil {
+	if _, err := buildPlan(format, []string{"1.wav", "2.wav"}, nil, assetOwners{}, 1); err == nil {
 		t.Fatal("want an error for two stories in one story block")
 	}
 }

@@ -58,6 +58,12 @@ func TestResolveJobOutcome(t *testing.T) {
 			want: jobFailed,
 		},
 		{
+			name: "impossible backtime stays terminal during shutdown",
+			ctx:  shutdown,
+			err:  apperrors.InvalidBacktime("The bed of station 4 cannot backtime"),
+			want: jobFailed,
+		},
+		{
 			// The audio layer joins ctx errors into runs killed by cancellation.
 			name: "killed generation requeues during shutdown",
 			ctx:  shutdown,
@@ -197,6 +203,12 @@ func TestBulletinJobError(t *testing.T) {
 			err:        apperrors.NoFormat(12),
 			wantCode:   "bulletin.no_format",
 			wantDetail: "station 12 has no bulletin format",
+		},
+		{
+			name:       "missing asset",
+			err:        apperrors.MissingAsset(`Required sound asset "opener" of station 12 is missing`),
+			wantCode:   "bulletin.missing_asset",
+			wantDetail: `Required sound asset "opener" of station 12 is missing`,
 		},
 		{
 			name:       "timeout",

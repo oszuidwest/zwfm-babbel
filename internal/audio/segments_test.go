@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -107,16 +108,16 @@ func TestLayout(t *testing.T) {
 		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), ending: frames(2), fadeFrom: frames(5), end: frames(5)}, end: frames(5)},
 	}, {
 		name:    "backtime of a loop to the end of the file",
-		wantErr: "backtime needs a recorded ending",
+		wantErr: "bed cannot backtime: it has no recorded ending after the loop end",
 	}, {
 		name:    "backtime of a loop to the end of the file in stored milliseconds",
-		wantErr: "backtime needs a recorded ending",
+		wantErr: "bed cannot backtime: it has no recorded ending after the loop end",
 	}, {
 		name:    "backtime window shorter than head and ending",
-		wantErr: "the 5.000 s window cannot hold the 1.000 s head and the 5.000 s ending",
+		wantErr: "bed cannot backtime: the 5.000 s window cannot hold the 1.000 s head and the 5.000 s ending",
 	}, {
 		name:    "one-shot backtime loop too short",
-		wantErr: "the 1.000 s loop region plays once and cannot fill 3.000 s",
+		wantErr: "bed cannot backtime: the 1.000 s loop region plays once and cannot fill 3.000 s",
 	}, {
 		name:    "too many inputs",
 		plan:    Plan{Blocks: slices.Repeat([]Block{{Path: "f.wav"}}, maxBulletinInputs+1)},
@@ -177,7 +178,8 @@ func TestLayout(t *testing.T) {
 			}
 			got, err := layout(tt.plan, lengths, frames(tt.bedLength))
 			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				_, backtime := errors.AsType[*BacktimeError](err)
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || backtime != strings.HasPrefix(tt.wantErr, "bed cannot backtime") {
 					t.Fatalf("layout error = %v, want %q", err, tt.wantErr)
 				}
 				return

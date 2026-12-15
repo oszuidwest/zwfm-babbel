@@ -310,6 +310,11 @@ paths:
         - If fewer playable stories than story blocks are available: Returns 409
           `bulletin.no_stories` for none, otherwise `bulletin.insufficient_stories`,
           with a detail such as "2 playable stories for 3 story blocks"
+        - If a required asset of the format is missing, an asset has the wrong kind, or the
+          bed's lead-in needs a mix point its asset lacks: Returns 409 `bulletin.missing_asset`,
+          with a detail that names the slot and its station or station-voice
+        - If the bed cannot backtime: Returns 409 `bulletin.invalid_backtime`, with a detail
+          that says why
         - If a referenced resource disappears during generation: Returns 409 `bulletin.reference_missing`
 
         **Concurrency**: Only one bulletin can be generated per station at a time.
@@ -416,7 +421,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         '409':
-          description: The station has no format (`bulletin.no_format`), too few playable stories for its story blocks (`bulletin.no_stories`, `bulletin.insufficient_stories`), or a referenced resource disappeared during generation (`bulletin.reference_missing`)
+          description: The station has no format (`bulletin.no_format`), too few playable stories for its story blocks (`bulletin.no_stories`, `bulletin.insufficient_stories`), a required asset is missing or unusable (`bulletin.missing_asset`), the bed cannot backtime (`bulletin.invalid_backtime`), or a referenced resource disappeared during generation (`bulletin.reference_missing`)
           content:
             application/problem+json:
               schema:
@@ -452,6 +457,26 @@ paths:
                     instance: "/public/stations/1/bulletin.wav"
                     code: "bulletin.insufficient_stories"
                     hint: "Add playable stories, or remove story blocks from the station format"
+                missing_asset:
+                  summary: A required asset is missing
+                  value:
+                    type: "https://babbel.api/problems/bulletin.missing_asset"
+                    title: "Conflict"
+                    status: 409
+                    detail: "Required sound asset \"opener\" of station 1 is missing"
+                    instance: "/public/stations/1/bulletin.wav"
+                    code: "bulletin.missing_asset"
+                    hint: "Upload the asset, or change the station's format"
+                invalid_backtime:
+                  summary: The bed cannot backtime
+                  value:
+                    type: "https://babbel.api/problems/bulletin.invalid_backtime"
+                    title: "Conflict"
+                    status: 409
+                    detail: "The bed of station 1 cannot backtime: the 5.000 s window cannot hold the 4.000 s head and the 2.000 s ending"
+                    instance: "/public/stations/1/bulletin.wav"
+                    code: "bulletin.invalid_backtime"
+                    hint: "Fix the bed asset's loop cues, or change the station's format"
                 reference_missing:
                   summary: A resource disappeared during generation
                   value:
@@ -5273,6 +5298,7 @@ components:
           description: |
             Stable failure code when status is failed: `bulletin.no_format`,
             `bulletin.no_stories`, `bulletin.insufficient_stories`,
+            `bulletin.missing_asset`, `bulletin.invalid_backtime`,
             `internal.timeout`, `audio.processing_failed`,
             `internal.retries_exhausted`, or `internal.generation_failed`
         error_detail:
@@ -5320,6 +5346,8 @@ components:
         - `bulletin.no_format` - 409 the station has no bulletin format
         - `bulletin.no_stories` - 409 no playable stories for the station's story blocks
         - `bulletin.insufficient_stories` - 409 fewer playable stories than story blocks
+        - `bulletin.missing_asset` - 409 a required asset of the format is missing, an asset has the wrong kind, or the bed's lead-in needs a mix point its asset lacks
+        - `bulletin.invalid_backtime` - 409 the format's bed cannot backtime
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS.
           `story.no_voice` also applies to an audio upload.
@@ -5857,6 +5885,8 @@ components:
         - `bulletin.no_format` - The station has no bulletin format
         - `bulletin.no_stories` - No playable stories for the station's story blocks
         - `bulletin.insufficient_stories` - Fewer playable stories than story blocks, for example "2 playable stories for 3 story blocks"
+        - `bulletin.missing_asset` - A required asset of the format is missing, an asset has the wrong kind, or the bed's lead-in needs a mix point its asset lacks, for example "Required sound asset \"opener\" of station 1 is missing"
+        - `bulletin.invalid_backtime` - The format's bed cannot backtime; the detail says why
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - The story or voice is not ready for TTS
         - `story.delete_event_mismatch` - A conditional restore named a delete audit event that is not the story's latest delete event

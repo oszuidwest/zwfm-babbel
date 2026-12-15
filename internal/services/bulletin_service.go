@@ -198,8 +198,8 @@ func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle f
 // resolvePlan pins the assets the station's format references, station
 // assets on the station and station-voice assets on stationVoiceID, and
 // builds the plan from them and the pinned stories in playback order. A
-// missing required asset or a wrong kind is an audio failure, which raises
-// the station's bulletin alert.
+// missing required asset or a wrong kind is a bulletin.missing_asset conflict,
+// which raises the station's bulletin alert.
 func (s *BulletinService) resolvePlan(
 	ctx context.Context, dir string, station *models.Station, stories []repository.BulletinStoryData, stationVoiceID int64,
 ) (audio.Plan, error) {
@@ -214,15 +214,12 @@ func (s *BulletinService) resolvePlan(
 		refs = append(refs, AssetRef{b.Scope, b.Slot})
 	}
 	assets := make(map[AssetRef]models.Asset, len(refs))
+	owners := assetOwners{station.ID, stationVoiceID}
 	for _, ref := range refs {
 		if _, ok := assets[ref]; ok {
 			continue
 		}
-		owner := station.ID
-		if ref.Scope == models.AssetScopeStationVoice {
-			owner = stationVoiceID
-		}
-		asset, err := s.pinAsset(ctx, dir, ref, owner)
+		asset, err := s.pinAsset(ctx, dir, ref, owners.id(ref.Scope))
 		if err != nil {
 			return audio.Plan{}, err
 		}
@@ -234,11 +231,11 @@ func (s *BulletinService) resolvePlan(
 	for i, story := range stories {
 		paths[i] = story.Path
 	}
-	plan, err := buildPlan(format, paths, assets, station.PauseSeconds)
-	if err != nil {
+	plan, err := buildPlan(format, paths, assets, owners, station.PauseSeconds)
+	if _, conflict := errors.AsType[*apperrors.ConflictError](err); err != nil && !conflict {
 		return audio.Plan{}, apperrors.Audio("Bulletin", "plan", err)
 	}
-	return plan, nil
+	return plan, err
 }
 
 // pinAsset resolves the asset in ref's slot of owner and pins its file in
@@ -287,6 +284,9 @@ func (s *BulletinService) generateBulletinAudio(
 	}()
 
 	duration, err := s.audioSvc.CreateBulletin(ctx, plan, temporaryPath)
+	if backtime, ok := errors.AsType[*audio.BacktimeError](err); ok {
+		return "", 0, apperrors.InvalidBacktime(fmt.Sprintf("The bed of station %d cannot backtime: %s", stationID, backtime.Reason))
+	}
 	if err != nil {
 		return "", 0, apperrors.Audio("Bulletin", "generate", err)
 	}
@@ -406,8 +406,9 @@ func (s *BulletinService) ReportUnservable(ctx context.Context, stationID, bulle
 
 // ReportOutcome reports how a request for a station's bulletin ended: a
 // stored or served bulletin resolves the station's bulletin alert, a database
-// or audio failure raises it. A missing format or a shortage raises its own
-// alert. A client error such as an unknown station does neither.
+// or audio failure, a missing asset or an impossible backtime raises it. A
+// missing format or a shortage raises its own alert. A client error such as
+// an unknown station does neither.
 func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, err error) {
 	if err == nil {
 		s.alerts.Resolve(ctx, bulletinAlertKey(stationID), fmt.Sprintf("Bulletins recovered for station %d", stationID),
@@ -431,7 +432,7 @@ func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, er
 		return
 	}
 	_, dbErr := errors.AsType[*apperrors.DatabaseError](err)
-	if !dbErr && !isAudioFailure(err) {
+	if !dbErr && !isAudioFailure(err) && !isRefusal(err) {
 		return
 	}
 	// Shutdown or a client cancel is no generation failure, an expired budget

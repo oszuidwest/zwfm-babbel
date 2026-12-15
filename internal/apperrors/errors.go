@@ -316,6 +316,8 @@ const (
 	CodeBulletinNoStories           = "bulletin.no_stories"
 	CodeBulletinInsufficientStories = "bulletin.insufficient_stories"
 	CodeBulletinNoFormat            = "bulletin.no_format"
+	CodeBulletinMissingAsset        = "bulletin.missing_asset"
+	CodeBulletinInvalidBacktime     = "bulletin.invalid_backtime"
 	CodeTimeout                     = "internal.timeout"
 	CodeAudioProcessingFailed       = "audio.processing_failed"
 	CodeGenerationFailed            = "internal.generation_failed"
@@ -354,4 +356,16 @@ func Shortage(stationID int64, playable, required int) *ShortageError {
 func NoFormat(stationID int64) *ConflictError {
 	return Conflict(CodeBulletinNoFormat, fmt.Sprintf("station %d has no bulletin format", stationID),
 		"Set the station's format with PUT /stations/{id}/format")
+}
+
+// MissingAsset is the conflict of a format asset that is missing at
+// generation or of another kind; detail names the slot and its owner.
+func MissingAsset(detail string) *ConflictError {
+	return Conflict(CodeBulletinMissingAsset, detail, "Upload the asset, or change the station's format")
+}
+
+// InvalidBacktime is the conflict of a backtime bed that cannot work; detail
+// says why.
+func InvalidBacktime(detail string) *ConflictError {
+	return Conflict(CodeBulletinInvalidBacktime, detail, "Fix the bed asset's loop cues, or change the station's format")
 }

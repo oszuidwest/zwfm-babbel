@@ -60,6 +60,13 @@ var ErrSilent = errors.New("audio is silent or too quiet")
 // decode, such as a corrupt, empty or non-audio file.
 var ErrUndecodable = errors.New("input is not decodable audio")
 
+// BacktimeError reports a backtime bed that cannot end on its last anchor.
+type BacktimeError struct{ Reason string }
+
+// Error gives the reason, as in "bed cannot backtime: the 5.000 s window
+// cannot hold the 1.000 s head and the 5.000 s ending".
+func (e *BacktimeError) Error() string { return "bed cannot backtime: " + e.Reason }
+
 // SilentError matches [ErrSilent] and names the loudness measurements. The
 // audio service does not log the rejection: a silent upload is a client
 // error, while silent TTS output is an upstream failure, so callers choose
@@ -553,7 +560,7 @@ func placeBed(p Bed, blocks []block, length int64) (bed, error) {
 
 	if p.End == models.BedEndBacktime {
 		if p.LoopEnd == nil {
-			return bed{}, errors.New("bed: backtime needs a recorded ending after the loop end")
+			return bed{}, &BacktimeError{"it has no recorded ending after the loop end"}
 		}
 		return b.backtime(p.Loop, loopFrom, loopTo, length)
 	}
@@ -585,13 +592,13 @@ func (b bed) backtime(loop bool, loopFrom, loopTo, length int64) (bed, error) {
 	switch {
 	// Cues are stored in milliseconds, so less is a loop to the end.
 	case ending < bulletinSampleRate/1000:
-		return bed{}, errors.New("bed: backtime needs a recorded ending after the loop end")
+		return bed{}, &BacktimeError{"it has no recorded ending after the loop end"}
 	case fill < 0:
-		return bed{}, fmt.Errorf("bed: the %.3f s window cannot hold the %.3f s head and the %.3f s ending",
-			seconds(b.end), seconds(loopFrom), seconds(ending))
+		return bed{}, &BacktimeError{fmt.Sprintf("the %.3f s window cannot hold the %.3f s head and the %.3f s ending",
+			seconds(b.end), seconds(loopFrom), seconds(ending))}
 	case fill > region && (!loop || region <= 0):
-		return bed{}, fmt.Errorf("bed: the %.3f s loop region plays once and cannot fill %.3f s",
-			seconds(region), seconds(fill))
+		return bed{}, &BacktimeError{fmt.Sprintf("the %.3f s loop region plays once and cannot fill %.3f s",
+			seconds(region), seconds(fill))}
 	}
 	b.loopFrom, b.ending = loopFrom, loopTo
 	if fill > 0 {
