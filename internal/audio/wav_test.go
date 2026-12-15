@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 )
 
-// wavFixture's fmt chunk ends and its data chunk starts at this offset.
+// A testutil.WAV fmt chunk ends and its data chunk starts at this offset.
 const fixtureData = 36
 
 func writeWAVFile(t *testing.T, data []byte) string {
@@ -22,7 +24,7 @@ func writeWAVFile(t *testing.T, data []byte) string {
 }
 
 func TestWAVDurationSkipsPaddedChunk(t *testing.T) {
-	plain := wavFixture(1, 1)
+	plain := testutil.WAV(1, 48000, 1)
 	data := slices.Insert(plain, fixtureData, []byte("junk\x03\x00\x00\x00abc\x00")...)
 	binary.LittleEndian.PutUint32(data[4:8], binary.LittleEndian.Uint32(data[4:8])+12) // the RIFF size covers the new chunk
 	got, err := WAVDuration(writeWAVFile(t, data))
@@ -32,7 +34,7 @@ func TestWAVDurationSkipsPaddedChunk(t *testing.T) {
 }
 
 func TestWAVDurationRefuses(t *testing.T) {
-	plain := wavFixture(1, 100)
+	plain := testutil.WAV(1, 48000, 100)
 	patched := func(at int, b ...byte) []byte {
 		data := slices.Clone(plain)
 		copy(data[at:], b)
@@ -46,7 +48,7 @@ func TestWAVDurationRefuses(t *testing.T) {
 		"short fmt":        patched(16, 15),
 		"no fmt chunk":     slices.Concat(plain[:12], plain[fixtureData:]),
 		"no data chunk":    plain[:fixtureData],
-		"empty data":       wavFixture(1, 0),
+		"empty data":       testutil.WAV(1, 48000, 0),
 		"data beyond file": plain[:len(plain)-2],
 		"data not last":    slices.Concat(plain, []byte("junk\x00\x00\x00\x00")),
 	}
@@ -62,7 +64,7 @@ func TestWAVDurationRefuses(t *testing.T) {
 func TestWAVLengthFallsBackToFFprobe(t *testing.T) {
 	svc, _ := newFFmpegService(t)
 	// Dropping one sample leaves exactly 1 ms of PCM at 48 kHz.
-	data := wavFixture(1, 49)
+	data := testutil.WAV(1, 48000, 49)
 	got, err := svc.wavLength(t.Context(), writeWAVFile(t, data[:len(data)-2]))
 	if err != nil || got != 0.001 {
 		t.Fatalf("wavLength = %v, %v; want 1 ms from ffprobe", got, err)

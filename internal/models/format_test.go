@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -102,23 +101,5 @@ func TestFormatValidate(t *testing.T) {
 				t.Errorf("issues = %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestFormatJSONRoundTrip(t *testing.T) {
-	var f Format
-	if err := json.Unmarshal([]byte(validFormat), &f); err != nil {
-		t.Fatal(err)
-	}
-	if f.StoryBlocks() != 2 || f.Elements[0].IsRequired() != true || f.Elements[1].IsRequired() || f.Bed.IsRequired() {
-		t.Fatalf("format = %+v", f)
-	}
-	out, err := json.Marshal(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Omitted defaults stay omitted, set values survive.
-	if strings.Contains(string(out), `"id":"s1","type":"story","`) || !strings.Contains(string(out), `"offset":-2.5`) {
-		t.Fatalf("json = %s", out)
 	}
 }

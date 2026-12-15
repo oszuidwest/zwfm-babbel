@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -23,21 +22,7 @@ import (
 // writeWAV writes a silent 8 kHz mono WAV of seconds.
 func writeWAV(t *testing.T, path string, seconds float64) {
 	t.Helper()
-	size := 2 * int(seconds*8000)
-	data := make([]byte, 44+size)
-	copy(data, "RIFF")
-	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8)) //nolint:gosec // Small test fixtures.
-	copy(data[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(data[16:], 16)
-	binary.LittleEndian.PutUint16(data[20:], 1)
-	binary.LittleEndian.PutUint16(data[22:], 1)
-	binary.LittleEndian.PutUint32(data[24:], 8000)
-	binary.LittleEndian.PutUint32(data[28:], 16000)
-	binary.LittleEndian.PutUint16(data[32:], 2)
-	binary.LittleEndian.PutUint16(data[34:], 16)
-	copy(data[36:], "data")
-	binary.LittleEndian.PutUint32(data[40:], uint32(size)) //nolint:gosec // Small test fixtures.
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := os.WriteFile(path, testutil.WAV(1, 8000, int(seconds*8000)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

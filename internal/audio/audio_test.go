@@ -2,7 +2,6 @@ package audio
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
+	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 )
 
 func TestParseLoudnormStats(t *testing.T) {
@@ -436,7 +436,7 @@ func TestService_ConvertRejectsUndecodableInput(t *testing.T) {
 		{name: "empty", tag: 1},
 	} {
 		path := filepath.Join(tempDir, tt.name+".wav")
-		if err := os.WriteFile(path, wavFixture(tt.tag, tt.samples), 0o600); err != nil {
+		if err := os.WriteFile(path, testutil.WAV(tt.tag, 48000, tt.samples), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		inputs = append(inputs, path)
@@ -492,24 +492,6 @@ func writeCorruptAAC(t *testing.T, ffmpegPath, path string) {
 	}
 }
 
-// wavFixture builds a mono 48 kHz WAV with an explicit format tag and size.
-func wavFixture(tag uint16, samples int) []byte {
-	data := make([]byte, 44+2*samples)
-	copy(data, "RIFF")
-	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8)) //nolint:gosec // Small controlled fixtures.
-	copy(data[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(data[16:], 16)
-	binary.LittleEndian.PutUint16(data[20:], tag)
-	binary.LittleEndian.PutUint16(data[22:], 1)
-	binary.LittleEndian.PutUint32(data[24:], 48000)
-	binary.LittleEndian.PutUint32(data[28:], 96000)
-	binary.LittleEndian.PutUint16(data[32:], 2)
-	binary.LittleEndian.PutUint16(data[34:], 16)
-	copy(data[36:], "data")
-	binary.LittleEndian.PutUint32(data[40:], uint32(2*samples)) //nolint:gosec // Small controlled fixtures.
-	return data
-}
-
 func TestService_ConvertAcceptsSupportedFormatsAndShortJingles(t *testing.T) {
 	t.Parallel()
 	svc, ffmpegPath := newFFmpegService(t)
@@ -529,7 +511,7 @@ func TestService_ConvertAcceptsSupportedFormatsAndShortJingles(t *testing.T) {
 	}
 	t.Run("single-sample jingle", func(t *testing.T) {
 		input := filepath.Join(t.TempDir(), "one-sample.wav")
-		if err := os.WriteFile(input, wavFixture(1, 1), 0o600); err != nil {
+		if err := os.WriteFile(input, testutil.WAV(1, 48000, 1), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := svc.ConvertSoundToWAV(t.Context(), input, filepath.Join(t.TempDir(), "output.wav")); err != nil {

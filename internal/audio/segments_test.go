@@ -18,154 +18,124 @@ func at(start, end float64) block { return block{start: frames(start), end: fram
 
 func TestLayout(t *testing.T) {
 	f := func(s float64) *float64 { return &s }
-	// file is a file block of length seconds after offset seconds.
-	type file struct{ length, offset float64 }
-	files := func(fs ...file) (Plan, []float64) {
-		var plan Plan
-		var lengths []float64
-		for _, b := range fs {
-			plan.Blocks = append(plan.Blocks, Block{Path: "f.wav", Offset: b.offset})
-			lengths = append(lengths, b.length)
-		}
-		return plan, lengths
-	}
-	// story is one 4 s story under a bed that leads in by 1 s, so the bed
-	// starts at zero and its window is 5 s.
-	story := func(bed Bed, bedLength float64) (Plan, []float64, float64) {
-		plan, lengths := files(file{length: 4})
-		bed.LeadIn = 1
-		plan.Bed = &bed
-		return plan, lengths, bedLength
-	}
-	underBed := []block{at(1, 5)}
-	backtime := Bed{End: models.BedEndBacktime, Loop: true, LoopStart: f(1), LoopEnd: f(2)}
-
-	tests := []struct {
-		name      string
+	// input is a plan with the lengths of its blocks and bed, in seconds.
+	type input struct {
 		plan      Plan
 		lengths   []float64
 		bedLength float64
-		want      timeline
-		wantErr   string
+	}
+	// file is a file block of length seconds after offset seconds.
+	type file struct{ length, offset float64 }
+	files := func(fs ...file) input {
+		var in input
+		for _, b := range fs {
+			in.plan.Blocks = append(in.plan.Blocks, Block{Path: "f.wav", Offset: b.offset})
+			in.lengths = append(in.lengths, b.length)
+		}
+		return in
+	}
+	withBed := func(in input, bed Bed, bedLength float64) input {
+		in.plan.Bed, in.bedLength = &bed, bedLength
+		return in
+	}
+	// story is one 4 s story under a bed that leads in by 1 s, so the bed
+	// starts at zero and its window is 5 s.
+	story := func(bed Bed, bedLength float64) input {
+		bed.LeadIn = 1
+		return withBed(files(file{length: 4}), bed, bedLength)
+	}
+	underBed := []block{at(1, 5)}
+	backtime := Bed{End: models.BedEndBacktime, Loop: true, LoopStart: f(1), LoopEnd: f(2)}
+	oneShotBacktime := backtime
+	oneShotBacktime.Loop = false
+
+	tests := []struct {
+		name    string
+		in      input
+		want    timeline
+		wantErr string
 	}{{
 		name: "offsets, an overlap and a final gap",
-		plan: Plan{Blocks: []Block{{Path: "a"}, {Path: "b", Offset: -0.5}, {Path: "c", Offset: 0.3}, {Gap: 0.5}}},
 		// The caller passes a gap's own length.
-		lengths: []float64{2, 2, 1, 0.5},
-		want:    timeline{blocks: []block{at(0, 2), at(1.5, 3.5), at(3.8, 4.8), at(4.8, 5.3)}, end: frames(5.3)},
+		in: input{plan: Plan{Blocks: []Block{{Path: "a"}, {Path: "b", Offset: -0.5}, {Path: "c", Offset: 0.3}, {Gap: 0.5}}},
+			lengths: []float64{2, 2, 1, 0.5}},
+		want: timeline{blocks: []block{at(0, 2), at(1.5, 3.5), at(3.8, 4.8), at(4.8, 5.3)}, end: frames(5.3)},
 	}, {
 		name:    "a block before zero without a bed",
-		plan:    Plan{Blocks: []Block{{Path: "a", Offset: -1}}},
-		lengths: []float64{2},
+		in:      files(file{length: 2, offset: -1}),
 		wantErr: "block 1 starts 1.000 s before the bulletin",
 	}, {
 		// The intro overlaps the opener's last second; a 3 s lead-in before it
 		// moves everything 1 s later.
 		name: "lead-in before zero moves every block",
-		plan: func() Plan {
-			plan, _ := files(file{length: 3}, file{length: 1, offset: -1}, file{length: 2, offset: 0.5})
-			plan.Bed = &Bed{First: 1, Last: 2, LeadIn: 3, End: models.BedEndCut}
-			return plan
-		}(),
-		lengths:   []float64{3, 1, 2},
-		bedLength: 10,
+		in: withBed(files(file{length: 3}, file{length: 1, offset: -1}, file{length: 2, offset: 0.5}),
+			Bed{First: 1, Last: 2, LeadIn: 3, End: models.BedEndCut}, 10),
 		want: timeline{blocks: []block{at(1, 4), at(3, 4), at(4.5, 6.5)},
 			bed: &bed{fadeFrom: frames(6.5), end: frames(6.5)}, end: frames(6.5)},
 	}, {
 		name: "bed starting after an opener",
-		plan: func() Plan {
-			plan, _ := files(file{length: 3}, file{length: 2})
-			plan.Bed = &Bed{First: 1, Last: 1, LeadIn: 1, End: models.BedEndFade, FadeSeconds: 1}
-			return plan
-		}(),
-		lengths:   []float64{3, 2},
-		bedLength: 10,
+		in: withBed(files(file{length: 3}, file{length: 2}),
+			Bed{First: 1, Last: 1, LeadIn: 1, End: models.BedEndFade, FadeSeconds: 1}, 10),
 		want: timeline{blocks: []block{at(0, 3), at(3, 5)},
 			bed: &bed{start: frames(2), fadeFrom: frames(3), end: frames(4)}, end: frames(6)},
 	}, {
 		name: "one-shot fade shortened to the audio left",
+		in:   story(Bed{End: models.BedEndFade, FadeSeconds: 2}, 5.5),
 		want: timeline{blocks: underBed, bed: &bed{fadeFrom: frames(5), end: frames(5.5)}, end: frames(5.5)},
 	}, {
 		name: "one-shot bed ended before the anchor adds no tail",
+		in:   story(Bed{End: models.BedEndFade, FadeSeconds: 2}, 3),
 		want: timeline{blocks: underBed, bed: &bed{fadeFrom: frames(5), end: frames(3)}, end: frames(5)},
 	}, {
 		name: "looped fade",
+		in:   story(Bed{End: models.BedEndFade, FadeSeconds: 2, Loop: true, LoopStart: f(1), LoopEnd: f(2)}, 2.5),
 		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), loopLen: frames(1), fadeFrom: frames(5), end: frames(7)}, end: frames(7)},
 	}, {
 		name: "loop without loop cues plays once",
+		in:   story(Bed{End: models.BedEndCut, Loop: true}, 3),
 		want: timeline{blocks: underBed, bed: &bed{fadeFrom: frames(5), end: frames(3)}, end: frames(5)},
 	}, {
 		name: "backtime repeats the loop",
+		in:   story(backtime, 3),
 		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), loopLen: frames(1), body: frames(3), endFrom: frames(2),
 			fadeFrom: frames(5), end: frames(5)}, end: frames(5)},
 	}, {
 		name: "one-shot backtime uses part of the loop once",
+		in:   story(Bed{End: models.BedEndBacktime, LoopStart: f(1), LoopEnd: f(4)}, 5.5),
 		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), loopLen: frames(3), body: frames(2.5), endFrom: frames(4),
 			fadeFrom: frames(5), end: frames(5)}, end: frames(5)},
 	}, {
 		name: "backtime with no room for the loop",
+		in:   story(backtime, 6),
 		want: timeline{blocks: underBed, bed: &bed{loopFrom: frames(1), endFrom: frames(2), fadeFrom: frames(5), end: frames(5)}, end: frames(5)},
 	}, {
 		name:    "backtime of a loop to the end of the file",
+		in:      story(backtime, 2),
 		wantErr: "bed cannot backtime: it has no recorded ending after the loop end",
 	}, {
 		name:    "backtime of a loop to the end of the file in stored milliseconds",
+		in:      story(backtime, 2.0004),
 		wantErr: "bed cannot backtime: it has no recorded ending after the loop end",
 	}, {
 		name:    "backtime window shorter than head and ending",
+		in:      story(backtime, 7),
 		wantErr: "bed cannot backtime: the 5.000 s window cannot hold the 1.000 s head and the 5.000 s ending",
 	}, {
 		name:    "one-shot backtime loop too short",
+		in:      story(oneShotBacktime, 3),
 		wantErr: "bed cannot backtime: the 1.000 s loop region plays once and cannot fill 3.000 s",
 	}, {
 		name:    "too long",
-		plan:    Plan{Blocks: []Block{{Path: "a"}, {Gap: maxBulletinSeconds}}},
-		lengths: []float64{1, maxBulletinSeconds},
+		in:      input{plan: Plan{Blocks: []Block{{Path: "a"}, {Gap: maxBulletinSeconds}}}, lengths: []float64{1, maxBulletinSeconds}},
 		wantErr: "exceeds",
 	}}
-	beds := map[string]func() (Plan, []float64, float64){
-		"one-shot fade shortened to the audio left": func() (Plan, []float64, float64) {
-			return story(Bed{End: models.BedEndFade, FadeSeconds: 2}, 5.5)
-		},
-		"one-shot bed ended before the anchor adds no tail": func() (Plan, []float64, float64) {
-			return story(Bed{End: models.BedEndFade, FadeSeconds: 2}, 3)
-		},
-		"looped fade": func() (Plan, []float64, float64) {
-			return story(Bed{End: models.BedEndFade, FadeSeconds: 2, Loop: true, LoopStart: f(1), LoopEnd: f(2)}, 2.5)
-		},
-		"loop without loop cues plays once": func() (Plan, []float64, float64) {
-			return story(Bed{End: models.BedEndCut, Loop: true}, 3)
-		},
-		"backtime repeats the loop": func() (Plan, []float64, float64) { return story(backtime, 3) },
-		"one-shot backtime uses part of the loop once": func() (Plan, []float64, float64) {
-			return story(Bed{End: models.BedEndBacktime, LoopStart: f(1), LoopEnd: f(4)}, 5.5)
-		},
-		"backtime with no room for the loop": func() (Plan, []float64, float64) {
-			return story(backtime, 6)
-		},
-		"backtime of a loop to the end of the file": func() (Plan, []float64, float64) { return story(backtime, 2) },
-		"backtime of a loop to the end of the file in stored milliseconds": func() (Plan, []float64, float64) {
-			return story(backtime, 2.0004)
-		},
-		"backtime window shorter than head and ending": func() (Plan, []float64, float64) {
-			return story(backtime, 7)
-		},
-		"one-shot backtime loop too short": func() (Plan, []float64, float64) {
-			b := backtime
-			b.Loop = false
-			return story(b, 3)
-		},
-	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if bed, ok := beds[tt.name]; ok {
-				tt.plan, tt.lengths, tt.bedLength = bed()
-			}
-			lengths := make([]int64, len(tt.lengths))
-			for i, s := range tt.lengths {
+			lengths := make([]int64, len(tt.in.lengths))
+			for i, s := range tt.in.lengths {
 				lengths[i] = frames(s)
 			}
-			got, err := layout(tt.plan, lengths, frames(tt.bedLength))
+			got, err := layout(tt.in.plan, lengths, frames(tt.in.bedLength))
 			if tt.wantErr != "" {
 				_, backtime := errors.AsType[*BacktimeError](err)
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || backtime != strings.HasPrefix(tt.wantErr, "bed cannot backtime") {
