@@ -171,10 +171,10 @@ func renderBulletin(t *testing.T, storySeconds []float64, jingle repository.Bull
 	return ffmpegPath, outputPath, seconds
 }
 
-func assertSeconds(t *testing.T, got, want float64) {
+func assertFrames(t *testing.T, seconds float64, want int64) {
 	t.Helper()
-	if math.Abs(got-want) > 0.05 {
-		t.Fatalf("bulletin is %.3f s, want %.3f s", got, want)
+	if got := frames(seconds); got != want {
+		t.Fatalf("bulletin is %d frames, want %d", got, want)
 	}
 }
 
@@ -195,7 +195,7 @@ func bedPeak(t *testing.T, ffmpegPath, path string, start, end float64) loudnorm
 func TestService_CreateBulletinFadeWithoutLoopUsesTheRestOfTheJingle(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, path, seconds := renderBulletin(t, []float64{4}, repository.BulletinMix{MixPoint: 1, BedFadeOut: 5}, "sine=frequency=200:duration=8")
-	assertSeconds(t, seconds, 8)
+	assertFrames(t, seconds, frames(8))
 	if peak := bedPeak(t, ffmpegPath, path, 5.5, 6.5); peak.silent() {
 		t.Fatal("bed is silent in the tail, want it to fade out over the rest of the jingle")
 	}
@@ -206,7 +206,7 @@ func TestService_CreateBulletinFadeWithoutLoopUsesTheRestOfTheJingle(t *testing.
 func TestService_CreateBulletinFadesAfterRealSpeech(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, path, seconds := renderBulletin(t, []float64{2}, repository.BulletinMix{MixPoint: 1, BedLoop: true, BedFadeOut: 2}, "sine=frequency=200:duration=1.5")
-	assertSeconds(t, seconds, 5)
+	assertFrames(t, seconds, frames(5))
 	during := bedPeak(t, ffmpegPath, path, 2, 2.9)
 	tail := bedPeak(t, ffmpegPath, path, 3.1, 3.5)
 	if during.silent() || tail.silent() {
@@ -225,7 +225,7 @@ func TestService_CreateBulletinLoopsFromMixPoint(t *testing.T) {
 	ffmpegPath, path, seconds := renderBulletin(t, []float64{5}, repository.BulletinMix{MixPoint: 1, BedLoop: true},
 		// A 1 s sting at 1 kHz, then 1 s of 200 Hz bed.
 		"sine=frequency=1000:duration=1[sting];sine=frequency=200:duration=1[bed];[sting][bed]concat=n=2:v=0:a=1")
-	assertSeconds(t, seconds, 6)
+	assertFrames(t, seconds, frames(6))
 	head := tonePeak(t, ffmpegPath, path, 1000, 0.1, 0.9)
 	later := tonePeak(t, ffmpegPath, path, 1000, 2, 5.5)
 	if head.silent() {
@@ -247,7 +247,7 @@ func TestService_CreateBulletinLoopsFromMixPoint(t *testing.T) {
 func TestService_CreateBulletinPlacesSpeech(t *testing.T) {
 	t.Parallel()
 	ffmpegPath, path, seconds := renderBulletin(t, []float64{2, 2}, repository.BulletinMix{MixPoint: 1}, "sine=frequency=200:duration=2.5")
-	assertSeconds(t, seconds, 5.5)
+	assertFrames(t, seconds, frames(5.5))
 	under := tonePeak(t, ffmpegPath, path, 3000, 1.5, 2.3).TruePeak
 	after := tonePeak(t, ffmpegPath, path, 3000, 3.7, 5.3).TruePeak
 	if math.IsInf(under, -1) {
@@ -294,7 +294,7 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderBulletin: %v", err)
 	}
-	assertSeconds(t, seconds, 3)
+	assertFrames(t, seconds, frames(3))
 	if story := tonePeak(t, ffmpegPath, outputPath, 1000, 1.1, 2.9); story.silent() {
 		t.Fatal("the pinned story is silent")
 	}
@@ -307,7 +307,7 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 func TestService_CreateBulletinTakesFullScaleJingle(t *testing.T) {
 	t.Parallel()
 	_, _, seconds := renderBulletin(t, []float64{3}, repository.BulletinMix{MixPoint: 1}, "sine=frequency=3400:duration=6,volume=18dB")
-	assertSeconds(t, seconds, 4)
+	assertFrames(t, seconds, frames(4))
 }
 
 // Each block plays only from its start to its end, and both keep their solo
@@ -328,9 +328,7 @@ func TestService_RenderBulletinOverlapsBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := frames(seconds); got != plan.end {
-		t.Fatalf("bulletin is %d frames, want %d", got, plan.end)
-	}
+	assertFrames(t, seconds, plan.end)
 	for _, marker := range []struct {
 		hz                  int
 		soloStart, offStart float64
