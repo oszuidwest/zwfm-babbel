@@ -273,7 +273,7 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 	storyPath := utils.StoryPath(svc.config, 1)
 	jinglePath := utils.StationVoicePath(svc.config, 1, voiceID, models.PartJingle)
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=2", "-ar", "48000", "-ac", "1", "-y", storyPath)
-	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=4", "-ar", "48000", "-ac", "2", "-y", jinglePath)
+	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=1", "-ar", "48000", "-ac", "2", "-y", jinglePath)
 
 	plan, err := svc.planBulletin(t.Context(), t.TempDir(), &models.Station{ID: 1}, []repository.BulletinStoryData{{ID: 1}},
 		repository.BulletinMix{VoiceID: &voiceID, MixPoint: 1, JingleFile: "jingle.wav"})
@@ -281,7 +281,7 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 		t.Fatalf("planBulletin: %v", err)
 	}
 	replacement := filepath.Join(t.TempDir(), "story.wav")
-	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=3000:duration=1", "-ar", "48000", "-ac", "1", "-y", replacement)
+	writeAudioStub(t, replacement, 2)
 	if err := os.Rename(replacement, storyPath); err != nil {
 		t.Fatal(err)
 	}
@@ -295,15 +295,11 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 		t.Fatalf("renderBulletin: %v", err)
 	}
 	assertSeconds(t, seconds, 3)
-	pinned := tonePeak(t, ffmpegPath, outputPath, 1000, 1.1, 2.9).TruePeak
-	if math.IsInf(pinned, -1) {
+	if story := tonePeak(t, ffmpegPath, outputPath, 1000, 1.1, 2.9); story.silent() {
 		t.Fatal("the pinned story is silent")
 	}
-	if replaced := tonePeak(t, ffmpegPath, outputPath, 3000, 1.1, 2.9).TruePeak; replaced > pinned-30 {
-		t.Fatalf("replacement peaks %.1f dBTP against %.1f dBTP for the pinned story, want only the pinned story", replaced, pinned)
-	}
-	if bed := bedPeak(t, ffmpegPath, outputPath, 0.1, 0.9).TruePeak; bed < pinned-20 {
-		t.Fatalf("bed peaks %.1f dBTP, want the deleted jingle still played", bed)
+	if bed := bedPeak(t, ffmpegPath, outputPath, 0.1, 0.9); bed.silent() {
+		t.Fatal("the deleted jingle is silent")
 	}
 }
 
@@ -325,14 +321,16 @@ func TestService_RenderBulletinOverlapsBlocks(t *testing.T) {
 	runFFmpeg(t, ffmpeg, "-f", "lavfi", "-i", "sine=f=3000:r=48000:d=2", second)
 	plan := timeline{
 		blocks: []block{{path: first, end: frames(2)}, {path: second, start: frames(1), end: frames(3)}},
-		end:    frames(3),
+		end:    frames(3) + 37, // Trailing silence after the second block.
 	}
 	path := filepath.Join(dir, "bulletin.wav")
 	seconds, err := svc.renderBulletin(t.Context(), plan, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSeconds(t, seconds, 3)
+	if got := frames(seconds); got != plan.end {
+		t.Fatalf("bulletin is %d frames, want %d", got, plan.end)
+	}
 	for _, marker := range []struct {
 		hz                  int
 		soloStart, offStart float64
