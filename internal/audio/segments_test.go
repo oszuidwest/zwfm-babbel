@@ -276,7 +276,8 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 	storyPath := utils.StoryPath(svc.config, 1)
 	jinglePath := utils.StationVoicePath(svc.config, 1, voiceID, models.PartJingle)
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=1000:duration=2", "-ar", "48000", "-ac", "1", "-y", storyPath)
-	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=1", "-ar", "48000", "-ac", "2", "-y", jinglePath)
+	// A long one-shot must stop with the story. Its silent tail isolates the story tone.
+	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", "sine=frequency=200:duration=1,apad=pad_dur=9", "-ar", "48000", "-ac", "2", "-y", jinglePath)
 
 	plan, err := svc.planBulletin(t.Context(), t.TempDir(), &models.Station{ID: 1}, []repository.BulletinStoryData{{ID: 1}},
 		repository.BulletinMix{VoiceID: &voiceID, MixPoint: 1, JingleFile: "jingle.wav"})
@@ -298,6 +299,9 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 		t.Fatalf("renderBulletin: %v", err)
 	}
 	assertFrames(t, seconds, frames(3))
+	if level := measureLoudness(t, ffmpegPath, outputPath).Integrated; math.Abs(level+16) > 0.5 {
+		t.Errorf("pinned bulletin measures %.2f LUFS, want -16 LUFS from both passes on the pinned files", level)
+	}
 	if story := tonePeak(t, ffmpegPath, outputPath, 1000, 1.1, 2.9); story.silent() {
 		t.Fatal("the pinned story is silent")
 	}
