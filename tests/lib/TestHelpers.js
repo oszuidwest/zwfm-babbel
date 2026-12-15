@@ -119,15 +119,20 @@ class TestHelpers {
    * @param {string} name
    * @param {number} [maxStories]
    * @param {number} [pauseSeconds]
+   * @param {number} [storyBlocks] story blocks in the station's bulletin format
    * @returns {Promise<{id: number, name: string}>}
    */
-  async createStation(resourceManager, name, maxStories = 4, pauseSeconds = 2.0) {
+  async createStation(resourceManager, name, maxStories = 4, pauseSeconds = 2.0, storyBlocks = 1) {
     const uniqueName = this.uniqueName(name);
 
     const response = await this.api.apiCall('POST', '/stations', {
       name: uniqueName,
       max_stories_per_block: maxStories,
-      pause_seconds: pauseSeconds
+      pause_seconds: pauseSeconds,
+      format: {
+        version: 1,
+        elements: Array.from({ length: storyBlocks }, (_, i) => ({ id: `s${i + 1}`, type: 'story' }))
+      }
     });
 
     const { id } = this.fixtureResponse(response, 'POST', '/stations');

@@ -27,7 +27,7 @@ describe('Bulletins', () => {
     };
   };
   const createStationVoiceFixture = async (stationName, voiceName, maxStories, pauseSeconds = 2.0, mixPoint = 3.0) => {
-    const station = await global.helpers.createStation(global.resources, stationName, maxStories, pauseSeconds);
+    const station = await global.helpers.createStation(global.resources, stationName, maxStories, pauseSeconds, maxStories);
     const voice = await global.helpers.createVoice(global.resources, voiceName);
 
     const stationVoice = await global.helpers.createStationVoiceWithJingle(global.resources, station.id, voice.id, mixPoint);
@@ -188,7 +188,7 @@ describe('Bulletins', () => {
 
     test('when breaking story is ineligible, then excluded from bulletin despite flag', async () => {
       // Station with stories that are breaking but fail eligibility
-      const { station, voice } = await createStationVoiceFixture('BreakingEligStation', 'BreakingEligVoice', 3);
+      const { station, voice } = await createStationVoiceFixture('BreakingEligStation', 'BreakingEligVoice', 1);
 
       // Current weekday bitmask: Sunday=1, Monday=2, Tuesday=4, etc.
       // Use a bitmask that excludes today

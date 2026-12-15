@@ -33,7 +33,7 @@ func TestBulletinJobService_EnqueueAfterStationDeletion(t *testing.T) {
 	}
 }
 
-// A failed job logs once: at Warn for a station without stories, at Error
+// A failed job logs once: at Warn for a station with too few stories, at Error
 // otherwise. Claiming from the global queue needs a reset database without a
 // running Babbel instance, as `make test-integration` provides.
 func TestBulletinJobService_FailureLogLevel(t *testing.T) {
@@ -44,7 +44,7 @@ func TestBulletinJobService_FailureLogLevel(t *testing.T) {
 		wantCode  string
 		wantLevel string
 	}{
-		{name: "no stories", err: apperrors.NoStories(1), wantCode: apperrors.CodeBulletinNoStories, wantLevel: "WARN"},
+		{name: "too few stories", err: apperrors.Shortage(1, 2, 3), wantCode: apperrors.CodeBulletinInsufficientStories, wantLevel: "WARN"},
 		{name: "audio failure", err: apperrors.Audio("Bulletin", "generate", errors.New("ffmpeg exit status 1")), wantCode: apperrors.CodeAudioProcessingFailed, wantLevel: "ERROR"},
 	}
 	for _, tt := range tests {

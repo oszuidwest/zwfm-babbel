@@ -313,24 +313,45 @@ func Audio(resource, operation string, cause error) *AudioError {
 // Stable client-facing failure codes shared by the HTTP problem mapping
 // (handleServiceError) and the asynchronous bulletin job worker.
 const (
-	CodeBulletinNoStories     = "bulletin.no_stories"
-	CodeTimeout               = "internal.timeout"
-	CodeAudioProcessingFailed = "audio.processing_failed"
-	CodeGenerationFailed      = "internal.generation_failed"
-	CodeRetriesExhausted      = "internal.retries_exhausted"
+	CodeBulletinNoStories           = "bulletin.no_stories"
+	CodeBulletinInsufficientStories = "bulletin.insufficient_stories"
+	CodeBulletinNoFormat            = "bulletin.no_format"
+	CodeTimeout                     = "internal.timeout"
+	CodeAudioProcessingFailed       = "audio.processing_failed"
+	CodeGenerationFailed            = "internal.generation_failed"
+	CodeRetriesExhausted            = "internal.retries_exhausted"
 )
 
-// NoStoriesError indicates no stories are available for bulletin generation.
-type NoStoriesError struct {
+// ShortageError reports a selection with fewer playable stories than the
+// station format has story blocks.
+type ShortageError struct {
 	StationID int64
+	Playable  int
+	Required  int
 }
 
-// Error returns a message identifying the station without active stories.
-func (e *NoStoriesError) Error() string {
-	return fmt.Sprintf("no active stories available for station %d", e.StationID)
+// Error gives the playable and required counts, for example "2 playable
+// stories for 3 story blocks".
+func (e *ShortageError) Error() string {
+	return fmt.Sprintf("%d playable stories for %d story blocks", e.Playable, e.Required)
 }
 
-// NoStories creates a NoStoriesError for the given station ID.
-func NoStories(stationID int64) *NoStoriesError {
-	return &NoStoriesError{StationID: stationID}
+// Code is bulletin.no_stories without playable stories and
+// bulletin.insufficient_stories otherwise.
+func (e *ShortageError) Code() string {
+	if e.Playable == 0 {
+		return CodeBulletinNoStories
+	}
+	return CodeBulletinInsufficientStories
+}
+
+// Shortage creates a ShortageError for the given station and counts.
+func Shortage(stationID int64, playable, required int) *ShortageError {
+	return &ShortageError{StationID: stationID, Playable: playable, Required: required}
+}
+
+// NoFormat is the conflict of a station without a bulletin format.
+func NoFormat(stationID int64) *ConflictError {
+	return Conflict(CodeBulletinNoFormat, fmt.Sprintf("station %d has no bulletin format", stationID),
+		"Set the station's format with PUT /stations/{id}/format")
 }

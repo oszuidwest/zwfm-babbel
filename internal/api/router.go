@@ -266,6 +266,8 @@ func registerStationRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 	protected.POST("/stations", perm(auth.ResourceStations, auth.ActionWrite), h.CreateStation)
 	protected.PUT("/stations/:id", perm(auth.ResourceStations, auth.ActionWrite), h.UpdateStation)
 	protected.DELETE("/stations/:id", perm(auth.ResourceStations, auth.ActionWrite), h.DeleteStation)
+	protected.GET("/stations/:id/format", perm(auth.ResourceStations, auth.ActionRead), h.GetStationFormat)
+	protected.PUT("/stations/:id/format", perm(auth.ResourceStations, auth.ActionWrite), h.SetStationFormat)
 }
 
 func registerVoiceRoutes(protected *gin.RouterGroup, deps *routerDeps) {

@@ -46,9 +46,15 @@ func TestResolveJobOutcome(t *testing.T) {
 			want: jobConflict,
 		},
 		{
-			name: "no stories stays terminal during shutdown",
+			name: "shortage stays terminal during shutdown",
 			ctx:  shutdown,
-			err:  apperrors.NoStories(4),
+			err:  apperrors.Shortage(4, 2, 3),
+			want: jobFailed,
+		},
+		{
+			name: "missing format stays terminal during shutdown",
+			ctx:  shutdown,
+			err:  apperrors.NoFormat(4),
 			want: jobFailed,
 		},
 		{
@@ -176,9 +182,21 @@ func TestBulletinJobError(t *testing.T) {
 	}{
 		{
 			name:       "no stories",
-			err:        apperrors.NoStories(12),
+			err:        apperrors.Shortage(12, 0, 3),
 			wantCode:   "bulletin.no_stories",
-			wantDetail: "No eligible stories are available for bulletin generation",
+			wantDetail: "0 playable stories for 3 story blocks",
+		},
+		{
+			name:       "too few stories",
+			err:        apperrors.Shortage(12, 2, 3),
+			wantCode:   "bulletin.insufficient_stories",
+			wantDetail: "2 playable stories for 3 story blocks",
+		},
+		{
+			name:       "no format",
+			err:        apperrors.NoFormat(12),
+			wantCode:   "bulletin.no_format",
+			wantDetail: "station 12 has no bulletin format",
 		},
 		{
 			name:       "timeout",
