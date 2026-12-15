@@ -2,10 +2,10 @@ package notify
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 )
@@ -18,31 +18,24 @@ func TestAlertLogRecordsTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(&config.NotificationConfig{LogPath: path})
+	svc.now = func() time.Time { return time.Unix(0, 0) }
 	threshold := Event{Key: "database", Summary: "Database down", RequiresThreshold: true}
 	svc.Alert(t.Context(), threshold)
 	svc.Resolve(t.Context(), threshold.Key, "Database recovered", "")
-	svc.Alert(t.Context(), Event{Key: "tts:credentials", Summary: "ElevenLabs credentials are invalid or expired"})
-	svc.Alert(t.Context(), Event{Key: "tts:credentials", Summary: "ElevenLabs credentials are invalid or expired"})
-	svc.Resolve(t.Context(), "tts:credentials", "ElevenLabs TTS recovered", "")
+	credentials := Event{Key: "tts:credentials", Summary: "Credentials rejected"}
+	svc.Alert(t.Context(), credentials)
+	svc.Alert(t.Context(), credentials)
+	svc.Resolve(t.Context(), credentials.Key, "TTS recovered", "")
 
 	data, err := os.ReadFile(path) //nolint:gosec // Test temp file.
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []logRecord
-	for line := range bytes.Lines(data) {
-		var r logRecord
-		if err := json.Unmarshal(line, &r); err != nil {
-			t.Fatalf("line %q: %v", line, err)
-		}
-		got = append(got, logRecord{Type: r.Type, Key: r.Key, Summary: r.Summary})
-	}
-	want := []logRecord{
-		{Type: "alert", Key: "tts:credentials", Summary: "ElevenLabs credentials are invalid or expired"},
-		{Type: "resolved", Key: "tts:credentials", Summary: "ElevenLabs TTS recovered"},
-	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("records = %+v, want %+v", got, want)
+	const want = `{"ts":"1970-01-01T00:00:00Z","type":"alert","key":"tts:credentials","summary":"Credentials rejected"}
+{"ts":"1970-01-01T00:00:00Z","type":"resolved","key":"tts:credentials","summary":"TTS recovered"}
+`
+	if string(data) != want {
+		t.Fatalf("alert log = %q, want %q", data, want)
 	}
 	if info, err := os.Stat(path + ".1"); err != nil || info.Size() != maxLogBytes {
 		t.Fatalf("rotated file: %v, %v; want the full log moved to .1", info, err)

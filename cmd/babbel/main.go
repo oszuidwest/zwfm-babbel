@@ -79,7 +79,7 @@ func run() error {
 	if alerts.IsConfigured() {
 		logger.Info("Microsoft Graph e-mail notifications configured")
 	} else {
-		logger.Warn("E-mail notifications are not configured; alerts go only to the log and to Zabbix when configured")
+		logger.Warn("E-mail notifications are not configured; alerts go to the alert log and to Zabbix when configured", "alert_log", cfg.Notifications.LogPath)
 	}
 
 	if err := database.Migrate(context.Background(), cfg); err != nil {
