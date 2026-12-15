@@ -41,8 +41,7 @@ type Config struct {
 	LogLevel int `env:"LOG_LEVEL" envDefault:"4"`
 	// Environment accepts development or production.
 	Environment Environment `env:"ENV" envDefault:"production"`
-	// FrontendURL is the OAuth post-login redirect base. Its origin is allowed
-	// like the ALLOWED_ORIGINS entries.
+	// FrontendURL is the OAuth post-login redirect base.
 	FrontendURL string `env:"FRONTEND_URL"`
 }
 
@@ -125,17 +124,11 @@ type ZabbixConfig struct {
 func (z *ZabbixConfig) Enabled() bool { return z.Server != "" && z.Host != "" }
 
 // Address returns Server as host:port, with port 10051 when Server has none.
-func (z *ZabbixConfig) Address() (string, error) {
-	host, port, err := net.SplitHostPort(z.Server)
-	if err != nil {
-		host, port = strings.Trim(z.Server, "[]"), "10051"
+func (z *ZabbixConfig) Address() string {
+	if _, _, err := net.SplitHostPort(z.Server); err == nil {
+		return z.Server
 	}
-	// A colon left in host is only valid in an IPv6 address.
-	invalidHost := host == "" || strings.Contains(host, ":") && net.ParseIP(host) == nil
-	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || invalidHost {
-		return "", fmt.Errorf("BABBEL_ZABBIX_SERVER must be host or host:port with a port from 1 to 65535, got %q", z.Server)
-	}
-	return net.JoinHostPort(host, port), nil
+	return net.JoinHostPort(strings.Trim(z.Server, "[]"), "10051")
 }
 
 // BulletinJobConfig defines asynchronous bulletin worker settings.
@@ -232,10 +225,9 @@ func fixedConfig() Config {
 			ConnMaxLifetime: time.Hour,
 			// Transport deadlines also bound queries and COMMIT when the peer
 			// stops answering. Read and write allow long maintenance queries.
-			ConnectTimeout: 10 * time.Second,
-			ReadTimeout:    2 * time.Minute,
-			WriteTimeout:   2 * time.Minute,
-			// MigrationTimeout includes the wait for the migration lock.
+			ConnectTimeout:   10 * time.Second,
+			ReadTimeout:      2 * time.Minute,
+			WriteTimeout:     2 * time.Minute,
 			MigrationTimeout: 30 * time.Minute,
 		},
 	}
@@ -292,8 +284,13 @@ func (c *Config) validateZabbix() error {
 	if z.Server == "" || z.Host == "" {
 		return errors.New("set both BABBEL_ZABBIX_SERVER and BABBEL_ZABBIX_HOST, or neither")
 	}
-	_, err := z.Address()
-	return err
+	host, port, _ := net.SplitHostPort(z.Address())
+	// A colon left in host is only valid in an IPv6 address.
+	invalidHost := host == "" || strings.Contains(host, ":") && net.ParseIP(host) == nil
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || invalidHost {
+		return fmt.Errorf("BABBEL_ZABBIX_SERVER must be host or host:port with a port from 1 to 65535, got %q", z.Server)
+	}
+	return nil
 }
 
 var guidPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

@@ -26,8 +26,8 @@ BABBEL_ENV=production
 # The frontend; its origin is allowed for CORS
 BABBEL_FRONTEND_URL=https://babbel.zuidwest.cloud
 
-# Optional: extra origins, for example staging or local development
-BABBEL_ALLOWED_ORIGINS=https://staging.babbel.zuidwest.cloud
+# Optional: extra origins, for example local development
+BABBEL_ALLOWED_ORIGINS=http://localhost:5173
 ```
 
 ### Important Notes

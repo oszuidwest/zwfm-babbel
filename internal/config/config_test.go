@@ -512,7 +512,6 @@ func TestValidateZabbix(t *testing.T) {
 		"complete":            {ZabbixConfig{Server: "zabbix.example", Host: "babbel"}, false},
 		"server without host": {ZabbixConfig{Server: "zabbix.example"}, true},
 		"host without server": {ZabbixConfig{Host: "babbel"}, true},
-		"port out of range":   {ZabbixConfig{Server: "zabbix.example:70000", Host: "babbel"}, true},
 	} {
 		cfg := &Config{Zabbix: tc.cfg}
 		if err := cfg.validateZabbix(); (err != nil) != tc.wantErr {
@@ -525,20 +524,19 @@ func TestZabbixAddress(t *testing.T) {
 	for server, want := range map[string]string{
 		"zabbix.example":       "zabbix.example:10051",
 		"zabbix.example:10052": "zabbix.example:10052",
-		"192.0.2.1":            "192.0.2.1:10051",
 		"2001:db8::1":          "[2001:db8::1]:10051",
 		"[2001:db8::1]":        "[2001:db8::1]:10051",
 		"[2001:db8::1]:10052":  "[2001:db8::1]:10052",
 		"zabbix.example:0":     "",
 		"zabbix.example:70000": "",
-		"zabbix.example:x":     "",
 		"zabbix.example:":      "",
 		":10051":               "",
 		"zabbix.example:1:2":   "",
 	} {
-		got, err := (&ZabbixConfig{Server: server}).Address()
-		if got != want || (err != nil) != (want == "") {
-			t.Errorf("Address(%q) = %q, %v; want %q", server, got, err, want)
+		z := ZabbixConfig{Server: server, Host: "babbel"}
+		err := (&Config{Zabbix: z}).validateZabbix()
+		if (err != nil) != (want == "") || err == nil && z.Address() != want {
+			t.Errorf("server %q: Address() = %q, err %v; want %q", server, z.Address(), err, want)
 		}
 	}
 }

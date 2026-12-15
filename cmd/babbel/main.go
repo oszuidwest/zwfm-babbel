@@ -264,7 +264,7 @@ func startZabbix(cfg *config.Config, db *gorm.DB, alerts *notify.Service) func()
 	if !z.Enabled() {
 		return func() {}
 	}
-	address, _ := z.Address() // Validate already rejected a bad address.
+	address := z.Address()
 	send := func(ctx context.Context, value string) error {
 		return zabbix.Send(ctx, address, z.Host, monitoring.StatusKey, value)
 	}

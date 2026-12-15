@@ -203,8 +203,6 @@ func TestSessionStoreCopiesValues(t *testing.T) {
 	}
 }
 
-// Browsers drop a SameSite=None cookie without Secure, so only a secure cookie
-// gets None.
 func TestSessionCookieSameSiteFollowsSecure(t *testing.T) {
 	t.Parallel()
 	for secure, want := range map[bool]http.SameSite{true: http.SameSiteNoneMode, false: http.SameSiteLaxMode} {
