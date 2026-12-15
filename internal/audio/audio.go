@@ -545,10 +545,12 @@ func (s *Service) renderBulletin(ctx context.Context, plan timeline, outputPath 
 // summed at their own levels and padded to the planned end.
 func (t timeline) graph() (inputs, filters []string) {
 	// Only a stereo bed needs the mono speech upmixed; a dry mix stays mono
-	// until the output.
-	upmix := ""
+	// until the output. Under a bed every input is halved, which keeps a loud
+	// jingle's mix below the 0 LUFS that loudnorm accepts as measured_I; the
+	// second pass restores the level.
+	upmix, weights := "", ""
 	if t.bed != nil {
-		upmix = "aformat=channel_layouts=stereo,"
+		upmix, weights = "aformat=channel_layouts=stereo,", ":weights=0.5"
 	}
 	var mix strings.Builder
 	for i, b := range t.blocks {
@@ -577,8 +579,8 @@ func (t timeline) graph() (inputs, filters []string) {
 		mix.WriteString("[bed]")
 		n++
 	}
-	filters = append(filters, fmt.Sprintf("%samix=inputs=%d:normalize=0:duration=longest,apad=whole_len=%d[mixed]",
-		mix.String(), n, t.end))
+	filters = append(filters, fmt.Sprintf("%samix=inputs=%d%s:normalize=0:duration=longest,apad=whole_len=%d[mixed]",
+		mix.String(), n, weights, t.end))
 	return inputs, filters
 }
 

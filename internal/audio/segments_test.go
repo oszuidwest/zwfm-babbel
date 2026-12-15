@@ -268,6 +268,9 @@ func TestService_CreateBulletinPlacesSpeech(t *testing.T) {
 	assertSeconds(t, seconds, 5.5)
 	under := tonePeak(t, ffmpegPath, path, 3000, 1.5, 2.3)
 	after := tonePeak(t, ffmpegPath, path, 3000, 3.7, 5.3)
+	if math.IsInf(under, -1) {
+		t.Fatal("speech is silent under the bed")
+	}
 	for _, quiet := range [][2]float64{{0.1, 0.9}, {3.1, 3.4}} {
 		if peak := tonePeak(t, ffmpegPath, path, 3000, quiet[0], quiet[1]); peak > under-30 {
 			t.Errorf("speech peaks %.1f dBTP between %g s and %g s, want silence before the mix point and in the pause", peak, quiet[0], quiet[1])
@@ -311,10 +314,20 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 	}
 	assertSeconds(t, seconds, 3)
 	pinned := tonePeak(t, ffmpegPath, outputPath, 1000, 1.1, 2.9)
+	if math.IsInf(pinned, -1) {
+		t.Fatal("the pinned story is silent")
+	}
 	if replaced := tonePeak(t, ffmpegPath, outputPath, 3000, 1.1, 2.9); replaced > pinned-30 {
 		t.Fatalf("replacement peaks %.1f dBTP against %.1f dBTP for the pinned story, want only the pinned story", replaced, pinned)
 	}
 	if bed := tonePeak(t, ffmpegPath, outputPath, 200, 0.1, 0.9); bed < pinned-20 {
 		t.Fatalf("bed peaks %.1f dBTP, want the deleted jingle still played", bed)
 	}
+}
+
+// A full-scale jingle still leaves loudnorm a mix below 0 LUFS to measure.
+func TestService_CreateBulletinTakesFullScaleJingle(t *testing.T) {
+	t.Parallel()
+	_, _, seconds := renderBulletin(t, []float64{3}, repository.BulletinMix{MixPoint: 1}, "sine=frequency=3400:duration=6,volume=18dB")
+	assertSeconds(t, seconds, 4)
 }
