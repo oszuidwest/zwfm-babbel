@@ -144,8 +144,8 @@ func renderBulletin(t *testing.T, storySeconds []float64, jingle repository.Bull
 	var stories []repository.BulletinStoryData
 	for i, seconds := range storySeconds {
 		story := repository.BulletinStoryData{ID: int64(i + 1)}
-		runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=3000:duration=%g", seconds),
-			"-ar", "48000", "-ac", "1", "-y", utils.StoryPath(svc.config, story.ID))
+		runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=3000:sample_rate=48000:duration=%g", seconds),
+			"-ac", "1", "-y", utils.StoryPath(svc.config, story.ID))
 		stories = append(stories, story)
 	}
 	runFFmpeg(t, ffmpegPath, "-f", "lavfi", "-i", bedSource,
@@ -191,12 +191,15 @@ func bedPeak(t *testing.T, ffmpegPath, path string, start, end float64) loudnorm
 	return tonePeak(t, ffmpegPath, path, 200, start, end)
 }
 
-// Without a loop, the tail is cut to the jingle that is left.
+// Without a loop, the tail is cut to the jingle that is left. The jingle is
+// full scale, so loudnorm needs the halved mix, and its channels have opposite
+// polarity, so a downmix of the bed would silence the tail.
 func TestService_CreateBulletinFadeWithoutLoopUsesTheRestOfTheJingle(t *testing.T) {
 	t.Parallel()
-	ffmpegPath, path, seconds := renderBulletin(t, []float64{4}, repository.BulletinMix{MixPoint: 1, BedFadeOut: 5}, "sine=frequency=200:duration=8")
+	ffmpegPath, path, seconds := renderBulletin(t, []float64{4}, repository.BulletinMix{MixPoint: 1, BedFadeOut: 5},
+		"sine=frequency=3400:duration=8,volume=18dB,pan=stereo|c0=c0|c1=-1*c0")
 	assertFrames(t, seconds, frames(8))
-	if peak := bedPeak(t, ffmpegPath, path, 5.5, 6.5); peak.silent() {
+	if peak := tonePeak(t, ffmpegPath, path, 3400, 5.5, 6.5); peak.silent() {
 		t.Fatal("bed is silent in the tail, want it to fade out over the rest of the jingle")
 	}
 }
@@ -246,8 +249,8 @@ func TestService_CreateBulletinLoopsFromMixPoint(t *testing.T) {
 // keeps its level when a one-shot bed ends under it.
 func TestService_CreateBulletinPlacesSpeech(t *testing.T) {
 	t.Parallel()
-	ffmpegPath, path, seconds := renderBulletin(t, []float64{2, 2}, repository.BulletinMix{MixPoint: 1}, "sine=frequency=200:duration=2.5")
-	assertFrames(t, seconds, frames(5.5))
+	ffmpegPath, path, seconds := renderBulletin(t, []float64{2.0005, 2}, repository.BulletinMix{MixPoint: 1}, "sine=frequency=200:duration=2.5")
+	assertFrames(t, seconds, frames(5.5005))
 	under := tonePeak(t, ffmpegPath, path, 3000, 1.5, 2.3)
 	after := tonePeak(t, ffmpegPath, path, 3000, 3.7, 5.3)
 	if under.silent() {
@@ -301,13 +304,6 @@ func TestService_RenderBulletinPlaysPinnedFiles(t *testing.T) {
 	if bed := bedPeak(t, ffmpegPath, outputPath, 0.1, 0.9); bed.silent() {
 		t.Fatal("the deleted jingle is silent")
 	}
-}
-
-// A full-scale jingle still leaves loudnorm a mix below 0 LUFS to measure.
-func TestService_CreateBulletinTakesFullScaleJingle(t *testing.T) {
-	t.Parallel()
-	_, _, seconds := renderBulletin(t, []float64{3}, repository.BulletinMix{MixPoint: 1}, "sine=frequency=3400:duration=6,volume=18dB")
-	assertFrames(t, seconds, frames(4))
 }
 
 // Each block is silent before its start and after its file ends, and both
