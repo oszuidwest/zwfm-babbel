@@ -17,7 +17,7 @@ var errWAVHeader = errors.New("unsupported WAV header")
 // from its header instead of an ffprobe run, which matters under the
 // generation lock. A header it does not recognise falls back to ffprobe.
 func (s *Service) wavLength(ctx context.Context, path string) (float64, error) {
-	seconds, err := wavDuration(path)
+	seconds, err := WAVDuration(path)
 	if err == nil {
 		return seconds, nil
 	}
@@ -25,12 +25,9 @@ func (s *Service) wavLength(ctx context.Context, path string) (float64, error) {
 	return s.Duration(ctx, path)
 }
 
-// WAVDuration reads the duration of a WAV that Babbel wrote from its header,
-// in seconds.
-func WAVDuration(path string) (float64, error) { return wavDuration(path) }
-
-// wavDuration reads the duration of a plain integer PCM WAV with a final data chunk.
-func wavDuration(path string) (float64, error) {
+// WAVDuration reads the duration in seconds of a plain integer PCM WAV with a
+// final data chunk, such as one Babbel wrote, from its header.
+func WAVDuration(path string) (float64, error) {
 	f, err := os.Open(path) // #nosec G304 - path is an audio file Babbel wrote
 	if err != nil {
 		return 0, err

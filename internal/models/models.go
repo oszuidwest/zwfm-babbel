@@ -101,28 +101,6 @@ type StationVoice struct {
 	VoiceName   string `gorm:"-" json:"voice_name,omitempty"`
 }
 
-// StationVoicePart names one audio file a station-voice had before assets.
-// The name is the suffix of the filename and the slot of the asset the
-// upgrade imports it as.
-type StationVoicePart string
-
-const (
-	// PartJingle opens the bulletin and can play as a bed under it.
-	PartJingle StationVoicePart = "jingle"
-	// PartIntro is spoken before the first story.
-	PartIntro StationVoicePart = "intro"
-	// PartOutro is spoken after the last story.
-	PartOutro StationVoicePart = "outro"
-)
-
-// StationVoiceParts lists every part.
-var StationVoiceParts = []StationVoicePart{PartJingle, PartIntro, PartOutro}
-
-// Filename returns the canonical filename of p for a station/voice pair.
-func (p StationVoicePart) Filename(stationID, voiceID int64) string {
-	return fmt.Sprintf("station_%d_voice_%d_%s.wav", stationID, voiceID, p)
-}
-
 // AfterFind populates computed fields from preloaded relations.
 func (sv *StationVoice) AfterFind(_ *gorm.DB) error {
 	if sv.Station != nil {

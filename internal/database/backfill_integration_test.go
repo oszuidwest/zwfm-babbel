@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
@@ -106,7 +105,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 	dropAllTables(t)
 	cfg := appConfig(t)
 	cfg.Audio.ProcessedPath = filepath.Join(t.TempDir(), "processed")
-	if err := os.MkdirAll(cfg.Audio.ProcessedPath, 0o750); err != nil {
+	if err := os.MkdirAll(cfg.Audio.AssetsPath(), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := migrate(t.Context(), conn, migrations[:4], nil, false, testLockWait); err != nil {
@@ -120,25 +119,23 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 			(2, 1, 2, 'a.wav', '', '', 1, FALSE, 0),
 			(3, 1, 3, 'a.wav', '', 'o.wav', 0, FALSE, 0),
 			(4, 1, 4, 'a.wav', '', '', 6, TRUE, 0)`)
-	path := func(voiceID int64, part models.StationVoicePart) string {
-		return utils.StationVoicePath(cfg, 1, voiceID, part)
+	path := func(voiceID int64, slot string) string {
+		return filepath.Join(cfg.Audio.ProcessedPath, fmt.Sprintf(stationVoiceFile, 1, voiceID, slot))
 	}
-	writeWAV(t, path(1, models.PartJingle), 10)
-	writeWAV(t, path(1, models.PartIntro), 3)
-	writeWAV(t, path(1, models.PartOutro), 2)
-	writeWAV(t, path(2, models.PartJingle), 4)
-	writeWAV(t, path(3, models.PartOutro), 2)
-	writeWAV(t, path(4, models.PartJingle), 5) // the mix point at 6 s is past its end
+	writeWAV(t, path(1, "jingle"), 10)
+	writeWAV(t, path(1, "intro"), 3)
+	writeWAV(t, path(1, "outro"), 2)
+	writeWAV(t, path(2, "jingle"), 4)
+	writeWAV(t, path(3, "outro"), 2)
+	writeWAV(t, path(4, "jingle"), 5) // the mix point at 6 s is past its end
 	// Babbel 1.x leaves files of parts it no longer records.
-	writeWAV(t, path(2, models.PartIntro), 1)
+	writeWAV(t, path(2, "intro"), 1)
 
-	// An earlier run stopped after copying Anna's jingle, before its row, and
-	// one before that in the middle of the copy.
-	annaJingle, err := copyRecording(cfg, recording{stationVoiceID: 1, slot: models.PartJingle, path: path(2, models.PartJingle)})
+	// An earlier run stopped after linking Anna's jingle, before its row.
+	annaJingle, err := linkRecording(cfg, recording{stationVoiceID: 1, slot: "jingle", path: path(2, "jingle")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeWAV(t, utils.AssetPath(cfg, annaJingle.file)+".tmp", 1)
 
 	steps := append(slices.Clone(migrations),
 		migration{6, []string{"ALTER TABLE stations ADD COLUMN after_the_gate INT NULL"}})
@@ -176,10 +173,10 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 	}
 
 	start(false, "Cees jingle", "Dirk jingle")
-	// The import overwrote the copy of the stopped run with Anna's own jingle.
-	copied, _ := os.ReadFile(utils.AssetPath(cfg, annaJingle.file))
-	if source, _ := os.ReadFile(path(1, models.PartJingle)); !bytes.Equal(copied, source) {
-		t.Error("Anna's jingle asset is not a copy of her jingle")
+	// The import replaced the link of the stopped run with Anna's own jingle.
+	copied, _ := os.ReadFile(utils.AssetPath(cfg, annaJingle.File))
+	if source, _ := os.ReadFile(path(1, "jingle")); !bytes.Equal(copied, source) {
+		t.Error("Anna's jingle asset is not her jingle")
 	}
 
 	// Staff fix Cees's jingle and Dirk's mix point. Bram's asset file goes
@@ -192,7 +189,7 @@ func TestImportStationVoiceAudioHoldsMigration5UntilEveryRecordingIsVerified(t *
 		}
 		return utils.AssetPath(cfg, file)
 	}
-	writeWAV(t, path(3, models.PartJingle), 6)
+	writeWAV(t, path(3, "jingle"), 6)
 	mustExec(t, conn, "UPDATE station_voices SET mix_point = 2 WHERE id = 4")
 	bramJingle, ceesOutro := assetFile(2, "jingle"), assetFile(3, "outro")
 	if err := os.Rename(bramJingle, bramJingle+".away"); err != nil {

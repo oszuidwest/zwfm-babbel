@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
 )
 
@@ -35,12 +34,6 @@ func GenerateBulletinPaths(config *config.Config, stationID int64, timestamp tim
 // StoryPath returns the absolute filesystem path for a processed story file.
 func StoryPath(config *config.Config, storyID int64) string {
 	return filepath.Join(config.Audio.ProcessedPath, StoryFilename(storyID))
-}
-
-// StationVoicePath returns the absolute filesystem path of a station/voice
-// pair's part.
-func StationVoicePath(config *config.Config, stationID, voiceID int64, part models.StationVoicePart) string {
-	return filepath.Join(config.Audio.ProcessedPath, part.Filename(stationID, voiceID))
 }
 
 // AssetPath returns the absolute filesystem path of an asset file.

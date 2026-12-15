@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"time"
 )
@@ -73,4 +74,16 @@ type Asset struct {
 // AssetAudioURL returns the API URL of the audio of slot of an owner in scope.
 func AssetAudioURL(scope AssetScope, ownerID int64, slot string) string {
 	return fmt.Sprintf("%s/%d/assets/%s/audio", scope.Owner().Route, ownerID, slot)
+}
+
+// RoundMillis rounds seconds to whole milliseconds, as the DECIMAL columns of
+// assets do.
+func RoundMillis(seconds float64) float64 {
+	return math.Round(seconds*1000) / 1000
+}
+
+// CueFits reports whether a cue at seconds lies between 0 and limit, the
+// length of its recording; it is false for NaN.
+func CueFits(seconds, limit float64) bool {
+	return seconds >= 0 && seconds <= limit
 }

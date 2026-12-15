@@ -84,7 +84,7 @@ func (s *AssetService) Upload(ctx context.Context, scope models.AssetScope, owne
 	// The columns keep milliseconds; check the values they will hold.
 	for _, cue := range []*float64{u.MixPoint, u.LoopStart, u.LoopEnd, u.FadeSeconds} {
 		if cue != nil {
-			*cue = roundMillis(*cue)
+			*cue = models.RoundMillis(*cue)
 		}
 	}
 	if err := validateAssetUpload(u, math.Inf(1)); err != nil {
@@ -106,7 +106,7 @@ func (s *AssetService) Upload(ctx context.Context, scope models.AssetScope, owne
 		}
 		return nil, false, apperrors.Audio("Asset", "convert", err)
 	}
-	duration = roundMillis(duration)
+	duration = models.RoundMillis(duration)
 	if err := validateAssetUpload(u, duration); err != nil {
 		return nil, false, err
 	}
@@ -195,11 +195,6 @@ func (s *AssetService) Delete(ctx context.Context, scope models.AssetScope, owne
 	})
 }
 
-// roundMillis rounds seconds to whole milliseconds, as the DECIMAL columns do.
-func roundMillis(seconds float64) float64 {
-	return math.Round(seconds*1000) / 1000
-}
-
 // validateAssetUpload checks the kind and cues of u against duration, the
 // length of the audio in seconds or +Inf before it is known.
 func validateAssetUpload(u AssetUpload, duration float64) error {
@@ -229,7 +224,7 @@ func validateAssetUpload(u AssetUpload, duration float64) error {
 		case v == nil:
 		case u.Kind == models.AssetSpeech:
 			add(cue.field, apperrors.CodeUnsupported, "only a sound asset has cues")
-		case math.IsNaN(*v) || *v < 0 || *v > cue.max:
+		case !models.CueFits(*v, cue.max):
 			message := "must not be negative"
 			if !math.IsInf(cue.max, 1) {
 				message = fmt.Sprintf("must be between 0 and %.3f", cue.max)

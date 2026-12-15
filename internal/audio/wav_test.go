@@ -25,9 +25,9 @@ func TestWAVDurationSkipsPaddedChunk(t *testing.T) {
 	plain := wavFixture(1, 1)
 	data := slices.Insert(plain, fixtureData, []byte("junk\x03\x00\x00\x00abc\x00")...)
 	binary.LittleEndian.PutUint32(data[4:8], binary.LittleEndian.Uint32(data[4:8])+12) // the RIFF size covers the new chunk
-	got, err := wavDuration(writeWAVFile(t, data))
+	got, err := WAVDuration(writeWAVFile(t, data))
 	if err != nil || got != 1.0/48000 {
-		t.Fatalf("wavDuration = %v, %v; want one sample at 48 kHz", got, err)
+		t.Fatalf("WAVDuration = %v, %v; want one sample at 48 kHz", got, err)
 	}
 }
 
@@ -52,8 +52,8 @@ func TestWAVDurationRefuses(t *testing.T) {
 	}
 	for name, data := range tests {
 		t.Run(name, func(t *testing.T) {
-			if _, err := wavDuration(writeWAVFile(t, data)); !errors.Is(err, errWAVHeader) {
-				t.Fatalf("wavDuration error = %v, want errWAVHeader", err)
+			if _, err := WAVDuration(writeWAVFile(t, data)); !errors.Is(err, errWAVHeader) {
+				t.Fatalf("WAVDuration error = %v, want errWAVHeader", err)
 			}
 		})
 	}
