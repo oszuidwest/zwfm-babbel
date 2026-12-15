@@ -4588,9 +4588,12 @@ components:
         duration:
           type: number
           exclusiveMinimum: 0
+          maximum: 3600
           description: Gap only, in seconds
         offset:
           type: number
+          minimum: -3600
+          maximum: 3600
           description: Seconds after the preceding block's end; negative overlaps it
 
     FormatBed:
@@ -4622,6 +4625,7 @@ components:
             seconds:
               type: number
               minimum: 0
+              maximum: 3600
             cue:
               type: string
               const: mix_point
@@ -4643,6 +4647,7 @@ components:
         fade_seconds:
           type: [number, 'null']
           minimum: 0
+          maximum: 3600
           description: Fade length; null uses the asset's default, 0 cuts
 
     StationVoice:

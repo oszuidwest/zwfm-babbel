@@ -62,6 +62,11 @@ func TestFormatValidate(t *testing.T) {
 			want: []string{"elements[2].slot:unsupported"}},
 		{name: "gap duration", edit: func(f *Format) { f.Elements[5].Duration = new(0.0) },
 			want: []string{"elements[5].duration:out_of_range"}},
+		{name: "times past the cap", edit: func(f *Format) {
+			f.Elements[1].Offset, f.Elements[5].Duration = new(-3600.5), new(3600.5)
+			f.Bed.LeadIn, f.Bed.FadeSeconds = LeadIn{Seconds: new(3600.5)}, new(3600.5)
+		}, want: []string{"elements[1].offset:out_of_range", "elements[5].duration:out_of_range",
+			"bed.lead_in.seconds:out_of_range", "bed.fade_seconds:out_of_range"}},
 		{name: "unknown anchors", edit: func(f *Format) { f.Bed.First, f.Bed.Last = "nope", "" },
 			want: []string{"bed.first:not_found", "bed.last:not_found"}},
 		{name: "anchor order", edit: func(f *Format) { f.Bed.First, f.Bed.Last = "outro", "intro" },

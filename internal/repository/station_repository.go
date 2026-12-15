@@ -77,53 +77,6 @@ func (r *StationRepository) SetFormat(ctx context.Context, id int64, format *mod
 	return revision, nil
 }
 
-// StationVoiceSlots is the asset kind by slot of one station-voice.
-type StationVoiceSlots struct {
-	VoiceName string
-	Kinds     map[string]string
-}
-
-// FormatAssets returns the asset kind by slot of a station and of every
-// station-voice a bulletin for it can select, ordered by voice name.
-func (r *StationRepository) FormatAssets(ctx context.Context, stationID int64) (map[string]string, []StationVoiceSlots, error) {
-	db := DBFromContext(ctx, r.db).WithContext(ctx)
-	var stationRows []struct{ Slot, Kind string }
-	if err := db.Table("station_assets").Select("slot, kind").Where("station_id = ?", stationID).
-		Scan(&stationRows).Error; err != nil {
-		return nil, nil, ParseDBError(err)
-	}
-	station := make(map[string]string, len(stationRows))
-	for _, row := range stationRows {
-		station[row.Slot] = row.Kind
-	}
-
-	var voiceRows []struct {
-		ID   int64
-		Name string
-		Slot *string
-		Kind *string
-	}
-	if err := db.Table("station_voices sv").Select("sv.id, v.name, a.slot, a.kind").
-		Joins("JOIN voices v ON v.id = sv.voice_id").
-		Joins("LEFT JOIN station_voice_assets a ON a.station_voice_id = sv.id").
-		Where("sv.station_id = ?", stationID).Order("v.name, sv.id").
-		Scan(&voiceRows).Error; err != nil {
-		return nil, nil, ParseDBError(err)
-	}
-	var voices []StationVoiceSlots
-	var lastID int64
-	for _, row := range voiceRows {
-		if len(voices) == 0 || row.ID != lastID {
-			voices = append(voices, StationVoiceSlots{VoiceName: row.Name, Kinds: map[string]string{}})
-			lastID = row.ID
-		}
-		if row.Slot != nil {
-			voices[len(voices)-1].Kinds[*row.Slot] = *row.Kind
-		}
-	}
-	return station, voices, nil
-}
-
 // Update updates an existing station. Nil pointer fields are skipped.
 func (r *StationRepository) Update(ctx context.Context, id int64, u *StationUpdate) error {
 	return updateFields(ctx, id, u, r.UpdateByID)

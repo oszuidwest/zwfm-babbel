@@ -123,8 +123,8 @@ func TestBulletinRefusalsRaiseTheirOwnAlert(t *testing.T) {
 		wantDetails string
 	}{
 		{apperrors.NoFormat(7), "bulletin_format:7", "no bulletin format"},
-		{apperrors.Shortage(7, 2, 3), "bulletin_shortage:7", "2 playable stories for 3 story blocks"},
-		{apperrors.Shortage(7, 0, 3), "bulletin_shortage:7", "0 playable stories for 3 story blocks"},
+		{apperrors.Shortage(2, 3), "bulletin_shortage:7", "2 playable stories for 3 story blocks"},
+		{apperrors.Shortage(0, 3), "bulletin_shortage:7", "0 playable stories for 3 story blocks"},
 		{apperrors.MissingAsset(`Required sound asset "opener" of station 7 is missing`), "bulletin:station:7", `asset "opener" of station 7`},
 	} {
 		alerts := &capturingAlerter{}

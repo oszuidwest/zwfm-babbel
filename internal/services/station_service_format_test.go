@@ -21,20 +21,20 @@ func TestCheckFormatAssets(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		station map[string]string
+		station map[string]models.AssetKind
 		voices  []repository.StationVoiceSlots
 		want    []string
 	}{
-		{name: "complete", station: map[string]string{"opener": "sound"}, voices: []repository.StationVoiceSlots{
-			{VoiceName: "Anna", Kinds: map[string]string{"intro": "speech", "jingle": "sound"}},
-			{VoiceName: "Bob", Kinds: map[string]string{"intro": "speech"}},
+		{name: "complete", station: map[string]models.AssetKind{"opener": "sound"}, voices: []repository.StationVoiceSlots{
+			{VoiceName: "Anna", Kinds: map[string]models.AssetKind{"intro": "speech", "jingle": "sound"}},
+			{VoiceName: "Bob", Kinds: map[string]models.AssetKind{"intro": "speech"}},
 		}},
-		{name: "no voices selectable", station: map[string]string{"opener": "sound"}},
-		{name: "missing per voice", station: map[string]string{"opener": "sound"}, voices: []repository.StationVoiceSlots{
-			{VoiceName: "Anna", Kinds: map[string]string{}}, {VoiceName: "Bob", Kinds: map[string]string{"intro": "speech"}},
+		{name: "no voices selectable", station: map[string]models.AssetKind{"opener": "sound"}},
+		{name: "missing per voice", station: map[string]models.AssetKind{"opener": "sound"}, voices: []repository.StationVoiceSlots{
+			{VoiceName: "Anna", Kinds: map[string]models.AssetKind{}}, {VoiceName: "Bob", Kinds: map[string]models.AssetKind{"intro": "speech"}},
 		}, want: []string{`elements[1].slot:not_found:station-voice "Anna" has no "intro" asset`}},
-		{name: "wrong kinds", station: map[string]string{"opener": "speech", "sting": "speech"}, voices: []repository.StationVoiceSlots{
-			{VoiceName: "Anna", Kinds: map[string]string{"intro": "speech", "jingle": "speech"}},
+		{name: "wrong kinds", station: map[string]models.AssetKind{"opener": "speech", "sting": "speech"}, voices: []repository.StationVoiceSlots{
+			{VoiceName: "Anna", Kinds: map[string]models.AssetKind{"intro": "speech", "jingle": "speech"}},
 		}, want: []string{
 			`elements[0].slot:invalid_choice:the station has speech audio in "opener", this reference plays sound`,
 			`elements[3].slot:invalid_choice:the station has speech audio in "sting", this reference plays sound`,

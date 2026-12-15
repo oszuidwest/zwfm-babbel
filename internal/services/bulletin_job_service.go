@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -216,7 +216,7 @@ func resolveJobOutcome(workerCtx context.Context, err error) jobResolution {
 		return jobSucceeded
 	case errors.Is(err, repository.ErrBulletinJobStateConflict):
 		return jobConflict
-	case isRefusal(err), errors.Is(err, errGenerationPanic):
+	case bulletinConflict(err) != nil, errors.Is(err, errGenerationPanic):
 		return jobFailed
 	case errors.Is(err, context.DeadlineExceeded):
 		// The attempt genuinely used its generation budget.
@@ -232,28 +232,15 @@ func resolveJobOutcome(workerCtx context.Context, err error) jobResolution {
 	}
 }
 
-// isRefusal reports a generation the station's setup refuses: too few
-// stories or a setup conflict. It is no server failure, and a retry would
-// fail the same.
-func isRefusal(err error) bool {
-	_, shortage := errors.AsType[*apperrors.ShortageError](err)
-	return shortage || setupConflict(err) != nil
-}
-
-// setupConflict returns the conflict of no format, a missing asset or an
-// impossible backtime, or nil.
-func setupConflict(err error) *apperrors.ConflictError {
+// bulletinConflict returns the conflict of a generation the station's setup
+// refuses: no format, too few stories, a missing asset or an impossible
+// backtime. It is no server failure, and a retry would fail the same.
+func bulletinConflict(err error) *apperrors.ConflictError {
 	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
-	if ok && slices.Contains([]string{apperrors.CodeBulletinNoFormat, apperrors.CodeBulletinMissingAsset,
-		apperrors.CodeBulletinInvalidBacktime}, conflict.Code) {
+	if ok && strings.HasPrefix(conflict.Code, "bulletin.") {
 		return conflict
 	}
 	return nil
-}
-
-func isNoFormat(err error) bool {
-	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
-	return ok && conflict.Code == apperrors.CodeBulletinNoFormat
 }
 
 func isAudioFailure(err error) bool {
@@ -291,7 +278,7 @@ func (s *BulletinJobService) processJob(workerCtx context.Context, job *models.B
 		// A refused generation is an operational signal, as on the HTTP
 		// path: generation already alerted, so it logs at Warn.
 		logFailure := logger.Error
-		if isRefusal(err) {
+		if bulletinConflict(err) != nil {
 			logFailure = logger.Warn
 		}
 		attrs := []any{"job_id", job.ID, "station_id", job.StationID, "error", err}
@@ -367,10 +354,7 @@ func checkedFinalization(err error, job *models.BulletinJob) error {
 }
 
 func bulletinJobError(err error) (code, detail string) {
-	if shortage, ok := errors.AsType[*apperrors.ShortageError](err); ok {
-		return shortage.Code(), shortage.Error()
-	}
-	if conflict := setupConflict(err); conflict != nil {
+	if conflict := bulletinConflict(err); conflict != nil {
 		return conflict.Code, conflict.Message
 	}
 	if errors.Is(err, context.DeadlineExceeded) {

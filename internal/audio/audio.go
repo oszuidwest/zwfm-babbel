@@ -388,12 +388,9 @@ func (s *Service) Duration(ctx context.Context, filePath string) (float64, error
 	return duration, nil
 }
 
-// Bulletin input caps: every block with a file, each story included, and the
-// bed is one FFmpeg input.
-const (
-	maxBulletinInputs  = models.MaxFormatElements + 1
-	maxBulletinSeconds = 3600
-)
+// maxBulletinSeconds caps the length of a bulletin. Format validation caps
+// its inputs.
+const maxBulletinSeconds = 3600
 
 // Block is one block of a bulletin plan: a pinned file, or Gap seconds of
 // silence when Path is empty. Offset is the time from the preceding block's
@@ -497,29 +494,12 @@ func seconds(frames int64) float64 {
 // frames, on the timeline. Each block starts at the preceding block's end
 // plus its offset.
 func layout(plan Plan, lengths []int64, bedLength int64) (timeline, error) {
-	// Bounded seconds keep the frame arithmetic below from overflowing.
-	var values []float64
-	for _, b := range plan.Blocks {
-		values = append(values, b.Offset, b.Gap)
-	}
-	if p := plan.Bed; p != nil {
-		values = append(values, p.LeadIn, p.FadeSeconds)
-	}
-	for _, v := range values {
-		if math.Abs(v) > maxBulletinSeconds {
-			return timeline{}, fmt.Errorf("a time of %g s exceeds %d s", v, maxBulletinSeconds)
-		}
-	}
 	var t timeline
-	inputs := 0
 	var previousEnd int64
 	for i, b := range plan.Blocks {
 		start := previousEnd + frames(b.Offset)
 		previousEnd = start + lengths[i]
 		t.blocks = append(t.blocks, block{path: b.Path, speech: b.Speech, start: start, end: previousEnd})
-		if b.Path != "" {
-			inputs++
-		}
 	}
 	if plan.Bed != nil {
 		b, err := placeBed(*plan.Bed, t.blocks, bedLength)
@@ -528,7 +508,6 @@ func layout(plan Plan, lengths []int64, bedLength int64) (timeline, error) {
 		}
 		t.bed = &b
 		t.end = b.start + b.end
-		inputs++
 	}
 	for i, b := range t.blocks {
 		if b.start < 0 {
@@ -536,9 +515,8 @@ func layout(plan Plan, lengths []int64, bedLength int64) (timeline, error) {
 		}
 		t.end = max(t.end, b.end)
 	}
-	if inputs > maxBulletinInputs || t.end > maxBulletinSeconds*bulletinSampleRate {
-		return timeline{}, fmt.Errorf("bulletin of %d inputs and %.3f s exceeds %d inputs or %d s",
-			inputs, seconds(t.end), maxBulletinInputs, maxBulletinSeconds)
+	if t.end > maxBulletinSeconds*bulletinSampleRate {
+		return timeline{}, fmt.Errorf("bulletin of %.3f s exceeds %d s", seconds(t.end), maxBulletinSeconds)
 	}
 	return t, nil
 }

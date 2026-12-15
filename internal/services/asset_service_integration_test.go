@@ -166,7 +166,7 @@ func TestOwnerDeleteRemovesAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := NewStationService(repository.NewStationRepository(f.db)).Delete(t.Context(), station.ID); err != nil {
+	if err := NewStationService(repository.NewStationRepository(f.db), repository.NewAssetRepository(f.db)).Delete(t.Context(), station.ID); err != nil {
 		t.Fatalf("delete station: %v", err)
 	}
 	if err := newStationVoiceTestService(f.db).Delete(t.Context(), stationVoice.ID); err != nil {

@@ -110,3 +110,48 @@ func (r *AssetRepository) Save(ctx context.Context, scope models.AssetScope, own
 func (r *AssetRepository) Delete(ctx context.Context, scope models.AssetScope, ownerID int64, slot string) error {
 	return ParseDBError(r.owned(ctx, scope, ownerID).Where("slot = ?", slot).Delete(&models.Asset{}).Error)
 }
+
+// StationVoiceSlots is the asset kind by slot of one station-voice.
+type StationVoiceSlots struct {
+	VoiceName string
+	Kinds     map[string]models.AssetKind
+}
+
+// FormatAssets returns the asset kind by slot of a station and of every
+// station-voice a bulletin for it can select, ordered by voice name.
+func (r *AssetRepository) FormatAssets(ctx context.Context, stationID int64) (map[string]models.AssetKind, []StationVoiceSlots, error) {
+	assets, err := r.List(ctx, models.AssetScopeStation, stationID)
+	if err != nil {
+		return nil, nil, err
+	}
+	station := make(map[string]models.AssetKind, len(assets))
+	for _, asset := range assets {
+		station[asset.Slot] = asset.Kind
+	}
+
+	var voiceRows []struct {
+		ID   int64
+		Name string
+		Slot *string
+		Kind *models.AssetKind
+	}
+	if err := DBFromContext(ctx, r.db).WithContext(ctx).Table("station_voices sv").Select("sv.id, v.name, a.slot, a.kind").
+		Joins("JOIN voices v ON v.id = sv.voice_id").
+		Joins("LEFT JOIN station_voice_assets a ON a.station_voice_id = sv.id").
+		Where("sv.station_id = ?", stationID).Order("v.name, sv.id").
+		Scan(&voiceRows).Error; err != nil {
+		return nil, nil, ParseDBError(err)
+	}
+	var voices []StationVoiceSlots
+	var lastID int64
+	for _, row := range voiceRows {
+		if len(voices) == 0 || row.ID != lastID {
+			voices = append(voices, StationVoiceSlots{VoiceName: row.Name, Kinds: map[string]models.AssetKind{}})
+			lastID = row.ID
+		}
+		if row.Slot != nil {
+			voices[len(voices)-1].Kinds[*row.Slot] = *row.Kind
+		}
+	}
+	return station, voices, nil
+}

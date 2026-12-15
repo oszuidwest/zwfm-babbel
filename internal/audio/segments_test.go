@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -118,16 +117,6 @@ func TestLayout(t *testing.T) {
 	}, {
 		name:    "one-shot backtime loop too short",
 		wantErr: "bed cannot backtime: the 1.000 s loop region plays once and cannot fill 3.000 s",
-	}, {
-		name:    "too many inputs",
-		plan:    Plan{Blocks: slices.Repeat([]Block{{Path: "f.wav"}}, maxBulletinInputs+1)},
-		lengths: make([]float64, maxBulletinInputs+1),
-		wantErr: "exceeds",
-	}, {
-		name:    "a gap too long for frames",
-		plan:    Plan{Blocks: []Block{{Path: "a"}, {Gap: 2e14}}},
-		lengths: []float64{1, 0},
-		wantErr: "exceeds",
 	}, {
 		name:    "too long",
 		plan:    Plan{Blocks: []Block{{Path: "a"}, {Gap: maxBulletinSeconds}}},

@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 )
 
@@ -21,6 +22,8 @@ const (
 	FormatVersion        = 1
 	MaxFormatElements    = 50
 	MaxFormatStoryBlocks = 20
+	// MaxFormatSeconds bounds every time in a format, in seconds either way.
+	MaxFormatSeconds = 3600
 )
 
 // Format is a station's bulletin format: its blocks in playback order and an
@@ -106,10 +109,7 @@ type FieldIssue struct {
 	Message string `json:"message"`
 }
 
-var (
-	elementIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
-	slotPattern      = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
-)
+var elementIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // Validate checks everything that does not depend on stored audio. Field
 // paths start with prefix, the format's path in the request ("" or
@@ -163,8 +163,8 @@ func (v *formatIssues) element(path string, e FormatElement) {
 	case ElementVoice, ElementSound:
 		v.reference(path, e.Scope, e.Slot)
 	case ElementGap:
-		if e.Duration == nil || *e.Duration <= 0 {
-			v.add(path+"duration", "out_of_range", "a gap needs a duration above 0 seconds")
+		if e.Duration == nil || *e.Duration <= 0 || *e.Duration > MaxFormatSeconds {
+			v.add(path+"duration", "out_of_range", "a gap needs a duration above 0 and up to %d seconds", MaxFormatSeconds)
 		}
 	case ElementStory:
 	default:
@@ -177,6 +177,9 @@ func (v *formatIssues) element(path string, e FormatElement) {
 	}
 	if e.Type != ElementGap && e.Duration != nil {
 		v.add(path+"duration", "unsupported", "only a gap takes a duration")
+	}
+	if e.Offset != nil && math.Abs(*e.Offset) > MaxFormatSeconds {
+		v.add(path+"offset", "out_of_range", "must be between -%d and %d seconds", MaxFormatSeconds, MaxFormatSeconds)
 	}
 }
 
@@ -206,8 +209,8 @@ func (v *formatIssues) bed(b *FormatBed, index map[string]int) {
 	if b.End != BedEndCut && b.End != BedEndFade && b.End != BedEndBacktime {
 		v.add("bed.end", "invalid_choice", "must be cut, fade or backtime")
 	}
-	if b.FadeSeconds != nil && *b.FadeSeconds < 0 {
-		v.add("bed.fade_seconds", "out_of_range", "must be 0 or more")
+	if b.FadeSeconds != nil && (*b.FadeSeconds < 0 || *b.FadeSeconds > MaxFormatSeconds) {
+		v.add("bed.fade_seconds", "out_of_range", "must be between 0 and %d seconds", MaxFormatSeconds)
 	}
 }
 
@@ -215,8 +218,8 @@ func (v *formatIssues) leadIn(l LeadIn) {
 	switch {
 	case (l.Seconds == nil) == (l.Cue == ""):
 		v.add("bed.lead_in", "required", "give either seconds or cue")
-	case l.Seconds != nil && *l.Seconds < 0:
-		v.add("bed.lead_in.seconds", "out_of_range", "must be 0 or more")
+	case l.Seconds != nil && (*l.Seconds < 0 || *l.Seconds > MaxFormatSeconds):
+		v.add("bed.lead_in.seconds", "out_of_range", "must be between 0 and %d seconds", MaxFormatSeconds)
 	case l.Seconds == nil && l.Cue != "mix_point":
 		v.add("bed.lead_in.cue", "invalid_choice", "must be mix_point")
 	}
@@ -226,7 +229,7 @@ func (v *formatIssues) reference(path string, scope AssetScope, slot string) {
 	if scope != AssetScopeStation && scope != AssetScopeStationVoice {
 		v.add(path+"scope", "invalid_choice", "must be station or station_voice")
 	}
-	if !slotPattern.MatchString(slot) {
-		v.add(path+"slot", "invalid_format", "must match %s", slotPattern)
+	if !AssetSlotPattern.MatchString(slot) {
+		v.add(path+"slot", "invalid_format", "must match %s", AssetSlotPattern)
 	}
 }

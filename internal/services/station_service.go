@@ -12,14 +12,14 @@ import (
 // StationService enforces station invariants before delegating persistence to
 // the repository layer.
 type StationService struct {
-	repo *repository.StationRepository
+	repo      *repository.StationRepository
+	assetRepo *repository.AssetRepository
 }
 
-// NewStationService returns a station service backed by repo.
-func NewStationService(repo *repository.StationRepository) *StationService {
-	return &StationService{
-		repo: repo,
-	}
+// NewStationService returns a station service backed by repo, which checks
+// formats against the assets in assetRepo.
+func NewStationService(repo *repository.StationRepository, assetRepo *repository.AssetRepository) *StationService {
+	return &StationService{repo: repo, assetRepo: assetRepo}
 }
 
 // UpdateStationRequest carries PATCH-style station fields.
@@ -155,7 +155,7 @@ func (s *StationService) SetFormat(ctx context.Context, id int64, format *models
 	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
 		return nil, err
 	}
-	station, voices, err := s.repo.FormatAssets(ctx, id)
+	station, voices, err := s.assetRepo.FormatAssets(ctx, id)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
 	}
@@ -173,7 +173,7 @@ func (s *StationService) SetFormat(ctx context.Context, id int64, format *models
 // asset kind by slot: a required reference must exist, and any stored asset
 // must be of the kind the reference plays.
 func checkFormatAssets(
-	format *models.Format, prefix string, station map[string]string, voices []repository.StationVoiceSlots,
+	format *models.Format, prefix string, station map[string]models.AssetKind, voices []repository.StationVoiceSlots,
 ) []models.FieldIssue {
 	var issues []models.FieldIssue
 	check := func(field string, scope models.AssetScope, slot string, kind models.AssetKind, required bool) {
@@ -191,7 +191,7 @@ func checkFormatAssets(
 			case !ok && required:
 				issues = append(issues, models.FieldIssue{Field: prefix + field, Code: apperrors.CodeNotFound,
 					Message: fmt.Sprintf("%s has no %q asset", name, slot)})
-			case ok && models.AssetKind(got) != kind:
+			case ok && got != kind:
 				issues = append(issues, models.FieldIssue{Field: prefix + field, Code: apperrors.CodeInvalidChoice,
 					Message: fmt.Sprintf("%s has %s audio in %q, this reference plays %s", name, got, slot, kind)})
 			}
@@ -211,7 +211,7 @@ func checkFormatAssets(
 // checkFormat validates a format, then its asset references, and returns
 // the issues as one validation error.
 func checkFormat(
-	format *models.Format, prefix string, station map[string]string, voices []repository.StationVoiceSlots,
+	format *models.Format, prefix string, station map[string]models.AssetKind, voices []repository.StationVoiceSlots,
 ) error {
 	issues := format.Validate(prefix)
 	if len(issues) == 0 {

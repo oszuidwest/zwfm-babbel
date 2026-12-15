@@ -324,32 +324,17 @@ const (
 	CodeRetriesExhausted            = "internal.retries_exhausted"
 )
 
-// ShortageError reports a selection with fewer playable stories than the
-// station format has story blocks.
-type ShortageError struct {
-	StationID int64
-	Playable  int
-	Required  int
-}
-
-// Error gives the playable and required counts, for example "2 playable
-// stories for 3 story blocks".
-func (e *ShortageError) Error() string {
-	return fmt.Sprintf("%d playable stories for %d story blocks", e.Playable, e.Required)
-}
-
-// Code is bulletin.no_stories without playable stories and
-// bulletin.insufficient_stories otherwise.
-func (e *ShortageError) Code() string {
-	if e.Playable == 0 {
-		return CodeBulletinNoStories
+// Shortage is the conflict of a selection with fewer playable stories than
+// the station format has story blocks: bulletin.no_stories without playable
+// stories and bulletin.insufficient_stories otherwise. The message gives both
+// counts, for example "2 playable stories for 3 story blocks".
+func Shortage(playable, required int) *ConflictError {
+	code := CodeBulletinInsufficientStories
+	if playable == 0 {
+		code = CodeBulletinNoStories
 	}
-	return CodeBulletinInsufficientStories
-}
-
-// Shortage creates a ShortageError for the given station and counts.
-func Shortage(stationID int64, playable, required int) *ShortageError {
-	return &ShortageError{StationID: stationID, Playable: playable, Required: required}
+	return Conflict(code, fmt.Sprintf("%d playable stories for %d story blocks", playable, required),
+		"Add playable stories, or remove story blocks from the station format")
 }
 
 // NoFormat is the conflict of a station without a bulletin format.

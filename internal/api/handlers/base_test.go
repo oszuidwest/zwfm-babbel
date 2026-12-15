@@ -328,7 +328,7 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 		},
 		{
 			name:       "no stories for bulletin",
-			respond:    serviceError(apperrors.Shortage(3, 0, 2)),
+			respond:    serviceError(apperrors.Shortage(0, 2)),
 			wantStatus: http.StatusConflict, wantLevel: "WARN", wantType: "shortage",
 		},
 		{
@@ -492,13 +492,13 @@ func TestHandleServiceError_ContractStatuses(t *testing.T) {
 		},
 		{
 			name:       "no stories for bulletin",
-			err:        apperrors.Shortage(3, 0, 2),
+			err:        apperrors.Shortage(0, 2),
 			wantStatus: http.StatusConflict,
 			wantCode:   apperrors.CodeBulletinNoStories,
 		},
 		{
 			name:       "too few stories for bulletin",
-			err:        apperrors.Shortage(3, 2, 3),
+			err:        apperrors.Shortage(2, 3),
 			wantStatus: http.StatusConflict,
 			wantCode:   apperrors.CodeBulletinInsufficientStories,
 		},

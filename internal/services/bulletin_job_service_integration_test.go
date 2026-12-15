@@ -44,7 +44,7 @@ func TestBulletinJobService_FailureLogLevel(t *testing.T) {
 		wantCode  string
 		wantLevel string
 	}{
-		{name: "too few stories", err: apperrors.Shortage(1, 2, 3), wantCode: apperrors.CodeBulletinInsufficientStories, wantLevel: "WARN"},
+		{name: "too few stories", err: apperrors.Shortage(2, 3), wantCode: apperrors.CodeBulletinInsufficientStories, wantLevel: "WARN"},
 		{name: "audio failure", err: apperrors.Audio("Bulletin", "generate", errors.New("ffmpeg exit status 1")), wantCode: apperrors.CodeAudioProcessingFailed, wantLevel: "ERROR"},
 	}
 	for _, tt := range tests {

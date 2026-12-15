@@ -48,7 +48,7 @@ func TestResolveJobOutcome(t *testing.T) {
 		{
 			name: "shortage stays terminal during shutdown",
 			ctx:  shutdown,
-			err:  apperrors.Shortage(4, 2, 3),
+			err:  apperrors.Shortage(2, 3),
 			want: jobFailed,
 		},
 		{
@@ -188,13 +188,13 @@ func TestBulletinJobError(t *testing.T) {
 	}{
 		{
 			name:       "no stories",
-			err:        apperrors.Shortage(12, 0, 3),
+			err:        apperrors.Shortage(0, 3),
 			wantCode:   "bulletin.no_stories",
 			wantDetail: "0 playable stories for 3 story blocks",
 		},
 		{
 			name:       "too few stories",
-			err:        apperrors.Shortage(12, 2, 3),
+			err:        apperrors.Shortage(2, 3),
 			wantCode:   "bulletin.insufficient_stories",
 			wantDetail: "2 playable stories for 3 story blocks",
 		},

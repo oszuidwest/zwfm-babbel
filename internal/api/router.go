@@ -106,7 +106,7 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		Alerts:                alerts,
 		TxManager:             txManager,
 	})
-	stationSvc := services.NewStationService(stationRepo)
+	stationSvc := services.NewStationService(stationRepo, assetRepo)
 	voiceSvc := services.NewVoiceService(voiceRepo)
 	userSvc := services.NewUserService(userRepo, txManager, passwordPolicy)
 	stationVoiceSvc := services.NewStationVoiceService(services.StationVoiceServiceDeps{

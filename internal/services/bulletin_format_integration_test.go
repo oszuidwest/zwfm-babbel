@@ -116,8 +116,8 @@ func (f *formatFixture) bulletinCount(t *testing.T) int64 {
 
 func assertShortage(t *testing.T, err error, code, detail string) {
 	t.Helper()
-	shortage, ok := errors.AsType[*apperrors.ShortageError](err)
-	if !ok || shortage.Code() != code || shortage.Error() != detail {
+	shortage, ok := errors.AsType[*apperrors.ConflictError](err)
+	if !ok || shortage.Code != code || shortage.Message != detail {
 		t.Fatalf("error = %v, want %s %q", err, code, detail)
 	}
 }

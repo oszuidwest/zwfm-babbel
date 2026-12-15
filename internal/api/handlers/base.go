@@ -143,22 +143,12 @@ func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 	}
 
 	if conflict, ok := errors.AsType[*apperrors.ConflictError](err); ok {
-		logErrorWithCause(strings.ToLower(fallbackResource), "conflict", err, conflict.Unwrap())
+		logErrorWithCause(strings.ToLower(fallbackResource), conflictType(conflict.Code), err, conflict.Unwrap())
 		utils.ProblemExtended(c, http.StatusConflict, conflict.Message, conflict.Code, conflict.Hint)
 		return
 	}
 
 	if handleAvailabilityError(c, err) {
-		return
-	}
-
-	if shortage, ok := errors.AsType[*apperrors.ShortageError](err); ok {
-		logError("bulletin", "shortage", err)
-		utils.ProblemExtended(c, http.StatusConflict,
-			shortage.Error(),
-			shortage.Code(),
-			"Add playable stories, or remove story blocks from the station format",
-		)
 		return
 	}
 
@@ -314,6 +304,15 @@ func logErrorWithCause(resource, errorType string, err error, cause error) {
 		fields["cause"] = cause.Error()
 	}
 	logger.WithFields(fields).Log(context.Background(), errorLevel(errorType), err.Error())
+}
+
+// conflictType is the error_type of a conflict with code: a shortage of
+// stories is an operational signal, unlike other conflicts.
+func conflictType(code string) string {
+	if code == apperrors.CodeBulletinNoStories || code == apperrors.CodeBulletinInsufficientStories {
+		return "shortage"
+	}
+	return "conflict"
 }
 
 // errorLevel classifies a handleServiceError error_type, so that only server

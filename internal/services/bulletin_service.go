@@ -151,7 +151,7 @@ func (s *BulletinService) build(
 
 	// Every story block must be filled; a shortage stops before rendering.
 	if len(stories) < blocks {
-		return 0, apperrors.Shortage(stationID, len(stories), blocks)
+		return 0, apperrors.Shortage(len(stories), blocks)
 	}
 	s.alerts.Resolve(ctx, shortageAlertKey(stationID), fmt.Sprintf("Enough stories for station %d", stationID),
 		fmt.Sprintf("A selection filled all %d story blocks again.", blocks))
@@ -410,15 +410,17 @@ func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, er
 			"A bulletin was stored or served successfully again.")
 		return
 	}
-	if shortage, ok := errors.AsType[*apperrors.ShortageError](err); ok {
+	conflict := bulletinConflict(err)
+	switch {
+	case conflict == nil:
+	case conflict.Code == apperrors.CodeBulletinNoStories || conflict.Code == apperrors.CodeBulletinInsufficientStories:
 		s.alerts.Alert(ctx, notify.Event{
 			Key:     shortageAlertKey(stationID),
-			Summary: fmt.Sprintf("Too few stories for station %d: %s", stationID, shortage.Error()),
-			Details: shortage.Error() + ", so no on-air bulletin can be generated for this station.",
+			Summary: fmt.Sprintf("Too few stories for station %d: %s", stationID, conflict.Message),
+			Details: conflict.Message + ", so no on-air bulletin can be generated for this station.",
 		})
 		return
-	}
-	if isNoFormat(err) {
+	case conflict.Code == apperrors.CodeBulletinNoFormat:
 		s.alerts.Alert(ctx, notify.Event{
 			Key:     formatAlertKey(stationID),
 			Summary: fmt.Sprintf("No bulletin format for station %d", stationID),
@@ -427,7 +429,7 @@ func (s *BulletinService) ReportOutcome(ctx context.Context, stationID int64, er
 		return
 	}
 	_, dbErr := errors.AsType[*apperrors.DatabaseError](err)
-	if !dbErr && !isAudioFailure(err) && !isRefusal(err) {
+	if !dbErr && !isAudioFailure(err) && conflict == nil {
 		return
 	}
 	// Shutdown or a client cancel is no generation failure, an expired budget
