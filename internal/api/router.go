@@ -114,7 +114,6 @@ func buildDependencies(db *gorm.DB, cfg *config.Config, alerts notify.Alerter) (
 		StationRepo:      stationRepo,
 		VoiceRepo:        voiceRepo,
 		AssetRepo:        assetRepo,
-		AudioSvc:         audioSvc,
 		Config:           cfg,
 	})
 
@@ -350,24 +349,6 @@ func registerStationVoiceRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 
 	protected.GET("/station-voices", perm(auth.ResourceVoices, auth.ActionRead), h.ListStationVoices)
 	protected.GET("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionRead), h.GetStationVoice)
-	for _, part := range models.StationVoiceParts {
-		path := "/station-voices/:id/" + part.Route()
-		protected.GET(path, perm(auth.ResourceVoices, auth.ActionRead), func(c *gin.Context) {
-			h.ServeAudio(c, handlers.AudioConfig{
-				TableName:  string(part),
-				FilePrefix: string(part),
-			})
-		})
-		protected.POST(path, perm(auth.ResourceVoices, auth.ActionWrite), extendUploadReadDeadline, func(c *gin.Context) {
-			h.UploadStationVoicePart(c, part)
-		})
-		// Only the spoken parts can be removed on their own.
-		if part != models.PartJingle {
-			protected.DELETE(path, perm(auth.ResourceVoices, auth.ActionWrite), func(c *gin.Context) {
-				h.DeleteStationVoiceSegment(c, part)
-			})
-		}
-	}
 	protected.POST("/station-voices", perm(auth.ResourceVoices, auth.ActionWrite), h.CreateStationVoice)
 	protected.PUT("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionWrite), h.UpdateStationVoice)
 	protected.DELETE("/station-voices/:id", perm(auth.ResourceVoices, auth.ActionWrite), h.DeleteStationVoice)

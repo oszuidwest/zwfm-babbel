@@ -96,7 +96,7 @@ func createTestStation(t *testing.T, db *gorm.DB) models.Station {
 // cleanup.
 func createNamedStation(t *testing.T, db *gorm.DB, name string) models.Station {
 	t.Helper()
-	station := models.Station{Name: name, MaxStoriesPerBlock: 5}
+	station := models.Station{Name: name}
 	if err := db.Create(&station).Error; err != nil {
 		t.Fatal(err)
 	}

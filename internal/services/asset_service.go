@@ -202,10 +202,10 @@ func (s *AssetService) publish(ctx context.Context, scope models.AssetScope, own
 }
 
 // Delete removes the asset in slot of the owner ownerID in scope, then its
-// file. The delete ignores request cancellation; stationVoiceDeleteTimeout
+// file. The delete ignores request cancellation; audioPublishTimeout
 // bounds it.
 func (s *AssetService) Delete(ctx context.Context, scope models.AssetScope, ownerID int64, slot string) error {
-	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stationVoiceDeleteTimeout)
+	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
 	defer cancel()
 	var file string
 	err := inTransaction(deleteCtx, s.txManager, "Asset", apperrors.OpDelete, func(txCtx context.Context) error {

@@ -73,7 +73,7 @@ func (f assetFixture) assetFiles(t *testing.T) []string {
 func TestAssetService_UploadKeepsScopesApart(t *testing.T) {
 	f := newAssetFixture(t)
 	station := createTestStation(t, f.db)
-	_, _, stationVoice := createStationVoiceFixture(t, f.db, noJingle)
+	stationVoice := createStationVoiceFixture(t, f.db)
 
 	speech, created, err := f.upload(t, models.AssetScopeStation, station.ID, "opener", AssetUpload{Kind: models.AssetSpeech})
 	if err != nil || !created {
@@ -161,7 +161,7 @@ func TestAssetService_UploadForMissingOwner(t *testing.T) {
 func TestOwnerDeleteRemovesAssetFiles(t *testing.T) {
 	f := newAssetFixture(t)
 	station := createTestStation(t, f.db)
-	_, _, stationVoice := createStationVoiceFixture(t, f.db, noJingle)
+	stationVoice := createStationVoiceFixture(t, f.db)
 	if _, _, err := f.upload(t, models.AssetScopeStation, station.ID, "sting", AssetUpload{Kind: models.AssetSound}); err != nil {
 		t.Fatal(err)
 	}

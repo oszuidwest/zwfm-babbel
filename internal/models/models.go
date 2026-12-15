@@ -12,9 +12,8 @@ import (
 
 // Station represents a radio station.
 type Station struct {
-	ID                 int64  `gorm:"primaryKey;autoIncrement" json:"id"`
-	Name               string `gorm:"size:255;not null;uniqueIndex" json:"name"`
-	MaxStoriesPerBlock int    `gorm:"not null;default:4" json:"max_stories_per_block"`
+	ID   int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	Name string `gorm:"size:255;not null;uniqueIndex" json:"name"`
 	// PauseSeconds is the pause duration between stories. No gorm default:
 	// the handler resolves omitted values, and a default tag would make GORM
 	// drop an explicit 0 from the INSERT so the database default wins.
@@ -89,49 +88,22 @@ type Voice struct {
 
 // StationVoice represents the many-to-many relationship between stations and voices.
 type StationVoice struct {
-	ID        int64  `gorm:"primaryKey;autoIncrement" json:"id"`
-	StationID int64  `gorm:"not null;uniqueIndex:idx_station_voice" json:"station_id"`
-	VoiceID   int64  `gorm:"not null;uniqueIndex:idx_station_voice" json:"voice_id"`
-	AudioFile string `gorm:"size:500" json:"audio_file"`
-	// IntroFile and OutroFile hold the voice's spoken opener and closer, which
-	// play before and after the stories. Empty means none.
-	IntroFile            string   `gorm:"size:255;not null;default:''" json:"intro_file"`
-	IntroDurationSeconds *float64 `json:"intro_duration_seconds"`
-	OutroFile            string   `gorm:"size:255;not null;default:''" json:"outro_file"`
-	OutroDurationSeconds *float64 `json:"outro_duration_seconds"`
-	// MixPoint is where spoken audio starts over the jingle, in seconds.
-	MixPoint float64 `gorm:"not null;default:0" json:"mix_point"`
-	// BedLoop repeats a jingle that is shorter than the bulletin.
-	BedLoop bool `gorm:"not null;default:false" json:"bed_loop"`
-	// BedFadeOut is how long the jingle plays on after the last spoken audio
-	// while it fades out, in seconds. Zero ends it with the spoken audio.
-	BedFadeOut float64   `gorm:"not null;default:0" json:"bed_fade_out"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID        int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	StationID int64     `gorm:"not null;uniqueIndex:idx_station_voice" json:"station_id"`
+	VoiceID   int64     `gorm:"not null;uniqueIndex:idx_station_voice" json:"voice_id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 
 	Station *Station `gorm:"foreignKey:StationID" json:"-"`
 	Voice   *Voice   `gorm:"foreignKey:VoiceID" json:"-"`
 
 	StationName string `gorm:"-" json:"station_name,omitempty"`
 	VoiceName   string `gorm:"-" json:"voice_name,omitempty"`
-	AudioURL    string `gorm:"-" json:"audio_url"`
-	// IntroURL and OutroURL are null when the station-voice has no intro or
-	// outro.
-	IntroURL *string `gorm:"-" json:"intro_url"`
-	OutroURL *string `gorm:"-" json:"outro_url"`
 }
 
-// segmentURL returns the API URL of a station-voice's intro or outro, or nil
-// when file is empty.
-func segmentURL(id int64, part StationVoicePart, file string) *string {
-	if file == "" {
-		return nil
-	}
-	return new(fmt.Sprintf("/station-voices/%d/%s", id, part.Route()))
-}
-
-// StationVoicePart names one audio file of a station-voice. The name is the
-// upload form field, the suffix of the filename and the download prefix.
+// StationVoicePart names one audio file a station-voice had before assets.
+// The name is the suffix of the filename and the slot of the asset the
+// upgrade imports it as.
 type StationVoicePart string
 
 const (
@@ -143,28 +115,12 @@ const (
 	PartOutro StationVoicePart = "outro"
 )
 
-// StationVoiceParts lists every part, the jingle first, so a delete never leaves it behind.
+// StationVoiceParts lists every part.
 var StationVoiceParts = []StationVoicePart{PartJingle, PartIntro, PartOutro}
 
 // Filename returns the canonical filename of p for a station/voice pair.
 func (p StationVoicePart) Filename(stationID, voiceID int64) string {
 	return fmt.Sprintf("station_%d_voice_%d_%s.wav", stationID, voiceID, p)
-}
-
-// Route returns the name of p in its route under /station-voices/{id} and its
-// station_voices columns. There the jingle
-// keeps its original name, audio.
-func (p StationVoicePart) Route() string {
-	if p == PartJingle {
-		return "audio"
-	}
-	return string(p)
-}
-
-// FileColumn returns the station_voices column that records the filename of
-// p.
-func (p StationVoicePart) FileColumn() string {
-	return p.Route() + "_file"
 }
 
 // AfterFind populates computed fields from preloaded relations.
@@ -176,11 +132,6 @@ func (sv *StationVoice) AfterFind(_ *gorm.DB) error {
 	if sv.Voice != nil {
 		sv.VoiceName = sv.Voice.Name
 	}
-
-	// Always generate an audio URL; the endpoint may return 404 if no file exists.
-	sv.AudioURL = fmt.Sprintf("/station-voices/%d/%s", sv.ID, PartJingle.Route())
-	sv.IntroURL = segmentURL(sv.ID, PartIntro, sv.IntroFile)
-	sv.OutroURL = segmentURL(sv.ID, PartOutro, sv.OutroFile)
 
 	return nil
 }

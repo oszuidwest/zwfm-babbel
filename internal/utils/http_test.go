@@ -428,18 +428,18 @@ func TestBindJSON_StationRequests(t *testing.T) {
 
 	t.Run("valid non-normalizer type", func(t *testing.T) {
 		t.Parallel()
-		req := bindCase[StationRequest](t, `{"name":"Test Station","max_stories_per_block":5,"pause_seconds":1.5}`, bindExpect{ok: true})
-		if req.Name != "Test Station" || req.MaxStoriesPerBlock == nil || *req.MaxStoriesPerBlock != 5 {
-			t.Errorf("got Name=%q MaxStoriesPerBlock=%v", req.Name, req.MaxStoriesPerBlock)
+		req := bindCase[StationRequest](t, `{"name":"Test Station","pause_seconds":1.5}`, bindExpect{ok: true})
+		if req.Name != "Test Station" || req.PauseSeconds == nil || *req.PauseSeconds != 1.5 {
+			t.Errorf("got Name=%q PauseSeconds=%v", req.Name, req.PauseSeconds)
 		}
 	})
 	t.Run("type mismatch", func(t *testing.T) {
 		t.Parallel()
-		bindCase[StationRequest](t, `{"name":"Test","max_stories_per_block":"five"}`, bindExpect{status: 400, field: "max_stories_per_block", code: "invalid_type"})
+		bindCase[StationRequest](t, `{"name":"Test","pause_seconds":"five"}`, bindExpect{status: 400, field: "pause_seconds", code: "invalid_type"})
 	})
-	t.Run("missing max stories per block", func(t *testing.T) {
+	t.Run("missing name", func(t *testing.T) {
 		t.Parallel()
-		bindCase[StationRequest](t, `{"name":"Test"}`, bindExpect{status: 422, field: "max_stories_per_block", code: "required"})
+		bindCase[StationRequest](t, `{"pause_seconds":1}`, bindExpect{status: 422, field: "name", code: "required"})
 	})
 	t.Run("missing station id", func(t *testing.T) {
 		t.Parallel()
@@ -456,7 +456,7 @@ func TestBindJSON_StationRequests(t *testing.T) {
 	})
 	t.Run("oversized trailing whitespace", func(t *testing.T) {
 		t.Parallel()
-		body := `{"name":"Test","max_stories_per_block":5}` + strings.Repeat(" ", int(maxJSONRequestBodyBytes))
+		body := `{"name":"Test"}` + strings.Repeat(" ", int(maxJSONRequestBodyBytes))
 		bindCase[StationRequest](t, body, bindExpect{status: 413})
 	})
 }

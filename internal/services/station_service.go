@@ -30,15 +30,14 @@ func NewStationService(txManager repository.TxManager, repo *repository.StationR
 // UpdateStationRequest carries PATCH-style station fields.
 // Nil pointers leave the corresponding field unchanged.
 type UpdateStationRequest struct {
-	Name               *string  `json:"name"`
-	MaxStoriesPerBlock *int     `json:"max_stories_per_block"`
-	PauseSeconds       *float64 `json:"pause_seconds"`
+	Name         *string  `json:"name"`
+	PauseSeconds *float64 `json:"pause_seconds"`
 }
 
 // Create persists a station after rejecting duplicate names. A format is
 // optional; it is checked as on PUT, against a station without assets.
 func (s *StationService) Create(
-	ctx context.Context, name string, maxStories int, pauseSeconds float64, format *models.Format,
+	ctx context.Context, name string, pauseSeconds float64, format *models.Format,
 ) (*models.Station, error) {
 	if format != nil {
 		if err := checkFormat(format, "format.", nil, nil); err != nil {
@@ -54,7 +53,7 @@ func (s *StationService) Create(
 		return nil, apperrors.Duplicate("Station", "name", name)
 	}
 
-	station, err := s.repo.Create(ctx, name, maxStories, pauseSeconds, format)
+	station, err := s.repo.Create(ctx, name, pauseSeconds, format)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpCreate, err)
 	}
@@ -76,9 +75,8 @@ func (s *StationService) Update(ctx context.Context, id int64, req *UpdateStatio
 	}
 
 	updates := &repository.StationUpdate{
-		Name:               req.Name,
-		MaxStoriesPerBlock: req.MaxStoriesPerBlock,
-		PauseSeconds:       req.PauseSeconds,
+		Name:         req.Name,
+		PauseSeconds: req.PauseSeconds,
 	}
 
 	if err := s.repo.Update(ctx, id, updates); err != nil {

@@ -7,11 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -160,36 +158,4 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	}
 
 	utils.CreatedWithMessage(c, "Audio uploaded successfully")
-}
-
-// UploadStationVoicePart validates and converts a station-voice part, sent in
-// the form field named after it. The current relationship supplies the
-// station and voice IDs of the canonical output filename.
-func (h *Handlers) UploadStationVoicePart(c *gin.Context, part models.StationVoicePart) {
-	id, ok := utils.IDParam(c)
-	if !ok {
-		return
-	}
-
-	stationVoice, err := h.stationVoiceSvc.GetByID(c.Request.Context(), id)
-	if err != nil {
-		handleServiceError(c, err, "Station-voice relationship")
-		return
-	}
-
-	field := string(part)
-	tempPath, cleanup, ok := utils.SaveAudioUpload(c, h.config.Audio.TempPath, field,
-		fmt.Sprintf("station_%d_voice_%d_%s", stationVoice.StationID, stationVoice.VoiceID, field))
-	if !ok {
-		return
-	}
-	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
-
-	title := strings.ToUpper(field[:1]) + field[1:]
-	if err := h.stationVoiceSvc.ProcessPart(c.Request.Context(), stationVoice, part, tempPath); err != nil {
-		handleServiceError(c, err, title+" processing")
-		return
-	}
-
-	utils.CreatedWithMessage(c, title+" uploaded successfully")
 }

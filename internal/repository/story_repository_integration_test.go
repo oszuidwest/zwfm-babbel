@@ -170,7 +170,7 @@ func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing
 	if err := db.Create(&voice).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&models.StationVoice{StationID: station.ID, VoiceID: voice.ID, MixPoint: 1.5, AudioFile: "jingle.wav"}).Error; err != nil {
+	if err := db.Create(&models.StationVoice{StationID: station.ID, VoiceID: voice.ID}).Error; err != nil {
 		t.Fatal(err)
 	}
 	repo := NewStoryRepository(db)
@@ -208,7 +208,7 @@ func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing
 			}
 			if tt.want == 1 {
 				assertStoryDateJSON(t, stories[0], "2026-09-26")
-				if stories[0].MixPoint != 1.5 || stories[0].JingleFile != "jingle.wav" || stories[0].ID != story.ID {
+				if stories[0].ID != story.ID {
 					t.Fatalf("unexpected embedded story: %+v", stories[0])
 				}
 			}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"gorm.io/gorm"
 )
 
@@ -34,18 +33,12 @@ type audioSource struct {
 }
 
 // allowedTables maps the sources that can be queried for audio files:
-// stories, bulletins and every station-voice part. This whitelist prevents
-// SQL injection via table and column names.
-var allowedTables = func() map[string]audioSource {
-	sources := map[string]audioSource{
-		"stories":   {table: "stories", column: "audio_file"},                                    // Soft-deleted stories keep trash previews.
-		"bulletins": {table: "bulletins", column: "audio_file", scope: "file_purged_at IS NULL"}, // A purge keeps audio_file.
-	}
-	for _, part := range models.StationVoiceParts {
-		sources[string(part)] = audioSource{table: "station_voices", column: part.FileColumn()}
-	}
-	return sources
-}()
+// stories and bulletins. This whitelist prevents SQL injection via table and
+// column names.
+var allowedTables = map[string]audioSource{
+	"stories":   {table: "stories", column: "audio_file"},                                    // Soft-deleted stories keep trash previews.
+	"bulletins": {table: "bulletins", column: "audio_file", scope: "file_purged_at IS NULL"}, // A purge keeps audio_file.
+}
 
 // GetFilePath returns the stored audio filename for id.
 // The source name must be present in allowedTables because GORM cannot

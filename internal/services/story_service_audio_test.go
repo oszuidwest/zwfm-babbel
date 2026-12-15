@@ -112,7 +112,6 @@ func TestUploadsRejectUndecodableAudioAndKeepExistingFiles(t *testing.T) {
 	}
 	inputs := undecodableUploadFixtures(t, ffmpegPath)
 	story := storyForTTSTest("News bulletin")
-	stationVoice := &models.StationVoice{ID: 1, StationID: 2, VoiceID: 3}
 
 	// The nil repositories make any database update panic.
 	tests := []struct {
@@ -128,16 +127,6 @@ func TestUploadsRejectUndecodableAudioAndKeepExistingFiles(t *testing.T) {
 				service.config = cfg
 				service.audioSvc = audio.NewService(cfg)
 				return service.ProcessAudio(ctx, story.ID, inputPath, nil, nil)
-			},
-		},
-		{
-			field: "jingle",
-			finalPath: func(cfg *config.Config) string {
-				return utils.StationVoicePath(cfg, stationVoice.StationID, stationVoice.VoiceID, models.PartJingle)
-			},
-			upload: func(ctx context.Context, cfg *config.Config, inputPath string) error {
-				service := &StationVoiceService{config: cfg, audioSvc: audio.NewService(cfg)}
-				return service.ProcessPart(ctx, stationVoice, models.PartJingle, inputPath)
 			},
 		},
 	}

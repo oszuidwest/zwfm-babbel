@@ -38,7 +38,7 @@ type StoryServiceDeps struct {
 	TxManager             repository.TxManager
 }
 
-// audioPublishTimeout bounds a story or jingle publication transaction, which
+// audioPublishTimeout bounds a story or asset publication or an asset delete, which
 // ignores request cancellation.
 const audioPublishTimeout = 10 * time.Second
 
