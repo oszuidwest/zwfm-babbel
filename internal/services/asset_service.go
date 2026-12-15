@@ -94,6 +94,12 @@ func (s *AssetService) Path(asset *models.Asset) string {
 func (s *AssetService) Upload(ctx context.Context, scope models.AssetScope, ownerID int64, slot string,
 	u AssetUpload, tempPath string,
 ) (*models.Asset, bool, error) {
+	// The columns keep milliseconds; check the values they will hold.
+	for _, cue := range []*float64{u.MixPoint, u.LoopStart, u.LoopEnd, u.FadeSeconds} {
+		if cue != nil {
+			*cue = roundMillis(*cue)
+		}
+	}
 	if err := validateAssetUpload(u, math.Inf(1)); err != nil {
 		return nil, false, err
 	}
@@ -113,6 +119,7 @@ func (s *AssetService) Upload(ctx context.Context, scope models.AssetScope, owne
 		}
 		return nil, false, apperrors.Audio("Asset", "convert", err)
 	}
+	duration = roundMillis(duration)
 	if err := validateAssetUpload(u, duration); err != nil {
 		return nil, false, err
 	}
@@ -231,6 +238,11 @@ func removeAssetFiles(cfg *config.Config, files []string) {
 			logger.Error("Failed to remove asset file", "path", path, "error", err)
 		}
 	}
+}
+
+// roundMillis rounds seconds to whole milliseconds, as the DECIMAL columns do.
+func roundMillis(seconds float64) float64 {
+	return math.Round(seconds*1000) / 1000
 }
 
 // validateAssetUpload checks the kind and cues of u against duration, the

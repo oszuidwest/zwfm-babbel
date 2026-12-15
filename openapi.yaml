@@ -2527,7 +2527,8 @@ paths:
       summary: Upload a station asset
       description: |
         Creates or replaces the asset in the slot. Speech is converted like
-        story audio, to mono at -16 LUFS with silence trimming; sound is
+        story audio, to mono at -16 LUFS, trimmed when silence trimming is
+        configured; sound is
         converted to stereo at its own level. The upload describes the whole
         asset: a cue it leaves out is unset. The audio file and its metadata
         are published together, and a replaced file is removed afterwards.
@@ -2615,6 +2616,8 @@ paths:
           $ref: '#/components/responses/InternalServerError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
 
   /api/v1/stations/{id}/assets/{slot}/audio:
     get:
@@ -3520,7 +3523,8 @@ paths:
       summary: Upload a station-voice asset
       description: |
         Creates or replaces the asset in the slot. Speech is converted like
-        story audio, to mono at -16 LUFS with silence trimming; sound is
+        story audio, to mono at -16 LUFS, trimmed when silence trimming is
+        configured; sound is
         converted to stereo at its own level. The upload describes the whole
         asset: a cue it leaves out is unset. The audio file and its metadata
         are published together, and a replaced file is removed afterwards.
@@ -3608,6 +3612,8 @@ paths:
           $ref: '#/components/responses/InternalServerError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
 
   /api/v1/station-voices/{id}/assets/{slot}/audio:
     get:

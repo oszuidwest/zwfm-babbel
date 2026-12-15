@@ -72,7 +72,8 @@ func SaveAudioUpload(c *gin.Context, tempDir, field, prefix string) (tempPath st
 const maxUploadFieldBytes = 64
 
 // SaveAudioUploadWithFields is SaveAudioUpload that also returns the first
-// value of each text field in names that the form sends, cut to 64 bytes.
+// value of each text field in names that the form sends. A longer value than
+// 64 bytes is a 400.
 func SaveAudioUploadWithFields(c *gin.Context, tempDir, field, prefix string, names ...string) (tempPath string,
 	values map[string]string, cleanup func() error, ok bool,
 ) {
@@ -95,7 +96,10 @@ func SaveAudioUploadWithFields(c *gin.Context, tempDir, field, prefix string, na
 		if part.FileName() != "" || seen || !slices.Contains(names, part.FormName()) {
 			return nil
 		}
-		value, err := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes))
+		value, err := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes+1))
+		if len(value) > maxUploadFieldBytes {
+			return fmt.Errorf("field %s is longer than %d bytes", part.FormName(), maxUploadFieldBytes)
+		}
 		values[part.FormName()] = string(value)
 		return err
 	})
