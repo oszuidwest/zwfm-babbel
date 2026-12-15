@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
@@ -14,6 +15,7 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
+	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"gorm.io/gorm"
 )
 
@@ -93,6 +95,7 @@ func TestAssetService_UploadKeepsScopesApart(t *testing.T) {
 	if files := f.assetFiles(t); len(files) != 2 {
 		t.Fatalf("asset files = %v, want 2", files)
 	}
+	assertUmaskMode(t, utils.AssetPath(f.cfg, sound.File))
 	// No conversion leftovers in ProcessedPath.
 	if entries, _ := os.ReadDir(f.cfg.Audio.ProcessedPath); len(entries) != 1 {
 		t.Fatalf("processed directory has %d entries, want only the assets directory", len(entries))
@@ -185,5 +188,26 @@ func TestOwnerDeleteRemovesAssetFiles(t *testing.T) {
 	var rows int64
 	if err := f.db.Table("station_voice_assets").Where("station_voice_id = ?", stationVoice.ID).Count(&rows).Error; err != nil || rows != 0 {
 		t.Fatalf("station-voice asset rows = %d, %v; want 0", rows, err)
+	}
+}
+
+// assertUmaskMode fails unless path has the mode the umask gives a new file.
+func assertUmaskMode(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// os.Create applies the umask the same way FFmpeg does.
+	ref, err := os.Create(filepath.Join(t.TempDir(), "ref.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refInfo, err := ref.Stat()
+	if err := errors.Join(err, ref.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if mode, want := info.Mode().Perm(), refInfo.Mode().Perm(); mode != want {
+		t.Fatalf("published file mode = %v, want %v from the umask", mode, want)
 	}
 }
