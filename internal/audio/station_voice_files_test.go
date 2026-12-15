@@ -24,7 +24,7 @@ func TestStationVoiceFilesSkipUnusableJingle(t *testing.T) {
 		{IntroFile: "intro.wav", OutroFile: "outro.wav"},
 		{VoiceID: &directory, JingleFile: "jingle.wav"},
 	} {
-		if bed, intro, outro := service.stationVoiceFiles(3, mix); bed != "" || intro != "" || outro != "" {
+		if bed, intro, outro := service.stationVoiceFiles(t.TempDir(), 3, mix); bed != "" || intro != "" || outro != "" {
 			t.Errorf("%+v: files = %q, %q, %q, want none", mix, bed, intro, outro)
 		}
 	}
