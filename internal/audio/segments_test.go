@@ -164,10 +164,8 @@ func renderBulletin(t *testing.T, storySeconds []float64, jingle repository.Bull
 	if err != nil {
 		t.Fatalf("Duration: %v", err)
 	}
-	// ffprobe prints six decimals, so they agree to within one sample.
-	if math.Abs(seconds-probed) > 1.0/bulletinSampleRate {
-		t.Fatalf("CreateBulletin returned %.6f s, the file is %.6f s", seconds, probed)
-	}
+	// ffprobe prints six decimals, enough to tell 48 kHz frames apart.
+	assertFrames(t, seconds, frames(probed))
 	return ffmpegPath, outputPath, seconds
 }
 
