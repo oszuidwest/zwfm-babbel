@@ -70,6 +70,8 @@ var migrations = []migration{
 )`,
 	}},
 	{4, []string{
+		// One voice per name, so two requests cannot both add the same name.
+		`ALTER TABLE voices ADD UNIQUE KEY uq_voices_name (name)`,
 		// The bulletin format per station, null until staff set one.
 		`ALTER TABLE stations ADD COLUMN format JSON NULL`,
 	}},

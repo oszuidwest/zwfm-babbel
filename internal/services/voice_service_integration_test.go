@@ -4,6 +4,7 @@ package services
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
@@ -84,5 +85,16 @@ func TestDeleteRefusesDependentAddedAfterCheck(t *testing.T) {
 				t.Fatalf("Delete() = %v, want a dependency error", err)
 			}
 		})
+	}
+}
+
+// The unique key, not a lookup before the insert, refuses a second voice with
+// the same name, also in another case.
+func TestVoiceNameIsUnique(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	name := createNamedVoice(t, db, t.Name()).Name
+	_, err := NewVoiceService(repository.NewVoiceRepository(db)).Create(t.Context(), strings.ToUpper(name), nil)
+	if dup, ok := errors.AsType[*apperrors.DuplicateError](err); !ok || dup.Field != "name" || !errors.Is(err, repository.ErrDuplicateKey) {
+		t.Fatalf("Create() = %v, want a duplicate name from the unique key", err)
 	}
 }

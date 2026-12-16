@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"regexp"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
@@ -23,8 +24,8 @@ func validateElevenLabsVoiceID(id *string) error {
 	return nil
 }
 
-// VoiceService enforces voice naming, ElevenLabs ID validation, and dependency
-// checks before persistence.
+// VoiceService validates ElevenLabs IDs and checks dependencies before
+// persistence. The database keeps voice names unique.
 type VoiceService struct {
 	repo *repository.VoiceRepository
 }
@@ -50,37 +51,21 @@ func (s *VoiceService) Create(ctx context.Context, name string, elevenLabsVoiceI
 		return nil, err
 	}
 
-	taken, err := s.repo.IsNameTaken(ctx, name, nil)
-	if err != nil {
-		return nil, apperrors.TranslateRepoError("Voice", apperrors.OpQuery, err)
-	}
-	if taken {
-		return nil, apperrors.Duplicate("Voice", "name", name)
-	}
-
 	voice, err := s.repo.Create(ctx, name, elevenLabsVoiceID)
 	if err != nil {
+		if errors.Is(err, repository.ErrDuplicateKey) {
+			return nil, apperrors.DuplicateWithCause("Voice", "name", name, err)
+		}
 		return nil, apperrors.TranslateRepoError("Voice", apperrors.OpCreate, err)
 	}
 
 	return voice, nil
 }
 
-// Update applies voice changes after validating any new ElevenLabs ID and
-// ensuring a renamed voice remains unique.
+// Update applies voice changes after validating any new ElevenLabs ID.
 func (s *VoiceService) Update(ctx context.Context, id int64, req *UpdateVoiceRequest) (*models.Voice, error) {
 	if err := validateElevenLabsVoiceID(req.ElevenLabsVoiceID); err != nil {
 		return nil, err
-	}
-
-	if req.Name != nil {
-		taken, err := s.repo.IsNameTaken(ctx, *req.Name, &id)
-		if err != nil {
-			return nil, apperrors.TranslateRepoError("Voice", apperrors.OpQuery, err)
-		}
-		if taken {
-			return nil, apperrors.Duplicate("Voice", "name", *req.Name)
-		}
 	}
 
 	updates := &repository.VoiceUpdate{
@@ -90,6 +75,9 @@ func (s *VoiceService) Update(ctx context.Context, id int64, req *UpdateVoiceReq
 	}
 
 	if err := s.repo.Update(ctx, id, updates); err != nil {
+		if errors.Is(err, repository.ErrDuplicateKey) && req.Name != nil {
+			return nil, apperrors.DuplicateWithCause("Voice", "name", *req.Name, err)
+		}
 		return nil, apperrors.TranslateRepoError("Voice", apperrors.OpUpdate, err)
 	}
 
