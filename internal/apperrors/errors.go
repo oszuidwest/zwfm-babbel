@@ -81,11 +81,6 @@ func (e *DependencyError) Error() string {
 // Unwrap exposes the captured dependency-check cause for errors.Is/As.
 func (e *DependencyError) Unwrap() error { return e.cause }
 
-// Dependency creates a DependencyError for the given resource and dependency type.
-func Dependency(resource, dependency string) *DependencyError {
-	return &DependencyError{Resource: resource, Dependency: dependency}
-}
-
 // DependencyWithCause creates a DependencyError with an underlying cause.
 func DependencyWithCause(resource, dependency string, cause error) *DependencyError {
 	return &DependencyError{Resource: resource, Dependency: dependency, cause: cause}

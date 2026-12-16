@@ -13,9 +13,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// A dependent row committed after the service's dependency check must make the
+// A dependent row committed while the delete runs must make the
 // delete fail, instead of losing its reference or disappearing with the parent.
-func TestDeleteRefusesDependentAddedAfterCheck(t *testing.T) {
+func TestDeleteRefusesDependentAddedDuringDelete(t *testing.T) {
 	addStationVoice := func(db *gorm.DB, stationID, voiceID int64) error {
 		return db.Create(&models.StationVoice{StationID: stationID, VoiceID: voiceID}).Error
 	}
@@ -64,7 +64,7 @@ func TestDeleteRefusesDependentAddedAfterCheck(t *testing.T) {
 			db := testutil.OpenIntegrationDB(t)
 			write, remove := tt.arrange(t, db)
 			done := false
-			if err := db.Callback().Delete().Before("gorm:delete").Register("test:after_check", func(tx *gorm.DB) {
+			if err := db.Callback().Delete().Before("gorm:delete").Register("test:during_delete", func(tx *gorm.DB) {
 				if tx.Statement.Table != tt.table || done {
 					return
 				}

@@ -76,11 +76,6 @@ func (r *UserRepository) Update(ctx context.Context, id int64, u *UserUpdate) er
 	return updateFields(ctx, id, u, r.UpdateByID)
 }
 
-// IsUsernameTaken reports whether the username is already in use.
-func (r *UserRepository) IsUsernameTaken(ctx context.Context, username string, excludeID *int64) (bool, error) {
-	return r.IsFieldValueTaken(ctx, "username", username, excludeID)
-}
-
 // IsEmailTaken reports whether the email is already in use.
 func (r *UserRepository) IsEmailTaken(ctx context.Context, email string, excludeID *int64) (bool, error) {
 	return r.IsFieldValueTaken(ctx, "email", email, excludeID)

@@ -117,7 +117,7 @@ function generateCrudTests(schema, setupFn = null) {
         });
 
         test('when updating non-existent ID, then returns 404', async () => {
-          // Uniqueness is validated before existence.
+          // Voice renames check name availability before existence.
           const safeUpdateData = { ...updateData() };
           if (safeUpdateData.name) {
             safeUpdateData.name = `NonExistent_${Date.now()}_${Math.random().toString(36).slice(2)}`;
