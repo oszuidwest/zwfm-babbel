@@ -72,7 +72,7 @@ func TestStoryReadsIntegration_GetByIDJoinsVoice(t *testing.T) {
 	}
 }
 
-func TestStoryReadsIntegration_BulletinStoriesJoinVoice(t *testing.T) {
+func TestStoryReadsIntegration_BulletinStoriesInOrder(t *testing.T) {
 	f := newJoinedReadFixture(t)
 	station := models.Station{Name: f.name}
 	if err := f.tx.Create(&station).Error; err != nil {
@@ -91,18 +91,17 @@ func TestStoryReadsIntegration_BulletinStoriesJoinVoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count := f.queries.Load(); count != 3 {
-		t.Fatalf("GetBulletinStories queries = %d, want 3", count)
+	if count := f.queries.Load(); count != 2 {
+		t.Fatalf("GetBulletinStories queries = %d, want 2", count)
 	}
 	if total != 2 || len(got) != 2 {
 		t.Fatalf("total = %d, rows = %d, want 2 each", total, len(got))
 	}
 	for i, row := range got {
 		story := f.stories[1-i]
-		if row.StoryID != story.ID || row.StoryOrder != i {
+		if row.StoryID != story.ID || row.StoryOrder != i || row.Story != nil {
 			t.Fatalf("row %d = %+v, want story %d at order %d", i, row, story.ID, i)
 		}
-		assertJoinedStory(t, row.Story, story.ID, i == 1, f.voice)
 	}
 }
 
