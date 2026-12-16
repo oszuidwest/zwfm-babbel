@@ -87,6 +87,7 @@ func (h *Handlers) DeleteStation(c *gin.Context) {
 		return
 	}
 
+	h.bulletinSvc.ForgetStation(c.Request.Context(), id)
 	utils.NoContent(c)
 }
 

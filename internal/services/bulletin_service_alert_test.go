@@ -56,3 +56,11 @@ func TestPrepareStoriesForPlaybackCapturesStationVoiceBeforeShuffle(t *testing.T
 		t.Fatalf("stories = %+v, want injected shuffle to change playback order", stories)
 	}
 }
+
+func TestForgetStationResolvesEveryStationAlert(t *testing.T) {
+	alerts := &capturingAlerter{}
+	(&BulletinService{alerts: alerts}).ForgetStation(t.Context(), 7)
+	if want := []string{"bulletin:station:7", "bulletin_format:7", "bulletin_shortage:7"}; !slices.Equal(alerts.resolved, want) {
+		t.Fatalf("resolved = %v, want %v", alerts.resolved, want)
+	}
+}
