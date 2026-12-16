@@ -45,7 +45,7 @@ describe('OpenAPI Contract', () => {
       apiScenario('POST', '/api/v1/sessions', '/sessions', { username: 'admin', password: 'admin' }),
       // The default test environment has no OIDC provider, so starting OAuth
       // returns the documented not-found response instead of redirecting.
-      rawScenario('GET', '/api/v1/auth/oauth', () => `${global.api.apiUrl}/auth/oauth`, { maxRedirects: 0 }, 404),
+      rawScenario('POST', '/api/v1/auth/oauth', () => `${global.api.apiUrl}/auth/oauth`, { maxRedirects: 0 }, 404),
       // Disabled OAuth callbacks return the same not-found response as starts.
       rawScenario(
         'GET',

@@ -75,7 +75,7 @@ func TestHandleOAuthCallbackLogLevels(t *testing.T) {
 			logs := testutil.CaptureLogs(t, slog.LevelDebug)
 
 			tt.query.Set("state", cmp.Or(tt.query.Get("state"), state))
-			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/callback?"+tt.query.Encode(), nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/oauth/callback?"+tt.query.Encode(), nil)
 			request.AddCookie(cookie)
 			recorder := httptest.NewRecorder()
 			router.ServeHTTP(recorder, request)
@@ -136,7 +136,7 @@ func TestHandleOAuthCallbackTruncatesProviderValues(t *testing.T) {
 
 	long := strings.Repeat("x", 100_000)
 	query := url.Values{"state": {state}, "error": {long}, "error_description": {long}}
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/callback?"+query.Encode(), nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/oauth/callback?"+query.Encode(), nil)
 	request.AddCookie(cookie)
 	router.ServeHTTP(httptest.NewRecorder(), request)
 
@@ -150,11 +150,11 @@ func TestStartOAuthFlowBoundsRejectedFrontendLog(t *testing.T) {
 	router, _ := newOAuthTestRouter(t)
 	logs := testutil.CaptureLogs(t, slog.LevelInfo)
 	value := "https://untrusted.example/" + strings.Repeat("x", 1<<20)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth?frontend_url="+url.QueryEscape(value), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/auth/oauth?frontend_url="+url.QueryEscape(value), nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusTemporaryRedirect {
-		t.Fatalf("status = %d, want redirect", rec.Code)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusSeeOther)
 	}
 	var record map[string]any
 	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
@@ -164,6 +164,17 @@ func TestStartOAuthFlowBoundsRejectedFrontendLog(t *testing.T) {
 	if !ok || logged != value[:logger.MaxValueBytes]+" (truncated)" || record["url_bytes"] != float64(len(value)) ||
 		record["level"] != "WARN" || record["msg"] != "Rejected invalid frontend_url" {
 		t.Fatalf("logged URL length = %d, url_bytes = %v; want a bounded prefix and original length", len(logged), record["url_bytes"])
+	}
+}
+
+// Starting OAuth logs the user out, and the cross-origin check lets every GET
+// through, so an image or link on another site must not reach it.
+func TestOAuthStartRefusesGET(t *testing.T) {
+	router, _ := newOAuthTestRouter(t)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/oauth", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET status = %d, want 404", rec.Code)
 	}
 }
 
@@ -210,8 +221,7 @@ func newOAuthTestRouter(t *testing.T) (*gin.Engine, *atomic.Bool) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(authService.SessionMiddleware())
-	router.GET("/oauth", h.StartOAuthFlow)
-	router.GET("/callback", h.HandleOAuthCallback)
+	registerAuthRoutes(router.Group("/api/v1"), &routerDeps{authHandlers: h})
 	return router, exchanged
 }
 
@@ -219,7 +229,7 @@ func newOAuthTestRouter(t *testing.T) (*gin.Engine, *atomic.Bool) {
 func startOAuthFlow(t *testing.T, router *gin.Engine) (*http.Cookie, string) {
 	t.Helper()
 
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/auth/oauth", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 

@@ -453,9 +453,9 @@ curl http://localhost:8080/api/v1/auth/config
 # Returns: {"methods":["oidc"],"oauth_url":"/api/v1/auth/oauth"}
 ```
 
-3. Start OAuth flow by redirecting users to:
+3. Start OAuth flow from your frontend with a form that posts to:
 ```
-http://localhost:8080/api/v1/auth/oauth?frontend_url=https://your-frontend.com
+https://your-api.com/api/v1/auth/oauth?frontend_url=https://your-frontend.com
 ```
 
 4. A first login creates a viewer account. Log in once, find your account in this list, and put its id in the `UPDATE` below. Someone else may have logged in first, so check that the id is yours:

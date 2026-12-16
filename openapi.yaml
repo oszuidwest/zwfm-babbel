@@ -537,7 +537,7 @@ paths:
                     example: ["local", "oidc"]
                   oauth_url:
                     type: string
-                    description: URL to start OAuth flow (only present when OAuth is enabled)
+                    description: Submit a form with POST to this URL to start OAuth. Present only when OAuth is enabled.
                     example: "/api/v1/auth/oauth"
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
@@ -636,8 +636,8 @@ paths:
           $ref: '#/components/responses/InternalServerError'
 
   /api/v1/auth/oauth:
-    get:
-      operationId: getAuthOauth
+    post:
+      operationId: postAuthOauth
       summary: Start OAuth/OIDC authentication flow
       tags:
         - Authentication
@@ -658,14 +658,16 @@ paths:
             If not provided, uses BABBEL_FRONTEND_URL environment variable.
           example: "https://your-frontend.com/dashboard"
       responses:
-        '307':
-          description: Temporary redirect to OAuth provider
+        '303':
+          description: Redirect to OAuth provider
           headers:
             Location:
               required: true
               schema:
                 type: string
                 description: OAuth provider authorization URL
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           description: OAuth authentication is disabled
           content:
