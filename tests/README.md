@@ -142,7 +142,7 @@ Resources with full generator coverage: stations, voices, users, station-voices.
 | lockout | Manual login-lockout coverage |
 | stations | Generated CRUD, query, and validation plus business rules |
 | voices | Generated CRUD, query, and validation plus business rules |
-| station-voices | Generated CRUD, query, and validation plus duplicate and fixed pairs |
+| station-voices | Generated CRUD, query, and validation plus duplicate pairs and the removed update route |
 | stories | Generated query coverage plus manual scheduling, audio, metadata, and status behavior |
 | tts | Manual TTS validation chain |
 | settings | Manual TTS settings singleton, pronunciation rules, validation, and RBAC coverage |

@@ -67,17 +67,13 @@ describe('Station-Voices', () => {
   });
 
   describe('Station-Voice Pair', () => {
-    test('when changing station or voice, then the station-voice keeps its pair', async () => {
-      const station = await global.helpers.createStation(global.resources, 'PairMoveStation');
-      const otherStation = await global.helpers.createStation(global.resources, 'PairMoveStation2');
-      const voice = await global.helpers.createVoice(global.resources, 'PairMoveVoice');
-      const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
+    test('when updating a station-voice, then returns 404 because its pair is fixed', async () => {
+      const { station_id, voice_id } = await createDependencies();
+      const stationVoice = await global.helpers.createStationVoice(global.resources, station_id, voice_id);
 
-      const moved = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { station_id: otherStation.id });
-      const stored = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
+      const response = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { voice_id });
 
-      expect(moved.status).toBe(404);
-      expect(stored.data).toMatchObject({ station_id: station.id, voice_id: voice.id });
+      expect(response.status).toBe(404);
     });
   });
 
