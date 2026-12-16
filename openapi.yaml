@@ -537,7 +537,7 @@ paths:
                     example: ["local", "oidc"]
                   oauth_url:
                     type: string
-                    description: URL to start OAuth flow (only present when OAuth is enabled)
+                    description: Submit a form with POST to this URL to start OAuth. Present only when OAuth is enabled.
                     example: "/api/v1/auth/oauth"
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
