@@ -381,13 +381,6 @@ describe('OpenAPI Contract', () => {
           return response;
         }),
       apiScenario('GET', '/api/v1/station-voices/{id}', () => `/station-voices/${ctx.stationVoice.id}`),
-      apiScenario('PUT', '/api/v1/station-voices/{id}', () => `/station-voices/${ctx.stationVoice.id}`, () => ({ station_id: ctx.station.id, voice_id: ctx.voice.id })),
-      onlyNullUpdateScenario(
-        '/api/v1/station-voices/{id}',
-        () => `/station-voices/${ctx.stationVoice.id}`,
-        { station_id: null, voice_id: null },
-        { status: 422, type: 'https://babbel.api/problems/validation-error' }
-      ),
       scenario('DELETE', '/api/v1/station-voices/{id}', async () => {
           const station = await global.helpers.createStation(global.resources, 'Contract SV Delete Station');
           const voice = await global.helpers.createVoice(global.resources, 'Contract SV Delete Voice');

@@ -1,7 +1,6 @@
 package services
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,7 +17,6 @@ type StationVoiceServiceDeps struct {
 	StationVoiceRepo *repository.StationVoiceRepository
 	StationRepo      *repository.StationRepository
 	VoiceRepo        *repository.VoiceRepository
-	AssetRepo        *repository.AssetRepository
 }
 
 // StationVoiceService manages station-voice relationships.
@@ -27,7 +25,6 @@ type StationVoiceService struct {
 	stationVoiceRepo *repository.StationVoiceRepository
 	stationRepo      *repository.StationRepository
 	voiceRepo        *repository.VoiceRepository
-	assetRepo        *repository.AssetRepository
 }
 
 // NewStationVoiceService returns a station-voice service wired to deps.
@@ -37,7 +34,6 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 		stationVoiceRepo: deps.StationVoiceRepo,
 		stationRepo:      deps.StationRepo,
 		voiceRepo:        deps.VoiceRepo,
-		assetRepo:        deps.AssetRepo,
 	}
 }
 
@@ -52,8 +48,13 @@ func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.S
 			return err
 		}
 
-		if err := s.checkUniquePair(txCtx, stationVoice.StationID, stationVoice.VoiceID, nil); err != nil {
-			return err
+		taken, err := s.stationVoiceRepo.IsCombinationTaken(txCtx, stationVoice.StationID, stationVoice.VoiceID)
+		if err != nil {
+			return apperrors.TranslateRepoError("StationVoice", apperrors.OpQuery, err)
+		}
+		if taken {
+			return apperrors.Duplicate("StationVoice", "station_id/voice_id",
+				fmt.Sprintf("%d/%d", stationVoice.StationID, stationVoice.VoiceID))
 		}
 
 		if err := s.stationVoiceRepo.Create(txCtx, stationVoice); err != nil {
@@ -65,70 +66,6 @@ func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.S
 
 		return nil
 	})
-}
-
-// Update applies relationship changes while preserving the uniqueness of the
-// final station/voice pair.
-func (s *StationVoiceService) Update(ctx context.Context, id int64, req *repository.StationVoiceUpdate) (*models.StationVoice, error) {
-	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
-		current, err := s.stationVoiceRepo.GetForUpdate(txCtx, id)
-		if err != nil {
-			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
-		}
-		stationID := *cmp.Or(req.StationID, &current.StationID)
-		voiceID := *cmp.Or(req.VoiceID, &current.VoiceID)
-		if err := s.validatePair(txCtx, current, stationID, voiceID); err != nil {
-			return err
-		}
-		if err := s.stationVoiceRepo.Update(txCtx, id, req); err != nil {
-			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpUpdate, err)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return s.GetByID(ctx, id)
-}
-
-// validatePair checks the final station/voice pair against the locked row.
-func (s *StationVoiceService) validatePair(ctx context.Context, current *models.StationVoice, stationID, voiceID int64) error {
-	if stationID == current.StationID && voiceID == current.VoiceID {
-		return nil
-	}
-	// The assets were recorded for this station and voice.
-	assets, err := s.assetRepo.List(ctx, models.AssetScopeStationVoice, current.ID)
-	if err != nil {
-		return apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
-	}
-	if len(assets) > 0 {
-		return apperrors.Conflict("stationvoice.has_assets",
-			"station_id and voice_id cannot change while the station-voice has assets",
-			"Create a station-voice for the new station and voice, upload its assets, then delete this one")
-	}
-	if stationID != current.StationID {
-		if err := requireReference(ctx, s.stationRepo.Exists, "StationVoice", "station_id", stationID); err != nil {
-			return err
-		}
-	}
-	if voiceID != current.VoiceID {
-		if err := requireReference(ctx, s.voiceRepo.Exists, "StationVoice", "voice_id", voiceID); err != nil {
-			return err
-		}
-	}
-	return s.checkUniquePair(ctx, stationID, voiceID, &current.ID)
-}
-
-func (s *StationVoiceService) checkUniquePair(ctx context.Context, stationID, voiceID int64, excludeID *int64) error {
-	taken, err := s.stationVoiceRepo.IsCombinationTaken(ctx, stationID, voiceID, excludeID)
-	if err != nil {
-		return apperrors.TranslateRepoError("StationVoice", apperrors.OpQuery, err)
-	}
-	if taken {
-		return apperrors.Duplicate("StationVoice", "station_id/voice_id", fmt.Sprintf("%d/%d", stationID, voiceID))
-	}
-	return nil
 }
 
 // GetByID loads a station-voice relationship and maps repository misses to a

@@ -264,12 +264,6 @@ type StationVoiceRequest struct {
 	VoiceID   *int64 `json:"voice_id" binding:"required,min=1"`
 }
 
-// StationVoiceUpdateRequest is the JSON body for partial station-voice updates.
-type StationVoiceUpdateRequest struct {
-	StationID *int64 `json:"station_id,omitempty" binding:"omitempty,min=1"`
-	VoiceID   *int64 `json:"voice_id,omitempty" binding:"omitempty,min=1"`
-}
-
 // UserCreateRequest is the JSON body for creating local user accounts. The
 // service applies the password policy.
 type UserCreateRequest struct {

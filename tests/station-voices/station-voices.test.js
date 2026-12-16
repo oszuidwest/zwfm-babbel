@@ -67,20 +67,17 @@ describe('Station-Voices', () => {
   });
 
   describe('Station-Voice Pair', () => {
-    test('when changing station or voice, then moves the pair', async () => {
+    test('when changing station or voice, then the station-voice keeps its pair', async () => {
       const station = await global.helpers.createStation(global.resources, 'PairMoveStation');
       const otherStation = await global.helpers.createStation(global.resources, 'PairMoveStation2');
       const voice = await global.helpers.createVoice(global.resources, 'PairMoveVoice');
-      const otherVoice = await global.helpers.createVoice(global.resources, 'PairMoveVoice2');
       const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
 
-      const moved = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, {
-        station_id: otherStation.id,
-        voice_id: otherVoice.id
-      });
+      const moved = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { station_id: otherStation.id });
+      const stored = await global.api.apiCall('GET', `/station-voices/${stationVoice.id}`);
 
-      expect(moved.status).toBe(200);
-      expect(moved.data).toMatchObject({ station_id: otherStation.id, voice_id: otherVoice.id });
+      expect(moved.status).toBe(404);
+      expect(stored.data).toMatchObject({ station_id: station.id, voice_id: voice.id });
     });
   });
 

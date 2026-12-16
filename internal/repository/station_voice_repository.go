@@ -5,15 +5,7 @@ import (
 
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
-
-// StationVoiceUpdate contains optional fields for updating a station-voice relationship.
-// Nil pointer fields are not updated.
-type StationVoiceUpdate struct {
-	StationID *int64 `gorm:"column:station_id"`
-	VoiceID   *int64 `gorm:"column:voice_id"`
-}
 
 // StationVoiceRepository provides station-voice relationship data access using GORM.
 type StationVoiceRepository struct {
@@ -37,34 +29,14 @@ func (r *StationVoiceRepository) GetByID(ctx context.Context, id int64) (*models
 	return r.GetByIDWithJoins(ctx, id, "Station", "Voice")
 }
 
-// GetForUpdate loads a station-voice relationship without its station and
-// voice and locks the row. The caller must use a transaction.
-func (r *StationVoiceRepository) GetForUpdate(ctx context.Context, id int64) (*models.StationVoice, error) {
-	var stationVoice models.StationVoice
-	db := DBFromContext(ctx, r.db)
-	if err := db.WithContext(ctx).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&stationVoice, id).Error; err != nil {
-		return nil, ParseDBError(err)
-	}
-	return &stationVoice, nil
-}
-
-// Update applies non-nil station-voice fields.
-func (r *StationVoiceRepository) Update(ctx context.Context, id int64, u *StationVoiceUpdate) error {
-	return updateFields(ctx, id, u, r.UpdateByID)
-}
-
 // IsCombinationTaken reports whether a station-voice combination is already in use.
-func (r *StationVoiceRepository) IsCombinationTaken(ctx context.Context, stationID, voiceID int64, excludeID *int64) (bool, error) {
+func (r *StationVoiceRepository) IsCombinationTaken(ctx context.Context, stationID, voiceID int64) (bool, error) {
 	var count int64
 
 	db := DBFromContext(ctx, r.db)
 	query := db.WithContext(ctx).
 		Model(&models.StationVoice{}).
 		Where("station_id = ? AND voice_id = ?", stationID, voiceID)
-
-	if excludeID != nil {
-		query = query.Where("id != ?", *excludeID)
-	}
 
 	if err := query.Count(&count).Error; err != nil {
 		return false, ParseDBError(err)

@@ -3,7 +3,6 @@ package handlers
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
 
@@ -59,32 +58,6 @@ func (h *Handlers) CreateStationVoice(c *gin.Context) {
 	}
 
 	utils.CreatedWithLocation(c, stationVoice.ID, "/api/v1/station-voices", "Station-voice relationship created successfully")
-}
-
-// UpdateStationVoice applies a JSON partial update to a station-voice link.
-func (h *Handlers) UpdateStationVoice(c *gin.Context) {
-	id, ok := utils.IDParam(c)
-	if !ok {
-		return
-	}
-
-	var req utils.StationVoiceUpdateRequest
-	if !utils.BindJSON(c, &req) {
-		return
-	}
-
-	if !utils.RequireAnyField(c, req) {
-		return
-	}
-
-	updates := repository.StationVoiceUpdate(req)
-	updated, err := h.stationVoiceSvc.Update(c.Request.Context(), id, &updates)
-	if err != nil {
-		handleServiceError(c, err, "Station-voice relationship")
-		return
-	}
-
-	utils.Success(c, updated)
 }
 
 // DeleteStationVoice deletes a station-voice relationship and its assets.
