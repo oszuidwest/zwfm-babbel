@@ -304,8 +304,7 @@ describe('OpenAPI Contract', () => {
       onlyNullUpdateScenario(
         '/api/v1/users/{id}',
         () => `/users/${ctx.user.id}`,
-        { email: null, suspended: null },
-        { status: 422, type: 'https://babbel.api/problems/validation-error' }
+        { email: null, suspended: null }
       ),
       scenario('DELETE', '/api/v1/users/{id}', async () => {
           const createResponse = await global.api.apiCall('POST', '/users', userBody('delete'));
@@ -362,8 +361,7 @@ describe('OpenAPI Contract', () => {
       onlyNullUpdateScenario(
         '/api/v1/stories/{id}',
         () => `/stories/${ctx.story.id}`,
-        { title: null, text: null },
-        { status: 422, type: 'https://babbel.api/problems/validation-error' }
+        { title: null, text: null }
       ),
       rawScenario('GET', '/api/v1/bulletins/{id}/audio', () => `${global.api.apiUrl}/bulletins/${ctx.bulletin.id}/audio`, { responseType: 'arraybuffer' }),
       byteRangeScenario('/api/v1/bulletins/{id}/audio', () => `${global.api.apiUrl}/bulletins/${ctx.bulletin.id}/audio`),
@@ -482,7 +480,7 @@ describe('OpenAPI Contract', () => {
   // An update body whose provided values are all null must be rejected both by
   // the spec (validateRequest throws) and by the server with the documented
   // problem response.
-  function onlyNullUpdateScenario(operationPath, endpoint, onlyNullBody, { status, type, code }) {
+  function onlyNullUpdateScenario(operationPath, endpoint, onlyNullBody) {
     return scenario('PUT', operationPath, async () => {
       expect(() => validator.validateRequest({
         method: 'PUT',
@@ -492,13 +490,8 @@ describe('OpenAPI Contract', () => {
 
       const response = await global.api.apiCall('PUT', resolve(endpoint), onlyNullBody);
       validator.validateResponse({ method: 'PUT', operationPath, response });
-      expect(response.status).toBe(status);
-      if (type !== undefined) {
-        expect(response.data.type).toBe(type);
-      }
-      if (code !== undefined) {
-        expect(response.data.code).toBe(code);
-      }
+      expect(response.status).toBe(422);
+      expect(response.data.type).toBe('https://babbel.api/problems/validation-error');
       return response;
     }, `PUT ${operationPath} only-null update`);
   }

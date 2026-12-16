@@ -46,32 +46,25 @@ describe('Station-Voices', () => {
   generateQueryTests(stationVoicesSchema, setupQueryTestData);
   generateValidationTests(stationVoicesSchema, createDependencies);
 
-  describe('Duplicate Detection', () => {
+  describe('Station-Voice Pair', () => {
+    let pair;
+    let stationVoice;
+
+    beforeAll(async () => {
+      pair = await createDependencies();
+      stationVoice = await global.helpers.createStationVoice(global.resources, pair.station_id, pair.voice_id);
+    });
+
     test('when creating duplicate station-voice pair, then returns 409', async () => {
-      const station = await global.helpers.createStation(global.resources, 'DupStation');
-      const voice = await global.helpers.createVoice(global.resources, 'DupVoice');
-      const data = {
-        station_id: station.id,
-        voice_id: voice.id
-      };
-
-      const first = await global.api.apiCall('POST', '/station-voices', data);
-      expect(first.status).toBe(201);
-      global.resources.track('stationVoices', first.data.id);
-
-      const duplicate = await global.api.apiCall('POST', '/station-voices', data);
+      const duplicate = await global.api.apiCall('POST', '/station-voices', pair);
 
       expect(duplicate.status).toBe(409);
       expect(duplicate.data.code).toBe('stationvoice.duplicate');
+      expect(duplicate.data.detail).toContain(`${pair.station_id}/${pair.voice_id}`);
     });
-  });
 
-  describe('Station-Voice Pair', () => {
     test('when updating a station-voice, then returns 404 because its pair is fixed', async () => {
-      const { station_id, voice_id } = await createDependencies();
-      const stationVoice = await global.helpers.createStationVoice(global.resources, station_id, voice_id);
-
-      const response = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { voice_id });
+      const response = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { voice_id: pair.voice_id });
 
       expect(response.status).toBe(404);
     });
