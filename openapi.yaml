@@ -1361,6 +1361,7 @@ paths:
       summary: List all stories
       description: |
         List stories with modern query parameter support.
+        Ordered by creation time descending by default.
 
         ## Search Fields
         Substring search across:
@@ -1819,6 +1820,7 @@ paths:
       description: |
         Returns local pronunciation rules used for ElevenLabs inline IPA
         injection. No ElevenLabs API call is made for this management route.
+        Rules are sorted by `string_to_replace`, ascending.
         Query parameters are not supported and return 422.
       tags:
         - Settings
@@ -2213,6 +2215,7 @@ paths:
       summary: List all users
       description: |
         Returns a paginated list of users with modern query parameter support.
+        Ordered by `username` ascending by default.
 
         ## Search Fields
         Substring search across:
@@ -3034,7 +3037,8 @@ paths:
       description: |
         Returns a paginated list of bulletin-story relationship records for a specific bulletin.
         The current implementation supports pagination only and returns the basic join fields.
-        
+        Results are sorted by `story_order` in ascending order before pagination.
+
         ## Examples
         - First page: `?limit=20&offset=0`
         - Second page: `?limit=20&offset=20`
@@ -3046,7 +3050,7 @@ paths:
         - $ref: '#/components/parameters/offset'
       responses:
         '200':
-          description: List of stories in the bulletin with pagination metadata
+          description: Bulletin-story records in the bulletin with pagination metadata
           content:
             application/json:
               schema:
