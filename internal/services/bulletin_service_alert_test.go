@@ -17,7 +17,7 @@ func TestBulletinServiceLogsMissingStoryAudio(t *testing.T) {
 	service := &BulletinService{config: &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}}}
 	logs := testutil.CaptureLogs(t, slog.LevelInfo)
 
-	if got, err := service.filterStoriesWithMissingAudio([]repository.BulletinStoryData{{ID: 42}}, 7, t.TempDir()); err != nil || len(got) != 0 {
+	if got, err := service.filterStoriesWithMissingAudio([]repository.BulletinStoryData{{ID: 42, AudioFile: "missing.wav"}}, 7, t.TempDir()); err != nil || len(got) != 0 {
 		t.Fatalf("kept stories = %d, %v; want 0", len(got), err)
 	}
 	// Unmarshal rejects an empty buffer and a second record.

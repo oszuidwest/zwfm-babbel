@@ -307,6 +307,7 @@ type BulletinStoryData struct {
 	IsBreaking     bool
 	VoiceID        int64
 	StationVoiceID int64
+	AudioFile      string
 	Path           string `gorm:"-"`
 }
 
@@ -355,7 +356,7 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 	)`
 
 	err := bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date).
-		Select("stories.id, stories.is_breaking, stories.voice_id, "+
+		Select("stories.id, stories.is_breaking, stories.voice_id, stories.audio_file, "+
 			"sv.id AS station_voice_id, "+lastUsedSubquery+" as last_used_today", stationID, todayLocal).
 		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = stories.voice_id", stationID).
 		Order("stories.is_breaking DESC, CASE WHEN stories.is_breaking = 1 THEN stories.start_date END DESC, last_used_today IS NULL DESC, CASE WHEN last_used_today IS NULL THEN stories.start_date END DESC, last_used_today ASC, RAND()").
