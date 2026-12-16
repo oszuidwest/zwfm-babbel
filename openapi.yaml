@@ -7,10 +7,10 @@ info:
 
     ## API Design Notes
 
-    Stories and station-voice relationships use JSON for creation and updates:
+    Stories and station-voice relationships use JSON bodies:
     - Story create/update: Use `POST /stories` and `PUT /stories/{id}` with JSON body
     - Audio upload: Use separate endpoint `POST /stories/{id}/audio` with binary audio data
-    - StationVoice create/update: Use `POST /station-voices` and `PUT /station-voices/{id}` with JSON body
+    - StationVoice create: Use `POST /station-voices` with JSON body
     - Station and station-voice audio: Use the named asset endpoints `POST /stations/{id}/assets/{slot}` and `POST /station-voices/{id}/assets/{slot}`
     - Metadata: Returned as a JSON object
 
@@ -3421,61 +3421,13 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
-    put:
-      operationId: putStationVoicesId
-      summary: Update station-voice relationship
-      description: |
-        Update station-voice relationship properties with JSON body. All fields are optional - only provided fields will be updated.
-        When updating station_id or voice_id, the system checks for duplicate combinations.
-        A `station_id` or `voice_id` that does not exist fails with 422
-        (`errors[].code` is `not_found`); 404 means only that the station-voice
-        in the path does not exist.
-        `station_id` and `voice_id` cannot change while the station-voice has
-        assets (409 `stationvoice.has_assets`); create a station-voice for the
-        new station and voice, upload its assets, then delete this one. This
-        check comes first, so such a change gets the 409 even when the new
-        station or voice does not exist.
-      tags:
-        - Station-Voices
-      parameters:
-        - $ref: '#/components/parameters/id'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/StationVoiceUpdate'
-            example:
-              station_id: 1
-              voice_id: 3
-      responses:
-        '200':
-          description: Station-voice relationship updated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StationVoice'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
     delete:
       operationId: deleteStationVoicesId
       summary: Delete station-voice relationship
+      description: |
+        A station-voice that still has assets is refused with 409
+        (`stationvoice.has_dependencies`): remove its assets first, so an
+        unlink only takes audio the caller removed.
       tags:
         - Station-Voices
       parameters:
@@ -3487,6 +3439,8 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4657,33 +4611,6 @@ components:
           minimum: 1
           description: Voice ID
 
-    StationVoiceUpdate:
-      type: object
-      additionalProperties: false
-      minProperties: 1
-      description: |
-        Station-voice relationship update schema for JSON API.
-        All fields are optional - only provided fields will be updated. Null is treated as omit.
-        At least one non-null field must be provided; an object containing only
-        null values is rejected.
-      not:
-        # Keep this list aligned with the updatable properties below.
-        description: Rejects objects whose provided updatable fields are all null.
-        properties:
-          station_id:
-            type: 'null'
-          voice_id:
-            type: 'null'
-      properties:
-        station_id:
-          type: [integer, 'null']
-          minimum: 1
-          description: New station ID (optional)
-        voice_id:
-          type: [integer, 'null']
-          minimum: 1
-          description: New voice ID (optional)
-
     Story:
       type: object
       required:
@@ -5304,7 +5231,6 @@ components:
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS.
           `story.no_voice` also applies to an audio upload.
-        - `stationvoice.has_assets` - 409 `station_id` or `voice_id` cannot change while the station-voice has assets
         - `tts.upstream_failed` - 502 ElevenLabs could not be reached, failed, rejected the request or returned silent or undecodable audio
           (503 when ElevenLabs rejects the API credentials)
         - `audio.processing_failed` - 500 FFmpeg processing error
@@ -5843,7 +5769,6 @@ components:
         - `bulletin.invalid_timing` - The format does not fit its audio; the detail says why
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - The story or voice is not ready for TTS
-        - `stationvoice.has_assets` - The station or voice cannot change while the station-voice has assets
         - `story.delete_event_mismatch` - A conditional restore named a delete audit event that is not the story's latest delete event
         - `story.voice_locked` - The story has audio, so its voice can only change with new audio
       content:

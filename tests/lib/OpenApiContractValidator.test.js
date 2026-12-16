@@ -635,7 +635,7 @@ describe('openapi.yaml contract invariants', () => {
   // updatable field: a field present in properties but missing from
   // not.properties would make the not-subschema match (and reject) any valid
   // update that only sets that field.
-  test.each(['StationVoiceUpdate', 'StoryUpdate', 'UserUpdate'])(
+  test.each(['StoryUpdate', 'UserUpdate'])(
     'when the %s schema guards against only-null updates, then its not-block lists every updatable field',
     (schemaName) => {
       const schema = document.components.schemas[schemaName];

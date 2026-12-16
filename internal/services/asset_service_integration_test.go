@@ -147,30 +147,19 @@ func TestAssetService_UploadForMissingOwner(t *testing.T) {
 	}
 }
 
-func TestOwnerDeleteRemovesAssets(t *testing.T) {
+func TestStationDeleteRemovesAssets(t *testing.T) {
 	f := newAssetFixture(t)
 	station := createTestStation(t, f.db)
-	stationVoice := createStationVoiceFixture(t, f.db)
 	if _, _, err := f.upload(t, models.AssetScopeStation, station.ID, "sting", AssetUpload{Kind: models.AssetSound}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.upload(t, models.AssetScopeStationVoice, stationVoice.ID, "intro", AssetUpload{Kind: models.AssetSpeech}); err != nil {
-		t.Fatal(err)
-	}
 
-	if err := NewStationService(repository.NewStationRepository(f.db), repository.NewAssetRepository(f.db)).Delete(t.Context(), station.ID); err != nil {
+	stations := NewStationService(repository.NewStationRepository(f.db), f.repo)
+	if err := stations.Delete(t.Context(), station.ID); err != nil {
 		t.Fatalf("delete station: %v", err)
 	}
-	if err := newStationVoiceTestService(f.db).Delete(t.Context(), stationVoice.ID); err != nil {
-		t.Fatalf("delete station-voice: %v", err)
-	}
-
-	for scope, owner := range map[models.AssetScope]int64{
-		models.AssetScopeStation: station.ID, models.AssetScopeStationVoice: stationVoice.ID,
-	} {
-		if assets, err := f.repo.List(t.Context(), scope, owner); err != nil || len(assets) != 0 {
-			t.Fatalf("%s assets = %v, %v; want none", scope, assets, err)
-		}
+	if assets, err := f.repo.List(t.Context(), models.AssetScopeStation, station.ID); err != nil || len(assets) != 0 {
+		t.Fatalf("station assets = %v, %v; want none", assets, err)
 	}
 }
 

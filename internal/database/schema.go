@@ -66,7 +66,7 @@ var migrations = []migration{
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_station_voice_assets_slot (station_voice_id, slot),
-    CONSTRAINT fk_station_voice_assets_station_voice FOREIGN KEY (station_voice_id) REFERENCES station_voices(id) ON DELETE CASCADE
+    CONSTRAINT fk_station_voice_assets_station_voice FOREIGN KEY (station_voice_id) REFERENCES station_voices(id) ON DELETE RESTRICT
 )`,
 	}},
 	{4, []string{
