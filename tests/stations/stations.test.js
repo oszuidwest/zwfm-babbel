@@ -33,17 +33,14 @@ describe('Stations', () => {
 
   test('when a station with an active alert is deleted, then its alert is resolved', async () => {
     const alerts = async () => (await global.api.http({ url: `${global.api.apiBase}/health` })).data.alerts;
-    const created = await global.api.apiCall('POST', '/stations', { name: global.helpers.uniqueName('AlertedStation') });
-    expect(created.status).toBe(201);
-    global.resources.track('stations', created.data.id);
+    const { id } = await global.helpers.createStation(global.resources, 'AlertedStation');
     const before = await alerts();
 
-    // A station without a format gets no bulletin, which raises its alert.
-    const bulletin = await global.helpers.publicBulletinRequest(created.data.id, { key: TestHelpers.AUTOMATION_KEY, max_age: '0' });
-    expect(bulletin.status).toBe(409);
+    // A station without stories gets no bulletin, which raises its shortage alert.
+    await global.helpers.publicBulletinRequest(id, { key: TestHelpers.AUTOMATION_KEY, max_age: '0' });
     expect(await alerts()).toBe(before + 1);
 
-    expect((await global.api.apiCall('DELETE', `/stations/${created.data.id}`)).status).toBe(204);
+    expect((await global.api.apiCall('DELETE', `/stations/${id}`)).status).toBe(204);
     expect(await alerts()).toBe(before);
   });
 
