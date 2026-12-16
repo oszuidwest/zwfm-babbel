@@ -132,13 +132,22 @@ func (r *StoryRepository) classifyWriteError(ctx context.Context, id int64, err 
 }
 
 // Update applies non-nil story fields. Changing the voice of a story with audio
-// returns ErrStoryHasAudio, because that audio was made in the old voice.
+// returns ErrStoryHasAudio, because that audio was made in the old voice. A
+// date that puts the end before the start, with the other date as stored under
+// the row lock, returns ErrStoryDateOrder.
 func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) error {
 	updateMap := BuildUpdateMap(u)
 	if len(updateMap) == 0 {
 		return nil
 	}
 	return r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, func(ctx context.Context, before *storyAuditRow) error {
+		// Compare calendar days, as stored, whatever the time and zone of a date.
+		day := func(d *models.Date) string { return time.Time(*d).Format(time.DateOnly) }
+		start, end := day(cmp.Or(u.StartDate, &before.StartDate)), day(cmp.Or(u.EndDate, &before.EndDate))
+		// A deleted story fails below with its deletion time.
+		if (u.StartDate != nil || u.EndDate != nil) && before.DeletedAt == nil && end < start {
+			return ErrStoryDateOrder
+		}
 		if u.VoiceID != nil && before.VoiceID != nil && *before.VoiceID != *u.VoiceID && before.hasAudio() {
 			return ErrStoryHasAudio
 		}
