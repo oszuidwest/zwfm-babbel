@@ -31,6 +31,7 @@ func TestCleanAssetLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Delete(&stationVoice) })
+	t.Cleanup(func() { db.Exec("DELETE FROM station_assets WHERE station_id = ?", station.ID) })
 	cfg := &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}}
 	dir := cfg.Audio.AssetsPath()
 	if err := os.Mkdir(dir, 0o750); err != nil {

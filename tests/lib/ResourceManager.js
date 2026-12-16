@@ -70,6 +70,9 @@ class ResourceManager {
     if (bulletinPredicates.length > 0) {
       statements.push(`DELETE FROM bulletins WHERE ${bulletinPredicates.join(' OR ')}`);
     }
+    // A station with assets cannot be deleted.
+    const stationAssets = whereIDs('station_id', ids('stations'));
+    if (stationAssets) statements.push(`DELETE FROM station_assets WHERE ${stationAssets}`);
     for (const [type, table] of [
       ['stories', 'stories'],
       ['stationVoices', 'station_voices'],

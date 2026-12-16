@@ -67,7 +67,7 @@ func (s *StationService) Exists(ctx context.Context, id int64) (bool, error) {
 }
 
 // Delete removes a station only when no station-voice relationships depend on
-// it. Its assets go with it; the cleanup sweeps their files.
+// it. The database refuses the delete while the station still has assets.
 func (s *StationService) Delete(ctx context.Context, id int64) error {
 	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
 		return err

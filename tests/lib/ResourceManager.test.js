@@ -22,6 +22,8 @@ describe('ResourceManager', () => {
     expect(sql).toContain('DELETE FROM stories WHERE id IN (9)');
     expect(sql.indexOf('DELETE FROM stories')).toBeLessThan(sql.indexOf('DELETE FROM voices'));
     expect(sql.indexOf('DELETE FROM station_voices')).toBeLessThan(sql.indexOf('DELETE FROM stations'));
+    expect(sql).toContain('DELETE FROM station_assets WHERE station_id IN (7)');
+    expect(sql.indexOf('DELETE FROM station_assets')).toBeLessThan(sql.indexOf('DELETE FROM stations'));
     for (const ids of Object.values(resources.tracked)) expect(ids.size).toBe(0);
   });
 

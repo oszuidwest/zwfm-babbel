@@ -147,7 +147,7 @@ func TestAssetService_UploadForMissingOwner(t *testing.T) {
 	}
 }
 
-func TestOwnerDeleteRemovesAssets(t *testing.T) {
+func TestOwnerDeleteAndAssets(t *testing.T) {
 	f := newAssetFixture(t)
 	station := createTestStation(t, f.db)
 	stationVoice := createStationVoiceFixture(t, f.db)
@@ -158,19 +158,17 @@ func TestOwnerDeleteRemovesAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := NewStationService(repository.NewStationRepository(f.db), repository.NewAssetRepository(f.db)).Delete(t.Context(), station.ID); err != nil {
-		t.Fatalf("delete station: %v", err)
+	// A station keeps its assets: the database refuses its delete.
+	err := NewStationService(repository.NewStationRepository(f.db), f.repo).Delete(t.Context(), station.ID)
+	if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok {
+		t.Fatalf("delete station = %v, want a dependency error", err)
 	}
 	if err := newStationVoiceTestService(f.db).Delete(t.Context(), stationVoice.ID); err != nil {
 		t.Fatalf("delete station-voice: %v", err)
 	}
 
-	for scope, owner := range map[models.AssetScope]int64{
-		models.AssetScopeStation: station.ID, models.AssetScopeStationVoice: stationVoice.ID,
-	} {
-		if assets, err := f.repo.List(t.Context(), scope, owner); err != nil || len(assets) != 0 {
-			t.Fatalf("%s assets = %v, %v; want none", scope, assets, err)
-		}
+	if assets, err := f.repo.List(t.Context(), models.AssetScopeStationVoice, stationVoice.ID); err != nil || len(assets) != 0 {
+		t.Fatalf("station-voice assets = %v, %v; want none", assets, err)
 	}
 }
 

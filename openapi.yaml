@@ -972,6 +972,7 @@ paths:
     delete:
       operationId: deleteStationsId
       summary: Delete station
+      description: A station that still has station-voices or assets is not deleted (409 `station.has_dependencies`). Remove its assets first with `DELETE /api/v1/stations/{id}/assets/{slot}`.
       tags:
         - Stations
       parameters:

@@ -50,7 +50,7 @@ var migrations = []migration{
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_station_assets_slot (station_id, slot),
-    CONSTRAINT fk_station_assets_station FOREIGN KEY (station_id) REFERENCES stations(id) ON DELETE CASCADE
+    CONSTRAINT fk_station_assets_station FOREIGN KEY (station_id) REFERENCES stations(id) ON DELETE RESTRICT
 )`,
 		`CREATE TABLE station_voice_assets (
     id INT AUTO_INCREMENT PRIMARY KEY,
