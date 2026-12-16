@@ -38,7 +38,8 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 }
 
 // Create inserts stationVoice, which then carries its ID, after validating
-// both parents and uniqueness in a single transaction.
+// both parents in a single transaction. The unique key refuses a second
+// station-voice for the same pair.
 func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.StationVoice) error {
 	return inTransaction(ctx, s.txManager, "StationVoice", apperrors.OpCreate, func(txCtx context.Context) error {
 		if err := requireReference(txCtx, s.stationRepo.Exists, "StationVoice", "station_id", stationVoice.StationID); err != nil {
@@ -48,18 +49,10 @@ func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.S
 			return err
 		}
 
-		taken, err := s.stationVoiceRepo.IsCombinationTaken(txCtx, stationVoice.StationID, stationVoice.VoiceID)
-		if err != nil {
-			return apperrors.TranslateRepoError("StationVoice", apperrors.OpQuery, err)
-		}
-		if taken {
-			return apperrors.Duplicate("StationVoice", "station_id/voice_id",
-				fmt.Sprintf("%d/%d", stationVoice.StationID, stationVoice.VoiceID))
-		}
-
 		if err := s.stationVoiceRepo.Create(txCtx, stationVoice); err != nil {
 			if errors.Is(err, repository.ErrDuplicateKey) {
-				return apperrors.Duplicate("StationVoice", "combination", "")
+				return apperrors.DuplicateWithCause("StationVoice", "station_id/voice_id",
+					fmt.Sprintf("%d/%d", stationVoice.StationID, stationVoice.VoiceID), err)
 			}
 			return apperrors.TranslateRepoError("StationVoice", apperrors.OpCreate, err)
 		}

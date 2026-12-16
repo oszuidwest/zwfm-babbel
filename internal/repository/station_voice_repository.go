@@ -29,22 +29,6 @@ func (r *StationVoiceRepository) GetByID(ctx context.Context, id int64) (*models
 	return r.GetByIDWithJoins(ctx, id, "Station", "Voice")
 }
 
-// IsCombinationTaken reports whether a station-voice combination is already in use.
-func (r *StationVoiceRepository) IsCombinationTaken(ctx context.Context, stationID, voiceID int64) (bool, error) {
-	var count int64
-
-	db := DBFromContext(ctx, r.db)
-	query := db.WithContext(ctx).
-		Model(&models.StationVoice{}).
-		Where("station_id = ? AND voice_id = ?", stationID, voiceID)
-
-	if err := query.Count(&count).Error; err != nil {
-		return false, ParseDBError(err)
-	}
-
-	return count > 0, nil
-}
-
 var stationVoiceFieldMapping = FieldMapping{
 	"id":         {Column: "station_voices.id", Type: filterInteger},
 	"station_id": {Column: "station_voices.station_id", Type: filterInteger},
