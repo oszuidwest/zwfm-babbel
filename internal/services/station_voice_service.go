@@ -72,8 +72,8 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 	return stationVoice, nil
 }
 
-// Delete removes a relationship. Its assets go with it; the cleanup sweeps
-// their files.
+// Delete removes a relationship. While it has assets, the foreign key
+// refuses, so an unlink never takes audio its caller did not remove.
 func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
 	if err := s.stationVoiceRepo.Delete(ctx, id); err != nil {
 		return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpDelete, err)

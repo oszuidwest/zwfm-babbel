@@ -60,7 +60,7 @@ func (h *Handlers) CreateStationVoice(c *gin.Context) {
 	utils.CreatedWithLocation(c, stationVoice.ID, "/api/v1/station-voices", "Station-voice relationship created successfully")
 }
 
-// DeleteStationVoice deletes a station-voice relationship and its assets.
+// DeleteStationVoice deletes a station-voice relationship without assets.
 func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {

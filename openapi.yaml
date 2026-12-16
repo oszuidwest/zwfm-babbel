@@ -3420,6 +3420,10 @@ paths:
     delete:
       operationId: deleteStationVoicesId
       summary: Delete station-voice relationship
+      description: |
+        A station-voice that still has assets is refused with 409
+        (`stationvoice.has_dependencies`): remove its assets first, so an
+        unlink only takes audio the caller removed.
       tags:
         - Station-Voices
       parameters:
@@ -3431,6 +3435,8 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':

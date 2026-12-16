@@ -30,6 +30,9 @@ func createStationVoiceFixture(t *testing.T, db *gorm.DB) models.StationVoice {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if err := db.Exec("DELETE FROM station_voice_assets WHERE station_voice_id = ?", stationVoice.ID).Error; err != nil {
+			t.Errorf("delete station-voice assets: %v", err)
+		}
 		if err := db.Delete(&stationVoice).Error; err != nil {
 			t.Errorf("delete station-voice: %v", err)
 		}
@@ -38,7 +41,7 @@ func createStationVoiceFixture(t *testing.T, db *gorm.DB) models.StationVoice {
 }
 
 // createNamedVoice inserts a voice with the given name and deletes it and its
-// station-voices on cleanup.
+// station-voices, with their assets, on cleanup.
 func createNamedVoice(t *testing.T, db *gorm.DB, name string) models.Voice {
 	t.Helper()
 	voice := models.Voice{Name: name}
@@ -46,6 +49,10 @@ func createNamedVoice(t *testing.T, db *gorm.DB, name string) models.Voice {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if err := db.Exec(`DELETE a FROM station_voice_assets a JOIN station_voices sv ON sv.id = a.station_voice_id
+			WHERE sv.voice_id = ?`, voice.ID).Error; err != nil {
+			t.Errorf("delete station-voice assets: %v", err)
+		}
 		if err := db.Where("voice_id = ?", voice.ID).Delete(&models.StationVoice{}).Error; err != nil {
 			t.Errorf("delete station-voices: %v", err)
 		}
