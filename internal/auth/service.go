@@ -316,8 +316,18 @@ func (s *Service) LocalLogin(c *gin.Context, username, password string) error {
 		return fmt.Errorf("%w: invalid credentials", ErrLocalLoginRejected)
 	}
 
-	if err := s.updateLoginSuccess(ctx, user.ID); err != nil {
+	// The account may have changed since the read: only a row that still
+	// has this hash and no suspension, deletion or lock counts the login.
+	recorded, err := s.updateLoginSuccess(ctx, user.ID, func(db *gorm.DB) *gorm.DB {
+		// The hash's SHA-256, so the SQL log never shows the hash.
+		return db.Where("username = ? AND SHA2(password_hash, 256) = ? AND suspended_at IS NULL AND deleted_at IS NULL AND (locked_until IS NULL OR locked_until <= ?)",
+			username, fmt.Sprintf("%x", passwordFingerprint(user.PasswordHash)), now)
+	})
+	if err != nil {
 		return fmt.Errorf("failed to update login stats: %w", err)
+	}
+	if !recorded {
+		return fmt.Errorf("%w: account changed during login", ErrLocalLoginRejected)
 	}
 	return s.CreateSession(c, user.ID, user.PasswordHash)
 }
@@ -416,7 +426,7 @@ func (s *Service) FinishOAuthFlow(c *gin.Context) error {
 		return err
 	}
 
-	if err := s.updateLoginSuccess(c.Request.Context(), userID); err != nil {
+	if _, err := s.updateLoginSuccess(c.Request.Context(), userID); err != nil {
 		return fmt.Errorf("failed to update login stats: %w", err)
 	}
 
@@ -511,16 +521,20 @@ func (s *Service) CreateSession(c *gin.Context, userID int64, passwordHash strin
 	return s.store.Save(c.Request, c.Writer, session)
 }
 
-func (s *Service) updateLoginSuccess(ctx context.Context, userID int64) error {
-	return s.db.WithContext(ctx).
+// updateLoginSuccess records a login of the user's row that also matches
+// scopes, and reports whether there was one.
+func (s *Service) updateLoginSuccess(ctx context.Context, userID int64, scopes ...func(*gorm.DB) *gorm.DB) (bool, error) {
+	result := s.db.WithContext(ctx).
 		Table("users").
 		Where("id = ?", userID).
+		Scopes(scopes...).
 		Updates(map[string]any{
 			"last_login_at":         time.Now(),
 			"login_count":           gorm.Expr("login_count + 1"),
 			"failed_login_attempts": 0,
 			"locked_until":          nil,
-		}).Error
+		})
+	return result.RowsAffected == 1, result.Error
 }
 
 // updateLoginFailure records a failure and reports whether the account is locked.
