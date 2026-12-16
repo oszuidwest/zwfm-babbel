@@ -31,44 +31,24 @@ describe('Stations', () => {
   generateQueryTests(stationsSchema, setupQueryTestData);
   generateValidationTests(stationsSchema);
 
-  test('when a station with an active alert is deleted, then its alert is resolved', async () => {
+  test('when a station with an active alert is deleted, then its alert is resolved only once the delete succeeds', async () => {
     const alerts = async () => (await global.api.http({ url: `${global.api.apiBase}/health` })).data.alerts;
     const { id } = await global.helpers.createStation(global.resources, 'AlertedStation');
+    const voice = await global.helpers.createVoice(global.resources, 'DependencyTestVoice');
+    const stationVoice = await global.helpers.createStationVoice(global.resources, id, voice.id);
     const before = await alerts();
 
     // A station without stories gets no bulletin, which raises its shortage alert.
     await global.helpers.publicBulletinRequest(id, { key: TestHelpers.AUTOMATION_KEY, max_age: '0' });
     expect(await alerts()).toBe(before + 1);
 
+    const blocked = await global.api.apiCall('DELETE', `/stations/${id}`);
+    expect(blocked.status).toBe(409);
+    expect(blocked.data.code).toBe('station.has_dependencies');
+    expect(await alerts()).toBe(before + 1);
+
+    expect((await global.api.apiCall('DELETE', `/station-voices/${stationVoice.id}`)).status).toBe(204);
     expect((await global.api.apiCall('DELETE', `/stations/${id}`)).status).toBe(204);
     expect(await alerts()).toBe(before);
-  });
-
-  describe('Station Dependencies', () => {
-    let stationId;
-    let voiceId;
-
-    beforeAll(async () => {
-      const station = await global.helpers.createStation(global.resources, 'DependencyTestStation');
-      stationId = station.id;
-
-      const voice = await global.helpers.createVoice(global.resources, 'DependencyTestVoice');
-      voiceId = voice.id;
-    });
-
-    test('when deleting station with station-voices, then returns dependency conflict', async () => {
-      const svResponse = await global.api.apiCall('POST', '/station-voices', {
-        station_id: stationId,
-        voice_id: voiceId
-      });
-      expect(svResponse.status).toBe(201);
-
-      global.resources.track('stationVoices', svResponse.data.id);
-
-      const deleteResponse = await global.api.apiCall('DELETE', `/stations/${stationId}`);
-
-      expect(deleteResponse.status).toBe(409);
-      expect(deleteResponse.data.code).toBe('station.has_dependencies');
-    });
   });
 });
