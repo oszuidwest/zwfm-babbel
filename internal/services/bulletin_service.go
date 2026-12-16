@@ -372,6 +372,14 @@ func shortageAlertKey(stationID int64) string {
 	return fmt.Sprintf("bulletin_shortage:%d", stationID)
 }
 
+// ForgetStation resolves the alerts of a deleted station, which no later
+// bulletin can resolve.
+func (s *BulletinService) ForgetStation(ctx context.Context, stationID int64) {
+	for _, key := range []string{bulletinAlertKey(stationID), formatAlertKey(stationID), shortageAlertKey(stationID)} {
+		s.alerts.Resolve(ctx, key, fmt.Sprintf("Station %d deleted", stationID), "")
+	}
+}
+
 // ReportUnservable raises the station's bulletin alert for a bulletin file
 // that cannot be opened or read.
 func (s *BulletinService) ReportUnservable(ctx context.Context, stationID, bulletinID int64, path string, err error) {
