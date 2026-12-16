@@ -108,7 +108,7 @@ The Babbel API uses session-based authentication with a signed session cookie. A
 
 2. **OAuth/OIDC Authentication**
    - Supports Microsoft Entra ID, Google, Okta
-   - Start flow: ` + "`GET /auth/oauth?frontend_url=<redirect_url>`" + `
+   - Start flow: ` + "`POST /auth/oauth?frontend_url=<redirect_url>`" + `
    - Auto-provisioning for new users (default role: viewer)
 
 3. **Session Management**

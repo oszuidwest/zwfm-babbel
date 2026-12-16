@@ -252,7 +252,7 @@ func registerAuthRoutes(v1 *gin.RouterGroup, deps *routerDeps) {
 	v1.POST("/sessions", loginRateLimit(), deps.authHandlers.Login)
 	// Outside Middleware: logout needs no database.
 	v1.DELETE("/sessions/current", deps.authHandlers.Logout)
-	v1.GET("/auth/oauth", deps.authHandlers.StartOAuthFlow)
+	v1.POST("/auth/oauth", deps.authHandlers.StartOAuthFlow)
 	v1.GET("/auth/oauth/callback", deps.authHandlers.HandleOAuthCallback)
 }
 

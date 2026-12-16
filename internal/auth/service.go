@@ -356,7 +356,7 @@ func (s *Service) StartOAuthFlow(c *gin.Context) {
 		return
 	}
 
-	c.Redirect(http.StatusTemporaryRedirect, s.oauth.AuthCodeURL(state))
+	c.Redirect(http.StatusSeeOther, s.oauth.AuthCodeURL(state))
 }
 
 // FinishOAuthFlow validates the OIDC callback and creates a session.
