@@ -29,14 +29,6 @@ func createStationVoiceFixture(t *testing.T, db *gorm.DB) models.StationVoice {
 	if err := db.Create(&stationVoice).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := db.Exec("DELETE FROM station_voice_assets WHERE station_voice_id = ?", stationVoice.ID).Error; err != nil {
-			t.Errorf("delete station-voice assets: %v", err)
-		}
-		if err := db.Delete(&stationVoice).Error; err != nil {
-			t.Errorf("delete station-voice: %v", err)
-		}
-	})
 	return stationVoice
 }
 
