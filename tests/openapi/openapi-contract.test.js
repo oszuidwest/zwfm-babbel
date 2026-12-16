@@ -381,11 +381,22 @@ describe('OpenAPI Contract', () => {
       apiScenario('GET', '/api/v1/station-voices/{id}', () => `/station-voices/${ctx.stationVoice.id}`),
       scenario('DELETE', '/api/v1/station-voices/{id}', async () => {
           const station = await global.helpers.createStation(global.resources, 'Contract SV Delete Station');
-          const voice = await global.helpers.createVoice(global.resources, 'Contract SV Delete Voice');
+          const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, ctx.voice.id);
+          const endpoint = `/station-voices/${stationVoice.id}`;
+          const slot = `${endpoint}/assets/intro`;
 
-          const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
+          const uploaded = await uploadCall('/api/v1/station-voices/{id}/assets/{slot}', slot, 'audio',
+            { audio: 'contract.wav', kind: 'speech' }, { kind: 'speech' });
+          expect(uploaded.status).toBe(201);
 
-          const response = await apiCall('DELETE', '/api/v1/station-voices/{id}', `/station-voices/${stationVoice.id}`);
+          const blocked = await apiCall('DELETE', '/api/v1/station-voices/{id}', endpoint);
+          expect(blocked.status).toBe(409);
+          expect(blocked.data.code).toBe('stationvoice.has_dependencies');
+
+          const removed = await apiCall('DELETE', '/api/v1/station-voices/{id}/assets/{slot}', slot);
+          expect(removed.status).toBe(204);
+          const response = await apiCall('DELETE', '/api/v1/station-voices/{id}', endpoint);
+          expect(response.status).toBe(204);
           global.resources.untrack('stationVoices', stationVoice.id);
           return response;
         }),

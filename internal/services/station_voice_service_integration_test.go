@@ -6,18 +6,8 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"gorm.io/gorm"
 )
-
-func newStationVoiceTestService(db *gorm.DB) *StationVoiceService {
-	return NewStationVoiceService(StationVoiceServiceDeps{
-		TxManager:        repository.NewTxManager(db),
-		StationVoiceRepo: repository.NewStationVoiceRepository(db),
-		StationRepo:      repository.NewStationRepository(db),
-		VoiceRepo:        repository.NewVoiceRepository(db),
-	})
-}
 
 // createStationVoiceFixture links a new station to a new voice.
 func createStationVoiceFixture(t *testing.T, db *gorm.DB) models.StationVoice {

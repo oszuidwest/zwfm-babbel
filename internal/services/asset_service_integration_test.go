@@ -147,36 +147,19 @@ func TestAssetService_UploadForMissingOwner(t *testing.T) {
 	}
 }
 
-// A station takes its assets along. A station-voice with assets stays, so an
-// unlink never takes audio its caller did not remove.
-func TestOwnerDeleteAndAssets(t *testing.T) {
+func TestStationDeleteRemovesAssets(t *testing.T) {
 	f := newAssetFixture(t)
 	station := createTestStation(t, f.db)
-	stationVoice := createStationVoiceFixture(t, f.db)
 	if _, _, err := f.upload(t, models.AssetScopeStation, station.ID, "sting", AssetUpload{Kind: models.AssetSound}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.upload(t, models.AssetScopeStationVoice, stationVoice.ID, "intro", AssetUpload{Kind: models.AssetSpeech}); err != nil {
-		t.Fatal(err)
-	}
 
-	if err := NewStationService(repository.NewStationRepository(f.db), repository.NewAssetRepository(f.db)).Delete(t.Context(), station.ID); err != nil {
+	stations := NewStationService(repository.NewStationRepository(f.db), f.repo)
+	if err := stations.Delete(t.Context(), station.ID); err != nil {
 		t.Fatalf("delete station: %v", err)
 	}
 	if assets, err := f.repo.List(t.Context(), models.AssetScopeStation, station.ID); err != nil || len(assets) != 0 {
 		t.Fatalf("station assets = %v, %v; want none", assets, err)
-	}
-
-	stationVoices := newStationVoiceTestService(f.db)
-	err := stationVoices.Delete(t.Context(), stationVoice.ID)
-	if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok {
-		t.Fatalf("delete station-voice with assets = %v, want a dependency error", err)
-	}
-	if err := f.service.Delete(t.Context(), models.AssetScopeStationVoice, stationVoice.ID, "intro"); err != nil {
-		t.Fatal(err)
-	}
-	if err := stationVoices.Delete(t.Context(), stationVoice.ID); err != nil {
-		t.Fatalf("delete station-voice without assets: %v", err)
 	}
 }
 
