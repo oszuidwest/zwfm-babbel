@@ -154,7 +154,7 @@ func TestStartOAuthFlowBoundsRejectedFrontendLog(t *testing.T) {
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want redirect", rec.Code)
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusSeeOther)
 	}
 	var record map[string]any
 	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
