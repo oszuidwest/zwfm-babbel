@@ -167,8 +167,8 @@ func TestStartOAuthFlowBoundsRejectedFrontendLog(t *testing.T) {
 	}
 }
 
-// A start ends the session's login, and the cross-origin check lets every GET
-// through, so an image or link on another site must not be able to start one.
+// Starting OAuth logs the user out, and the cross-origin check lets every GET
+// through, so an image or link on another site must not reach it.
 func TestOAuthStartRefusesGET(t *testing.T) {
 	router, _ := newOAuthTestRouter(t)
 	rec := httptest.NewRecorder()
