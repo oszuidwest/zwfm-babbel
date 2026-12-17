@@ -110,8 +110,8 @@ func (s *BulletinCleanupService) cleanProcessingLeftovers(now time.Time) error {
 }
 
 // cleanAssetLeftovers removes regular files older than processingMinAge from
-// the assets directory that no asset references: replaced or deleted assets,
-// the assets of deleted owners, and uploads whose commit failed. Asset names
+// the assets directory that no asset references: replaced or deleted assets and
+// uploads whose commit failed. Asset names
 // are random and never reused, so such a file cannot become live again.
 func (s *BulletinCleanupService) cleanAssetLeftovers(ctx context.Context, now time.Time) error {
 	files, err := s.assets.AllFiles(ctx)

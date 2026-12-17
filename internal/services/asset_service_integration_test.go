@@ -159,6 +159,9 @@ func TestStationDeleteKeepsAssets(t *testing.T) {
 	if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok {
 		t.Fatalf("delete station = %v, want a dependency error", err)
 	}
+	if assets, err := f.repo.List(t.Context(), models.AssetScopeStation, station.ID); err != nil || len(assets) != 1 {
+		t.Fatalf("station assets = %v, %v; want the sting", assets, err)
+	}
 }
 
 // assertUmaskMode fails unless path has the mode the umask gives a new file.
