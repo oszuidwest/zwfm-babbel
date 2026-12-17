@@ -24,8 +24,7 @@ func validateElevenLabsVoiceID(id *string) error {
 	return nil
 }
 
-// VoiceService enforces voice naming and ElevenLabs ID validation. The database
-// refuses deletes of voices that stories or stations still reference.
+// VoiceService enforces voice naming and ElevenLabs ID validation.
 type VoiceService struct {
 	repo *repository.VoiceRepository
 }

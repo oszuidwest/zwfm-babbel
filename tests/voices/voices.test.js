@@ -51,12 +51,5 @@ describe('Voices', () => {
       expect(deleteResponse.data.code).toBe('voice.has_dependencies');
       expect(deleteResponse.data.detail).toContain('stories or station_voices');
     });
-
-    test('when a missing voice is deleted, then the 404 names its id', async () => {
-      const missing = await global.api.apiCall('DELETE', '/voices/999999999');
-      expect(missing.status).toBe(404);
-      expect(missing.data.code).toBe('voice.not_found');
-      expect(missing.data.detail).toBe('Voice with id 999999999 not found');
-    });
   });
 });

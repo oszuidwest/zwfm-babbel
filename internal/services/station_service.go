@@ -11,8 +11,7 @@ import (
 )
 
 // StationService enforces station invariants and delegates persistence to the
-// repository layer. The database refuses duplicate names and deletes of
-// stations that voices or bulletins still reference.
+// repository layer.
 type StationService struct {
 	repo      *repository.StationRepository
 	assetRepo *repository.AssetRepository

@@ -271,7 +271,7 @@ func (s *UserService) SoftDelete(ctx context.Context, id int64) error {
 			return err
 		}
 		if err := s.repo.Delete(txCtx, id); err != nil {
-			return apperrors.TranslateRepoError("User", apperrors.OpDelete, err)
+			return apperrors.TranslateRepoErrorWithID("User", id, apperrors.OpDelete, err)
 		}
 		return nil
 	})

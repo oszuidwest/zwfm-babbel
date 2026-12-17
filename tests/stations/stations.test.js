@@ -47,13 +47,6 @@ describe('Stations', () => {
     expect(missing.data.detail).toBe('Station not found');
   });
 
-  test('when a missing station is deleted, then the 404 names its id', async () => {
-    const missing = await global.api.apiCall('DELETE', '/stations/999999999');
-    expect(missing.status).toBe(404);
-    expect(missing.data.code).toBe('station.not_found');
-    expect(missing.data.detail).toBe('Station with id 999999999 not found');
-  });
-
   test('when a station with an active alert is deleted, then its alert is resolved only once the delete succeeds', async () => {
     const alerts = async () => (await global.api.http({ url: `${global.api.apiBase}/health` })).data.alerts;
     const { id } = await global.helpers.createStation(global.resources, 'AlertedStation');

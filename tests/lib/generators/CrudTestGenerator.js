@@ -117,13 +117,7 @@ function generateCrudTests(schema, setupFn = null) {
         });
 
         test('when updating non-existent ID, then returns 404', async () => {
-          // Voice renames check name availability before existence.
-          const safeUpdateData = { ...updateData() };
-          if (safeUpdateData.name) {
-            safeUpdateData.name = `NonExistent_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-          }
-
-          const response = await global.api.apiCall('PUT', `${endpoint}/999999`, safeUpdateData);
+          const response = await global.api.apiCall('PUT', `${endpoint}/999999`, updateData());
 
           expect(response.status).toBe(404);
         });
@@ -151,6 +145,7 @@ function generateCrudTests(schema, setupFn = null) {
         const response = await global.api.apiCall('DELETE', `${endpoint}/999999`);
 
         expect(response.status).toBe(404);
+        expect(response.data.detail).toBe(`${name} with id 999999 not found`);
       });
     });
   });
