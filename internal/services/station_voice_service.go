@@ -13,6 +13,7 @@ import (
 // StationVoiceServiceDeps groups the collaborators required to validate and
 // mutate station-voice relationships.
 type StationVoiceServiceDeps struct {
+	AssetRepo        *repository.AssetRepository
 	TxManager        repository.TxManager
 	StationVoiceRepo *repository.StationVoiceRepository
 	StationRepo      *repository.StationRepository
@@ -21,6 +22,7 @@ type StationVoiceServiceDeps struct {
 
 // StationVoiceService manages station-voice relationships.
 type StationVoiceService struct {
+	assetRepo        *repository.AssetRepository
 	txManager        repository.TxManager
 	stationVoiceRepo *repository.StationVoiceRepository
 	stationRepo      *repository.StationRepository
@@ -30,6 +32,7 @@ type StationVoiceService struct {
 // NewStationVoiceService returns a station-voice service wired to deps.
 func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 	return &StationVoiceService{
+		assetRepo:        deps.AssetRepo,
 		txManager:        deps.TxManager,
 		stationVoiceRepo: deps.StationVoiceRepo,
 		stationRepo:      deps.StationRepo,
@@ -72,13 +75,23 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 	return stationVoice, nil
 }
 
-// Delete removes a relationship. While it has assets, the foreign key
-// refuses, so an unlink never takes audio its caller did not remove.
-func (s *StationVoiceService) Delete(ctx context.Context, id int64) error {
-	if err := s.stationVoiceRepo.Delete(ctx, id); err != nil {
+// Delete removes a relationship and its slots named in slots, skipping gone
+// ones, in one transaction. Any other asset makes the foreign key refuse it.
+func (s *StationVoiceService) Delete(ctx context.Context, id int64, slots []string) error {
+	if len(slots) == 0 {
+		err := s.stationVoiceRepo.Delete(ctx, id)
 		return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpDelete, err)
 	}
-	return nil
+	return inTransaction(ctx, s.txManager, "StationVoice", apperrors.OpDelete, func(txCtx context.Context) error {
+		const scope = models.AssetScopeStationVoice
+		if err := s.assetRepo.LockOwner(txCtx, scope, id); err != nil {
+			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
+		}
+		if err := s.assetRepo.Delete(txCtx, scope, id, slots...); err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return apperrors.TranslateRepoError("Asset", apperrors.OpDelete, err)
+		}
+		return s.Delete(txCtx, id, nil)
+	})
 }
 
 // List retrieves a paginated list of station-voice relationships.

@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
+	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 )
@@ -60,14 +63,30 @@ func (h *Handlers) CreateStationVoice(c *gin.Context) {
 	utils.CreatedWithLocation(c, stationVoice.ID, "/api/v1/station-voices", "Station-voice relationship created successfully")
 }
 
-// DeleteStationVoice deletes a station-voice relationship without assets.
+// DeleteStationVoice deletes a station-voice with the asset slots in ?assets.
 func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
 		return
 	}
+	raw, ok := utils.SingleQueryValue(c, "assets")
+	if !ok {
+		return
+	}
+	var slots []string
+	if raw != "" {
+		slots = strings.Split(raw, ",")
+	}
+	for _, slot := range slots {
+		if !models.AssetSlotPattern.MatchString(slot) {
+			utils.ProblemQueryValidation(c, "Invalid query parameter", apperrors.FieldError{
+				Field: "assets", Code: apperrors.CodeInvalidFormat, Message: "expected comma-separated asset slot names",
+			})
+			return
+		}
+	}
 
-	if err := h.stationVoiceSvc.Delete(c.Request.Context(), id); err != nil {
+	if err := h.stationVoiceSvc.Delete(c.Request.Context(), id, slots); err != nil {
 		handleServiceError(c, err, "Station-voice relationship")
 		return
 	}

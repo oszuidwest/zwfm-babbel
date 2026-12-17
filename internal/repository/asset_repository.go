@@ -94,9 +94,9 @@ func (r *AssetRepository) Save(ctx context.Context, scope models.AssetScope, own
 	return result.RowsAffected == 1, ParseDBError(result.Error)
 }
 
-// Delete removes the asset in slot of ownerID in scope.
-func (r *AssetRepository) Delete(ctx context.Context, scope models.AssetScope, ownerID int64, slot string) error {
-	result := r.owned(ctx, scope, ownerID).Where("slot = ?", slot).Delete(&models.Asset{})
+// Delete removes ownerID's assets in slots, or reports ErrNotFound for none.
+func (r *AssetRepository) Delete(ctx context.Context, scope models.AssetScope, ownerID int64, slots ...string) error {
+	result := r.owned(ctx, scope, ownerID).Where("slot IN ?", slots).Delete(&models.Asset{})
 	if result.Error != nil {
 		return ParseDBError(result.Error)
 	}
