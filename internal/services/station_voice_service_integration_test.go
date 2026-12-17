@@ -24,24 +24,19 @@ func TestStationVoiceService_DeleteWithNamedAssets(t *testing.T) {
 	}
 	service := NewStationVoiceService(StationVoiceServiceDeps{AssetRepo: repository.NewAssetRepository(db),
 		TxManager: repository.NewTxManager(db), StationVoiceRepo: repository.NewStationVoiceRepository(db)})
-	err := service.Delete(t.Context(), sv.ID, []string{"intro"})
-	var left int64
-	db.Table("station_voice_assets").Where("station_voice_id = ?", sv.ID).Count(&left)
-	if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok || left != 2 {
-		t.Fatalf("Delete(intro) = %v with %d assets left, want a dependency error and 2", err, left)
+	for _, slots := range [][]string{{"intro"}, {"gone"}} {
+		err := service.Delete(t.Context(), sv.ID, slots)
+		var left int64
+		db.Table("station_voice_assets").Where("station_voice_id = ?", sv.ID).Count(&left)
+		if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok || left != 2 {
+			t.Fatalf("Delete(%v) = %v with %d assets left, want a dependency error and 2", slots, err, left)
+		}
 	}
 	if err := service.Delete(t.Context(), sv.ID, []string{"gone", "intro", "jingle"}); err != nil {
 		t.Fatalf("Delete(gone, intro, jingle) = %v", err)
 	}
 	if err := db.First(&models.StationVoice{}, sv.ID).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("station-voice still there: %v", err)
-	}
-	empty := models.StationVoice{StationID: createNamedStation(t, db, t.Name()+"/empty").ID, VoiceID: sv.VoiceID}
-	if err := db.Create(&empty).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Delete(t.Context(), empty.ID, []string{"intro"}); err != nil {
-		t.Fatalf("Delete with only gone slots = %v", err)
 	}
 }
 

@@ -91,7 +91,7 @@ func (s *StationVoiceService) Delete(ctx context.Context, id int64, slots []stri
 		if err := s.assetRepo.LockOwner(txCtx, scope, id); err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
 		}
-		// One statement for all slots; slots that are already gone are what the caller wants.
+		// Slots that are already gone are what the caller wants.
 		if err := s.assetRepo.Delete(txCtx, scope, id, slots...); err != nil && !errors.Is(err, repository.ErrNotFound) {
 			return apperrors.TranslateRepoError("Asset", apperrors.OpDelete, err)
 		}

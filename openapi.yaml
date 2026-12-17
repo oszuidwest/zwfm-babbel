@@ -3428,7 +3428,8 @@ paths:
         Deletes the station-voice and the asset slots named in `assets` in one
         transaction. A named slot that is already gone is skipped. While it has
         an asset that `assets` does not name, the station-voice is refused with
-        409 and nothing is deleted, so an unlink only takes audio the caller named.
+        409 (`stationvoice.has_dependencies`) and nothing is deleted, so an
+        unlink only takes audio the caller named.
       tags:
         - Station-Voices
       parameters:
@@ -3448,11 +3449,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The station-voice has an asset that `assets` does not name (`stationvoice.has_dependencies`).
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/ConflictError'
+          $ref: '#/components/responses/Conflict'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
