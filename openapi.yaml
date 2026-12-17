@@ -1361,7 +1361,7 @@ paths:
       summary: List all stories
       description: |
         List stories with modern query parameter support.
-        Ordered by creation time descending by default.
+        Ordered by creation time descending, then by `id` descending, by default.
 
         ## Search Fields
         Substring search across:
@@ -2119,7 +2119,8 @@ paths:
       summary: Get bulletin history for a story
       description: |
         Returns all bulletins that have included this specific story with modern query parameter support.
-        Ordered by bulletin creation time descending by default.
+        Ordered by bulletin creation time descending, then by `id` descending, by
+        default.
         
         ## Search Fields
         Substring search across:
@@ -2451,6 +2452,7 @@ paths:
       summary: List bulletins
       description: |
         Returns a paginated list of generated bulletins with modern query parameter support.
+        Ordered by creation time descending, then by `id` descending, by default.
         
         ## Search Fields
         Substring search across:
@@ -2776,7 +2778,7 @@ paths:
       summary: List bulletins for a station
       description: |
         Returns a paginated list of bulletins generated for a specific station with modern query parameter support.
-        Ordered by most recent first by default.
+        Ordered by most recent first, then by `id` descending, by default.
         
         ## Search Fields
         Substring search across:

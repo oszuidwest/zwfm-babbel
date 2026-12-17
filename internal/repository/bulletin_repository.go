@@ -73,7 +73,7 @@ func (r *BulletinRepository) GetLatest(
 			Where("bulletins.created_at >= ?", startOfDay(now))
 	}
 
-	err := query.Order("bulletins.created_at DESC").
+	err := query.Order("bulletins.created_at DESC, bulletins.id DESC").
 		First(&bulletin).Error
 
 	if err != nil {
@@ -125,7 +125,7 @@ var bulletinFieldMapping = FieldMapping{
 
 var bulletinSearchFields = []string{"bulletins.filename"}
 
-var bulletinDefaultSort = []SortField{{Field: "created_at", Direction: SortDesc}}
+var bulletinDefaultSort = []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}}
 
 // List retrieves bulletins with pagination, filtering, and sorting.
 func (r *BulletinRepository) List(ctx context.Context, query *ListQuery) (*ListResult[models.Bulletin], error) {

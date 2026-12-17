@@ -4,6 +4,7 @@ package repository
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -81,5 +82,52 @@ func TestAudioRepositoryIntegration_PurgedBulletinHasNoAudio(t *testing.T) {
 	}
 	if path, err := repo.GetFilePath(t.Context(), "bulletins", bulletin.ID); path != "" || !errors.Is(err, ErrNotFound) {
 		t.Fatalf("GetFilePath after purge = %q, %v; want not found", path, err)
+	}
+}
+
+func TestBulletinRepositoryIntegration_NewestIDFirstOnTies(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	station := createBulletinJobStation(t, db)
+	bulletins := NewBulletinRepository(db)
+	stories := NewStoryRepository(db)
+	bulletinIDs := []int64{createBulletin(t, db, station.ID).ID, createBulletin(t, db, station.ID).ID}
+	for _, test := range []struct {
+		name, table string
+		ids         []int64
+		first       func(*ListQuery) (int64, error)
+	}{
+		{name: "bulletin list", table: "bulletins", ids: bulletinIDs, first: func(q *ListQuery) (int64, error) {
+			result, err := bulletins.List(t.Context(), q)
+			if err != nil || len(result.Data) == 0 {
+				return 0, err
+			}
+			return result.Data[0].ID, nil
+		}},
+		{name: "latest bulletin", table: "bulletins", ids: bulletinIDs, first: func(*ListQuery) (int64, error) {
+			latest, err := bulletins.GetLatest(t.Context(), station.ID, nil)
+			if err != nil {
+				return 0, err
+			}
+			return latest.ID, nil
+		}},
+		{name: "story list", table: "stories", ids: []int64{createIntegrationStory(t, db), createIntegrationStory(t, db)}, first: func(q *ListQuery) (int64, error) {
+			result, err := stories.List(t.Context(), q)
+			if err != nil || len(result.Data) == 0 {
+				return 0, err
+			}
+			return result.Data[0].ID, nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := db.Table(test.table).Where("id IN ?", test.ids).Update("created_at", time.Now().Truncate(time.Second)).Error; err != nil {
+				t.Fatalf("set created_at: %v", err)
+			}
+			query := &ListQuery{Limit: 1, Filters: []FilterCondition{{Field: "id", Operator: FilterIn, Values: []string{
+				strconv.FormatInt(test.ids[0], 10), strconv.FormatInt(test.ids[1], 10),
+			}}}}
+			if got, err := test.first(query); err != nil || got != test.ids[1] {
+				t.Fatalf("first = %d, %v; want newest id %d", got, err, test.ids[1])
+			}
+		})
 	}
 }
