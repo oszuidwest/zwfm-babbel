@@ -47,14 +47,6 @@ func (r *VoiceRepository) Update(ctx context.Context, id int64, u *VoiceUpdate) 
 	return updateFields(ctx, id, u, r.UpdateByID)
 }
 
-// HasDependencies reports whether the voice is used by stories or station_voices.
-func (r *VoiceRepository) HasDependencies(ctx context.Context, id int64) (bool, error) {
-	return r.HasRelatedRecords(ctx, id, map[string]string{
-		"stories":        "voice_id",
-		"station_voices": "voice_id",
-	})
-}
-
 var voiceFieldMapping = FieldMapping{
 	"id":                  {Column: "id", Type: filterInteger},
 	"name":                {Column: "name", Type: filterString},

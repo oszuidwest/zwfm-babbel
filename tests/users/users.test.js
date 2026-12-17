@@ -114,12 +114,33 @@ describe('Users', () => {
         role: 'viewer'
       });
       expect(created.status).toBe(201);
+      global.resources.track('users', created.data.id);
       const deleted = await global.api.apiCall('DELETE', `/users/${created.data.id}`);
       expect(deleted.status).toBe(204);
     });
 
     // The active admin and the deleted fixture user.
     generateTrashedTests('/users', () => `filter[username][in]=admin,${username}`);
+
+    test('when a username belongs to a deleted user, then creating or renaming to it is a 409 duplicate', async () => {
+      const created = await global.api.apiCall('POST', '/users', {
+        username: `${username}x`, full_name: 'Rename Test User', password: 'TestPassword123!', role: 'viewer'
+      });
+      expect(created.status).toBe(201);
+      global.resources.track('users', created.data.id);
+
+      const requests = [
+        global.api.apiCall('POST', '/users', {
+          username, full_name: 'Reuse Test User', password: 'TestPassword123!', role: 'viewer'
+        }),
+        global.api.apiCall('PUT', `/users/${created.data.id}`, { username })
+      ];
+      for (const response of await Promise.all(requests)) {
+        expect(response.status).toBe(409);
+        expect(response.data.code).toBe('user.duplicate');
+        expect(response.data.detail).toBe(`User with username '${username}' already exists`);
+      }
+    });
   });
 
   describe('User Suspension', () => {

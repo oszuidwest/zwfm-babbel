@@ -9,15 +9,12 @@ describe('Empty Update Validation', () => {
   const paths = {};
 
   beforeAll(async () => {
-    const station = await global.helpers.createStation(global.resources, 'EmptyUpdateStation');
     const voice = await global.helpers.createVoice(global.resources, 'EmptyUpdateVoice');
     const story = await global.helpers.createStory(global.resources, {
       title: 'Empty update', text: 'Test content', voice_id: voice.id
     });
-    const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
     paths.voice = `/voices/${voice.id}`;
     paths.story = `/stories/${story.id}`;
-    paths.stationVoice = `/station-voices/${stationVoice.id}`;
     const users = await global.api.apiCall('GET', '/users?filter[username]=admin');
     paths.user = `/users/${users.data.data[0].id}`;
   });
@@ -26,7 +23,6 @@ describe('Empty Update Validation', () => {
     ['PUT', 'voice'],
     ['PUT', 'story'],
     ['PATCH', 'story'],
-    ['PUT', 'stationVoice'],
     ['PUT', 'user']
   ])('when %s %s with an empty object, then 422 names request', async (method, resource) => {
     const response = await global.api.apiCall(method, paths[resource], {});

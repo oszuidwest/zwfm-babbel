@@ -3,8 +3,8 @@ module.exports = {
   namePlural: 'stationVoices',
   endpoint: '/station-voices',
 
-  // Tests supply both foreign keys through fixture setup. The only updatable
-  // fields are those foreign keys, so the generated update tests do not apply.
+  // Tests supply both foreign keys through fixture setup. A station-voice has
+  // no update.
   createValidData: () => ({}),
 
   query: {

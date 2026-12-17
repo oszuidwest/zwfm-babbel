@@ -147,28 +147,17 @@ func TestAssetService_UploadForMissingOwner(t *testing.T) {
 	}
 }
 
-func TestOwnerDeleteAndAssets(t *testing.T) {
+func TestStationDeleteKeepsAssets(t *testing.T) {
 	f := newAssetFixture(t)
 	station := createTestStation(t, f.db)
-	stationVoice := createStationVoiceFixture(t, f.db)
 	if _, _, err := f.upload(t, models.AssetScopeStation, station.ID, "sting", AssetUpload{Kind: models.AssetSound}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.upload(t, models.AssetScopeStationVoice, stationVoice.ID, "intro", AssetUpload{Kind: models.AssetSpeech}); err != nil {
-		t.Fatal(err)
-	}
 
-	// A station keeps its assets: the database refuses its delete.
+	// The database refuses to delete a station that still has assets.
 	err := NewStationService(repository.NewStationRepository(f.db), f.repo).Delete(t.Context(), station.ID)
 	if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok {
 		t.Fatalf("delete station = %v, want a dependency error", err)
-	}
-	if err := newStationVoiceTestService(f.db).Delete(t.Context(), stationVoice.ID); err != nil {
-		t.Fatalf("delete station-voice: %v", err)
-	}
-
-	if assets, err := f.repo.List(t.Context(), models.AssetScopeStationVoice, stationVoice.ID); err != nil || len(assets) != 0 {
-		t.Fatalf("station-voice assets = %v, %v; want none", assets, err)
 	}
 }
 

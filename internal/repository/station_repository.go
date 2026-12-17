@@ -57,18 +57,6 @@ func (r *StationRepository) List(ctx context.Context, query *ListQuery) (*ListRe
 	return ApplyListQuery[models.Station](db, query, stationFieldMapping, stationSearchFields, []SortField{{Field: "name", Direction: SortAsc}})
 }
 
-// IsNameTaken reports whether a station name is already in use.
-func (r *StationRepository) IsNameTaken(ctx context.Context, name string, excludeID *int64) (bool, error) {
-	return r.IsFieldValueTaken(ctx, "name", name, excludeID)
-}
-
-// HasDependencies reports whether the station has any station_voices relationships.
-func (r *StationRepository) HasDependencies(ctx context.Context, id int64) (bool, error) {
-	return r.HasRelatedRecords(ctx, id, map[string]string{
-		"station_voices": "station_id",
-	})
-}
-
 // StationStatus is one station's state for monitoring.
 type StationStatus struct {
 	ID   int64

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
@@ -9,8 +10,8 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 )
 
-// StationService enforces station invariants before delegating persistence to
-// the repository layer.
+// StationService enforces station invariants and delegates persistence to the
+// repository layer.
 type StationService struct {
 	repo      *repository.StationRepository
 	assetRepo *repository.AssetRepository
@@ -22,17 +23,12 @@ func NewStationService(repo *repository.StationRepository, assetRepo *repository
 	return &StationService{repo: repo, assetRepo: assetRepo}
 }
 
-// Create persists a station after rejecting duplicate names.
+// Create persists a station. The unique name key rejects duplicate names.
 func (s *StationService) Create(ctx context.Context, name string) (*models.Station, error) {
-	taken, err := s.repo.IsNameTaken(ctx, name, nil)
-	if err != nil {
-		return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
-	}
-	if taken {
-		return nil, apperrors.Duplicate("Station", "name", name)
-	}
-
 	station, err := s.repo.Create(ctx, name)
+	if errors.Is(err, repository.ErrDuplicateKey) {
+		return nil, apperrors.DuplicateWithCause("Station", "name", name, err)
+	}
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpCreate, err)
 	}
@@ -40,17 +36,14 @@ func (s *StationService) Create(ctx context.Context, name string) (*models.Stati
 	return station, nil
 }
 
-// Update renames a station after checking that no other station has the name.
+// Update renames a station. The unique name key rejects a name another
+// station has.
 func (s *StationService) Update(ctx context.Context, id int64, name string) (*models.Station, error) {
-	taken, err := s.repo.IsNameTaken(ctx, name, &id)
+	err := s.repo.Rename(ctx, id, name)
+	if errors.Is(err, repository.ErrDuplicateKey) {
+		return nil, apperrors.DuplicateWithCause("Station", "name", name, err)
+	}
 	if err != nil {
-		return nil, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
-	}
-	if taken {
-		return nil, apperrors.Duplicate("Station", "name", name)
-	}
-
-	if err := s.repo.Rename(ctx, id, name); err != nil {
 		return nil, apperrors.TranslateRepoError("Station", apperrors.OpUpdate, err)
 	}
 
@@ -66,26 +59,14 @@ func (s *StationService) Exists(ctx context.Context, id int64) (bool, error) {
 	return exists, nil
 }
 
-// Delete removes a station only when no station-voice relationships depend on
-// it. The database refuses the delete while the station still has assets.
+// Delete removes a station. The foreign keys from station_voices, bulletins and
+// station_assets refuse it while any still references the station.
 func (s *StationService) Delete(ctx context.Context, id int64) error {
-	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
-		return err
+	err := s.repo.Delete(ctx, id)
+	if errors.Is(err, repository.ErrForeignKeyViolation) {
+		return apperrors.DependencyWithCause("Station", "assets, bulletins or station_voices", err)
 	}
-
-	hasDeps, err := s.repo.HasDependencies(ctx, id)
-	if err != nil {
-		return apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
-	}
-	if hasDeps {
-		return apperrors.Dependency("Station", "station_voices")
-	}
-
-	if err := s.repo.Delete(ctx, id); err != nil {
-		return apperrors.TranslateRepoError("Station", apperrors.OpDelete, err)
-	}
-
-	return nil
+	return apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpDelete, err)
 }
 
 // GetByID retrieves a station by ID.

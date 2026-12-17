@@ -70,17 +70,16 @@ class ResourceManager {
     if (bulletinPredicates.length > 0) {
       statements.push(`DELETE FROM bulletins WHERE ${bulletinPredicates.join(' OR ')}`);
     }
-    // A station with assets cannot be deleted.
-    const stationAssets = whereIDs('station_id', ids('stations'));
-    if (stationAssets) statements.push(`DELETE FROM station_assets WHERE ${stationAssets}`);
-    for (const [type, table] of [
+    for (const [type, table, column = 'id'] of [
       ['stories', 'stories'],
+      ['stationVoices', 'station_voice_assets', 'station_voice_id'],
       ['stationVoices', 'station_voices'],
       ['voices', 'voices'],
+      ['stations', 'station_assets', 'station_id'],
       ['stations', 'stations'],
       ['users', 'users']
     ]) {
-      const predicate = whereIDs('id', ids(type));
+      const predicate = whereIDs(column, ids(type));
       if (predicate) statements.push(`DELETE FROM ${table} WHERE ${predicate}`);
     }
     if (statements.length > 0) {

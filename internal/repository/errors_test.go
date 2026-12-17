@@ -9,6 +9,15 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
+func TestParseDBErrorClassifiesBlockedDeleteByNumber(t *testing.T) {
+	t.Parallel()
+	driver := &mysql.MySQLError{Number: 1451, Message: "parent row is referenced"}
+	parsed := ParseDBError(fmt.Errorf("delete voice: %w", driver))
+	if !errors.Is(parsed, ErrForeignKeyViolation) || !errors.Is(parsed, driver) {
+		t.Fatalf("ParseDBError = %v, want ErrForeignKeyViolation wrapping the driver error", parsed)
+	}
+}
+
 func TestParseDBErrorPreservesDriverDetails(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

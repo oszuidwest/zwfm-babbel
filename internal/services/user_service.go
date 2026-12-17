@@ -108,39 +108,29 @@ type UpdateUserRequest struct {
 	Suspended *bool
 }
 
-// Create validates the password policy and uniqueness before storing a bcrypt
-// password hash. Request binding validates the role.
+// Create validates the password policy and email availability before storing
+// a bcrypt password hash; the insert enforces username uniqueness. Request
+// binding validates the role.
 func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (*models.User, error) {
 	if err := s.passwordPolicy.Validate(req.Password); err != nil {
 		return nil, err
 	}
 
-	taken, err := s.repo.IsUsernameTaken(ctx, req.Username, nil)
-	if err != nil {
-		return nil, apperrors.TranslateRepoError("User", apperrors.OpQuery, err)
-	}
-	if taken {
-		return nil, apperrors.Duplicate("User", "username", req.Username)
-	}
-
+	var emailValue *string
 	if req.Email != "" {
-		taken, err = s.repo.IsEmailTaken(ctx, req.Email, nil)
+		taken, err := s.repo.IsEmailTaken(ctx, req.Email, nil)
 		if err != nil {
 			return nil, apperrors.TranslateRepoError("User", apperrors.OpQuery, err)
 		}
 		if taken {
 			return nil, apperrors.Duplicate("User", "email", req.Email)
 		}
+		emailValue = &req.Email
 	}
 
 	hashedPassword, err := hashPassword(req.Password)
 	if err != nil {
 		return nil, err
-	}
-
-	var emailValue *string
-	if req.Email != "" {
-		emailValue = &req.Email
 	}
 
 	user, err := s.repo.Create(ctx, repository.CreateUserParams{
@@ -153,30 +143,12 @@ func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (*model
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrDuplicateKey) {
-			return nil, apperrors.Duplicate("User", "username or email", "")
+			return nil, apperrors.DuplicateWithCause("User", "username", req.Username, err)
 		}
 		return nil, apperrors.TranslateRepoError("User", apperrors.OpCreate, err)
 	}
 
 	return user, nil
-}
-
-// applyUsernameUpdate validates and applies username update.
-func (s *UserService) applyUsernameUpdate(
-	ctx context.Context, updates *repository.UserUpdate, username *string, excludeID int64,
-) error {
-	if username == nil {
-		return nil
-	}
-	taken, err := s.repo.IsUsernameTaken(ctx, *username, &excludeID)
-	if err != nil {
-		return apperrors.TranslateRepoError("User", apperrors.OpQuery, err)
-	}
-	if taken {
-		return apperrors.Duplicate("User", "username", *username)
-	}
-	updates.Username = username
-	return nil
 }
 
 // applyEmailUpdate validates and applies email update.
@@ -237,14 +209,12 @@ func hashPassword(password string) (string, error) {
 // active admin.
 func (s *UserService) Update(ctx context.Context, id int64, req *UpdateUserRequest) (*models.User, error) {
 	updates := &repository.UserUpdate{
+		Username: req.Username,
 		FullName: req.FullName,
 		Role:     req.Role,
 		Metadata: req.Metadata,
 	}
 
-	if err := s.applyUsernameUpdate(ctx, updates, req.Username, id); err != nil {
-		return nil, err
-	}
 	if err := s.applyEmailUpdate(ctx, updates, req.Email, id); err != nil {
 		return nil, err
 	}
@@ -266,6 +236,9 @@ func (s *UserService) Update(ctx context.Context, id int64, req *UpdateUserReque
 			return err
 		}
 		if err := s.repo.Update(txCtx, id, updates); err != nil {
+			if req.Username != nil && errors.Is(err, repository.ErrDuplicateKey) {
+				return apperrors.DuplicateWithCause("User", "username", *req.Username, err)
+			}
 			return apperrors.TranslateRepoErrorWithID("User", id, apperrors.OpUpdate, err)
 		}
 		return nil
@@ -295,7 +268,7 @@ func (s *UserService) SoftDelete(ctx context.Context, id int64) error {
 			return err
 		}
 		if err := s.repo.Delete(txCtx, id); err != nil {
-			return apperrors.TranslateRepoError("User", apperrors.OpDelete, err)
+			return apperrors.TranslateRepoErrorWithID("User", id, apperrors.OpDelete, err)
 		}
 		return nil
 	})
