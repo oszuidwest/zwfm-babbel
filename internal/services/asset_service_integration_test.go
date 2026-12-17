@@ -147,23 +147,6 @@ func TestAssetService_UploadForMissingOwner(t *testing.T) {
 	}
 }
 
-func TestStationDeleteKeepsAssets(t *testing.T) {
-	f := newAssetFixture(t)
-	station := createTestStation(t, f.db)
-	if _, _, err := f.upload(t, models.AssetScopeStation, station.ID, "sting", AssetUpload{Kind: models.AssetSound}); err != nil {
-		t.Fatal(err)
-	}
-
-	// The database refuses to delete a station that still has assets.
-	err := NewStationService(repository.NewStationRepository(f.db), f.repo).Delete(t.Context(), station.ID)
-	if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok {
-		t.Fatalf("delete station = %v, want a dependency error", err)
-	}
-	if assets, err := f.repo.List(t.Context(), models.AssetScopeStation, station.ID); err != nil || len(assets) != 1 {
-		t.Fatalf("station assets = %v, %v; want the sting", assets, err)
-	}
-}
-
 // assertUmaskMode fails unless path has the mode the umask gives a new file.
 func assertUmaskMode(t *testing.T, path string) {
 	t.Helper()

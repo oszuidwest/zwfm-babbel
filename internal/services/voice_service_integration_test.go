@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 	"gorm.io/gorm"
@@ -41,6 +42,18 @@ func TestDeleteRefusesReferencedRow(t *testing.T) {
 				stationVoice := createStationVoiceFixture(t, db)
 				service := NewStationService(repository.NewStationRepository(db), repository.NewAssetRepository(db))
 				return service.Delete(t.Context(), stationVoice.StationID)
+			},
+		},
+		{
+			name: "station with an asset",
+			run: func(t *testing.T, db *gorm.DB) error {
+				station := createTestStation(t, db)
+				assets := repository.NewAssetRepository(db)
+				asset := &models.Asset{Slot: "sting", Kind: models.AssetSound, File: "sting.wav", DurationSeconds: 2}
+				if _, err := assets.Save(t.Context(), models.AssetScopeStation, station.ID, asset); err != nil {
+					t.Fatal(err)
+				}
+				return NewStationService(repository.NewStationRepository(db), assets).Delete(t.Context(), station.ID)
 			},
 		},
 	}
