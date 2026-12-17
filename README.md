@@ -241,7 +241,7 @@ Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with fo
 - `PUT /api/v1/station-voices/{id}` is gone: a station-voice keeps its station and voice, so its assets and audio URLs always belong to that pair. For another pair, create a station-voice and delete the old one.
 - `DELETE /api/v1/station-voices/{id}` refuses a station-voice that still has assets with 409 `stationvoice.has_dependencies`. Remove its assets first.
 
-The import runs at startup, before migration 5 drops the old columns. If a configured file is missing or a cue falls outside its recording, Babbel logs the station, voice and slot, keeps the old columns and starts without migration 5. Restore the file, upload the slot to `/api/v1/station-voices/{id}/assets/{slot}`, or delete the station-voice's imported slots and then the station-voice, then restart. `-check-migrations` only reports that migration 5 is pending; the startup log names what holds it.
+The import runs at startup, before migration 5 drops the old columns. If a configured file is missing or a cue falls outside its recording, Babbel logs the station, voice and slot, keeps the old columns and starts without migration 5. Restore the file, upload the slot to `/api/v1/station-voices/{id}/assets/{slot}`, or delete the station-voice after removing all its assets, then restart. `-check-migrations` only reports that migration 5 is pending; the startup log names what holds it.
 
 ### Audio tools
 
