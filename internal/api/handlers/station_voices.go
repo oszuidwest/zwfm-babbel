@@ -73,7 +73,10 @@ func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 	if !ok {
 		return
 	}
-	slots := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' })
+	var slots []string
+	if raw != "" {
+		slots = strings.Split(raw, ",")
+	}
 	for _, slot := range slots {
 		if !models.AssetSlotPattern.MatchString(slot) {
 			utils.ProblemQueryValidation(c, "Invalid query parameter", apperrors.FieldError{

@@ -395,7 +395,7 @@ describe('OpenAPI Contract', () => {
             expect([blocked.status, blocked.data.code]).toEqual([409, 'stationvoice.has_dependencies']);
           }
           expect((await global.api.apiCall('GET', `${endpoint}/assets/intro`)).status).toBe(200);
-          expect((await global.api.apiCall('DELETE', `${endpoint}?assets=INTRO`)).status).toBe(422);
+          expect((await global.api.apiCall('DELETE', `${endpoint}?assets=intro,`)).status).toBe(422);
 
           const response = await apiCall('DELETE', '/api/v1/station-voices/{id}', `${endpoint}?assets=gone,intro,jingle`);
           expect(response.status).toBe(204);
