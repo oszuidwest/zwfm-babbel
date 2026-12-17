@@ -117,13 +117,7 @@ function generateCrudTests(schema, setupFn = null) {
         });
 
         test('when updating non-existent ID, then returns 404', async () => {
-          // Uniqueness is validated before existence.
-          const safeUpdateData = { ...updateData() };
-          if (safeUpdateData.name) {
-            safeUpdateData.name = `NonExistent_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-          }
-
-          const response = await global.api.apiCall('PUT', `${endpoint}/999999`, safeUpdateData);
+          const response = await global.api.apiCall('PUT', `${endpoint}/999999`, updateData());
 
           expect(response.status).toBe(404);
         });
@@ -136,6 +130,7 @@ function generateCrudTests(schema, setupFn = null) {
         const createResponse = await global.api.apiCall('POST', endpoint, data);
         expect(createResponse.status).toBe(201);
         const deleteId = createResponse.data.id;
+        global.resources.track(namePlural, deleteId);
 
         const response = await global.api.apiCall('DELETE', `${endpoint}/${deleteId}`);
 
@@ -151,6 +146,8 @@ function generateCrudTests(schema, setupFn = null) {
         const response = await global.api.apiCall('DELETE', `${endpoint}/999999`);
 
         expect(response.status).toBe(404);
+        expect(response.data.code).toBe(`${name.toLowerCase()}.not_found`);
+        expect(response.data.detail).toBe(`${name} with id 999999 not found`);
       });
     });
   });

@@ -2,9 +2,6 @@ package repository
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strings"
 
 	"gorm.io/gorm"
 )
@@ -128,36 +125,4 @@ func (r *GormRepository[T]) GetByIDWithJoins(ctx context.Context, id int64, join
 		return nil, ParseDBError(err)
 	}
 	return &result, nil
-}
-
-// HasRelatedRecords reports whether a record has related records in the specified tables.
-// The tables map specifies table names to their foreign key columns referencing this record.
-func (r *GormRepository[T]) HasRelatedRecords(ctx context.Context, id int64, tables map[string]string) (bool, error) {
-	if len(tables) == 0 {
-		return false, nil
-	}
-
-	db := DBFromContext(ctx, r.db)
-
-	// Build a UNION query that checks each table for a matching foreign key and
-	// stops after the first match.
-	var parts []string
-	var args []any
-	for table, fk := range tables {
-		parts = append(parts, fmt.Sprintf("SELECT 1 FROM %s WHERE %s = ?", table, fk))
-		args = append(args, id)
-	}
-
-	query := strings.Join(parts, " UNION ") + " LIMIT 1"
-
-	var exists int
-	err := db.WithContext(ctx).Raw(query, args...).Scan(&exists).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, nil
-		}
-		return false, ParseDBError(err)
-	}
-
-	return exists == 1, nil
 }

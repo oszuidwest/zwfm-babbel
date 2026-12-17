@@ -49,6 +49,7 @@ describe('Voices', () => {
 
       expect(deleteResponse.status).toBe(409);
       expect(deleteResponse.data.code).toBe('voice.has_dependencies');
+      expect(deleteResponse.data.detail).toContain('stories or station_voices');
     });
   });
 });

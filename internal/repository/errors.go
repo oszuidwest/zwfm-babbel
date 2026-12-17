@@ -67,7 +67,7 @@ func ParseDBError(err error) error {
 		switch mysqlErr.Number {
 		case 1062: // ER_DUP_ENTRY
 			return fmt.Errorf("%w: %w", ErrDuplicateKey, err)
-		case 1452: // ER_NO_REFERENCED_ROW_2
+		case 1451, 1452: // ER_ROW_IS_REFERENCED_2, ER_NO_REFERENCED_ROW_2
 			return fmt.Errorf("%w: %w", ErrForeignKeyViolation, err)
 		case 1406: // ER_DATA_TOO_LONG
 			return fmt.Errorf("%w: %w", ErrDataTooLong, err)
@@ -76,8 +76,8 @@ func ParseDBError(err error) error {
 		}
 	}
 
-	// MySQL 1451 (a delete blocked by a foreign key), SQLite test errors and
-	// some wrapped driver errors are classified by their message.
+	// SQLite test errors and some wrapped driver errors are classified by
+	// their message.
 	errStr := err.Error()
 	switch {
 	case strings.Contains(errStr, "Duplicate entry"):

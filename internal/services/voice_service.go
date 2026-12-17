@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"regexp"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
@@ -23,8 +24,7 @@ func validateElevenLabsVoiceID(id *string) error {
 	return nil
 }
 
-// VoiceService enforces voice naming, ElevenLabs ID validation, and dependency
-// checks before persistence.
+// VoiceService enforces voice naming and ElevenLabs ID validation.
 type VoiceService struct {
 	repo *repository.VoiceRepository
 }
@@ -96,26 +96,14 @@ func (s *VoiceService) Update(ctx context.Context, id int64, req *UpdateVoiceReq
 	return s.GetByID(ctx, id)
 }
 
-// Delete removes a voice only when no stories or station-voice relationships
-// depend on it.
+// Delete removes a voice. The foreign keys from stories and station_voices
+// refuse it while either still references the voice.
 func (s *VoiceService) Delete(ctx context.Context, id int64) error {
-	if err := requireExists(ctx, s.repo.Exists, "Voice", id); err != nil {
-		return err
+	err := s.repo.Delete(ctx, id)
+	if errors.Is(err, repository.ErrForeignKeyViolation) {
+		return apperrors.DependencyWithCause("Voice", "stories or station_voices", err)
 	}
-
-	hasDeps, err := s.repo.HasDependencies(ctx, id)
-	if err != nil {
-		return apperrors.TranslateRepoError("Voice", apperrors.OpQuery, err)
-	}
-	if hasDeps {
-		return apperrors.Dependency("Voice", "stories or station_voices")
-	}
-
-	if err := s.repo.Delete(ctx, id); err != nil {
-		return apperrors.TranslateRepoError("Voice", apperrors.OpDelete, err)
-	}
-
-	return nil
+	return apperrors.TranslateRepoErrorWithID("Voice", id, apperrors.OpDelete, err)
 }
 
 // GetByID retrieves a voice by ID.

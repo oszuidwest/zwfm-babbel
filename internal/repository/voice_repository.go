@@ -52,14 +52,6 @@ func (r *VoiceRepository) IsNameTaken(ctx context.Context, name string, excludeI
 	return r.IsFieldValueTaken(ctx, "name", name, excludeID)
 }
 
-// HasDependencies reports whether the voice is used by stories or station_voices.
-func (r *VoiceRepository) HasDependencies(ctx context.Context, id int64) (bool, error) {
-	return r.HasRelatedRecords(ctx, id, map[string]string{
-		"stories":        "voice_id",
-		"station_voices": "voice_id",
-	})
-}
-
 var voiceFieldMapping = FieldMapping{
 	"id":                  {Column: "id", Type: filterInteger},
 	"name":                {Column: "name", Type: filterString},

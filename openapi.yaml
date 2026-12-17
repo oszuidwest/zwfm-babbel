@@ -5792,10 +5792,10 @@ components:
                 type: "https://babbel.api/problems/station.has_dependencies"
                 title: "Conflict"
                 status: 409
-                detail: "Station cannot be deleted because it has related resources"
+                detail: "cannot delete Station: has associated bulletins or station_voices"
                 instance: "/api/v1/stations/1"
                 code: "station.has_dependencies"
-                hint: "Delete or reassign the associated related resources first"
+                hint: "Delete or reassign the associated bulletins or station_voices first"
             last_admin:
               summary: Deleting the last admin user
               value:
