@@ -75,27 +75,22 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 	return stationVoice, nil
 }
 
-// Delete removes a relationship and its asset slots named in slots in one
-// transaction. While it has another asset, the foreign key refuses and the
-// named slots stay, so an unlink never takes audio its caller did not name.
+// Delete removes a relationship and its slots named in slots, skipping gone
+// ones, in one transaction. Any other asset makes the foreign key refuse it.
 func (s *StationVoiceService) Delete(ctx context.Context, id int64, slots []string) error {
-	deleteLink := func(ctx context.Context) error {
+	if len(slots) == 0 {
 		err := s.stationVoiceRepo.Delete(ctx, id)
 		return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpDelete, err)
-	}
-	if len(slots) == 0 {
-		return deleteLink(ctx)
 	}
 	return inTransaction(ctx, s.txManager, "StationVoice", apperrors.OpDelete, func(txCtx context.Context) error {
 		const scope = models.AssetScopeStationVoice
 		if err := s.assetRepo.LockOwner(txCtx, scope, id); err != nil {
 			return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpQuery, err)
 		}
-		// Slots that are already gone are what the caller wants.
 		if err := s.assetRepo.Delete(txCtx, scope, id, slots...); err != nil && !errors.Is(err, repository.ErrNotFound) {
 			return apperrors.TranslateRepoError("Asset", apperrors.OpDelete, err)
 		}
-		return deleteLink(txCtx)
+		return s.Delete(txCtx, id, nil)
 	})
 }
 

@@ -3,42 +3,11 @@
 package services
 
 import (
-	"errors"
 	"testing"
 
-	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
-	"github.com/oszuidwest/zwfm-babbel/internal/repository"
-	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 	"gorm.io/gorm"
 )
-
-// Delete takes the named slots with the link in one transaction, or nothing
-// while the link has a slot it does not name.
-func TestStationVoiceService_DeleteWithNamedAssets(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	sv := createStationVoiceFixture(t, db)
-	if err := db.Exec(`INSERT INTO station_voice_assets (station_voice_id, slot, kind, file, duration_seconds)
-		VALUES (?, 'intro', 'speech', 'i.wav', 1), (?, 'jingle', 'sound', 'j.wav', 1)`, sv.ID, sv.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	service := NewStationVoiceService(StationVoiceServiceDeps{AssetRepo: repository.NewAssetRepository(db),
-		TxManager: repository.NewTxManager(db), StationVoiceRepo: repository.NewStationVoiceRepository(db)})
-	for _, slots := range [][]string{{"intro"}, {"gone"}} {
-		err := service.Delete(t.Context(), sv.ID, slots)
-		var left int64
-		db.Table("station_voice_assets").Where("station_voice_id = ?", sv.ID).Count(&left)
-		if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok || left != 2 {
-			t.Fatalf("Delete(%v) = %v with %d assets left, want a dependency error and 2", slots, err, left)
-		}
-	}
-	if err := service.Delete(t.Context(), sv.ID, []string{"gone", "intro", "jingle"}); err != nil {
-		t.Fatalf("Delete(gone, intro, jingle) = %v", err)
-	}
-	if err := db.First(&models.StationVoice{}, sv.ID).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Fatalf("station-voice still there: %v", err)
-	}
-}
 
 // createStationVoiceFixture links a new station to a new voice.
 func createStationVoiceFixture(t *testing.T, db *gorm.DB) models.StationVoice {

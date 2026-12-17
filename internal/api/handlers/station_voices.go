@@ -63,8 +63,7 @@ func (h *Handlers) CreateStationVoice(c *gin.Context) {
 	utils.CreatedWithLocation(c, stationVoice.ID, "/api/v1/station-voices", "Station-voice relationship created successfully")
 }
 
-// DeleteStationVoice deletes a station-voice relationship with the asset
-// slots named in the comma-separated assets query parameter.
+// DeleteStationVoice deletes a station-voice with the asset slots in ?assets.
 func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
@@ -74,10 +73,7 @@ func (h *Handlers) DeleteStationVoice(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var slots []string
-	if raw != "" {
-		slots = strings.Split(raw, ",")
-	}
+	slots := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' })
 	for _, slot := range slots {
 		if !models.AssetSlotPattern.MatchString(slot) {
 			utils.ProblemQueryValidation(c, "Invalid query parameter", apperrors.FieldError{
