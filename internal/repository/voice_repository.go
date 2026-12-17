@@ -47,11 +47,6 @@ func (r *VoiceRepository) Update(ctx context.Context, id int64, u *VoiceUpdate) 
 	return updateFields(ctx, id, u, r.UpdateByID)
 }
 
-// IsNameTaken reports whether a voice name is already in use.
-func (r *VoiceRepository) IsNameTaken(ctx context.Context, name string, excludeID *int64) (bool, error) {
-	return r.IsFieldValueTaken(ctx, "name", name, excludeID)
-}
-
 var voiceFieldMapping = FieldMapping{
 	"id":                  {Column: "id", Type: filterInteger},
 	"name":                {Column: "name", Type: filterString},

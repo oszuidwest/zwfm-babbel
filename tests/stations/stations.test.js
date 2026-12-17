@@ -61,7 +61,7 @@ describe('Stations', () => {
     const blocked = await global.api.apiCall('DELETE', `/stations/${id}`);
     expect(blocked.status).toBe(409);
     expect(blocked.data.code).toBe('station.has_dependencies');
-    expect(blocked.data.detail).toContain('bulletins or station_voices');
+    expect(blocked.data.detail).toBe('cannot delete Station: has associated assets, bulletins or station_voices');
     expect(await alerts()).toBe(before + 1);
 
     expect((await global.api.apiCall('DELETE', `/station-voices/${stationVoice.id}`)).status).toBe(204);

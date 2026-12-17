@@ -245,6 +245,15 @@ func TestStoryRepositoryIntegration_UpdateStoresCalendarDates(t *testing.T) {
 	}
 }
 
+// An end date before the stored start is refused under the row lock.
+func TestStoryRepositoryIntegration_UpdateRefusesEndBeforeStoredStart(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	yesterday := models.Date(time.Now().AddDate(0, 0, -1))
+	if err := NewStoryRepository(db).Update(t.Context(), createIntegrationStory(t, db), &StoryUpdate{EndDate: &yesterday}); !errors.Is(err, ErrStoryDateOrder) {
+		t.Fatalf("Update() = %v, want ErrStoryDateOrder", err)
+	}
+}
+
 // A deleted story without a delete event, such as one deleted before auditing, is not restored.
 func TestStoryRepositoryIntegration_ConditionalRestoreFailsClosed(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)

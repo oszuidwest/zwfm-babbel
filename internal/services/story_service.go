@@ -141,8 +141,8 @@ func (s *StoryService) Create(ctx context.Context, req *CreateStoryRequest) (int
 		return 0, err
 	}
 
-	if err := checkDateRange(startDate, endDate, "end_date"); err != nil {
-		return 0, err
+	if endDate.Before(startDate) {
+		return 0, dateOrderError("end_date")
 	}
 
 	if req.VoiceID != nil {
@@ -175,34 +175,16 @@ func (s *StoryService) Create(ctx context.Context, req *CreateStoryRequest) (int
 }
 
 // Update applies a partial story update and validates the effective date range,
-// including the existing date when only one side of the range changes.
+// including the stored date when only one side of the range changes.
 func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryRequest) (*models.Story, error) {
-	existing, err := s.GetByIDForWrite(ctx, id)
-	if err != nil {
+	// A missing or deleted story fails before the request's references.
+	if _, err := s.GetByIDForWrite(ctx, id); err != nil {
 		return nil, err
 	}
 
 	startDate, endDate, err := s.parseDateUpdates(req)
 	if err != nil {
 		return nil, err
-	}
-
-	if startDate != nil || endDate != nil {
-		start, end := startDate, endDate
-		if start == nil {
-			start = (*time.Time)(&existing.StartDate)
-		}
-		if end == nil {
-			end = (*time.Time)(&existing.EndDate)
-		}
-		// Blame the date the client sent; with both, the end date is out of order.
-		field := "end_date"
-		if endDate == nil {
-			field = "start_date"
-		}
-		if err := checkDateRange(*start, *end, field); err != nil {
-			return nil, err
-		}
 	}
 
 	if req.VoiceID != nil {
@@ -229,16 +211,20 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 			return nil, apperrors.Conflict("story.voice_locked", "Story audio was made in its current voice",
 				"Upload new audio with voice_id, or regenerate TTS with voice_id and ?force=true")
 		}
+		if errors.Is(err, repository.ErrStoryDateOrder) {
+			// Blame the date the client sent; with both, the end date is out of order.
+			if endDate == nil {
+				return nil, dateOrderError("start_date")
+			}
+			return nil, dateOrderError("end_date")
+		}
 		return nil, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpUpdate, err)
 	}
 
 	return s.GetByID(ctx, id)
 }
 
-func checkDateRange(start, end time.Time, field string) error {
-	if !end.Before(start) {
-		return nil
-	}
+func dateOrderError(field string) error {
 	return apperrors.Invalid(field, apperrors.CodeDateOrder, "end_date cannot be before start_date")
 }
 

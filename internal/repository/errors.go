@@ -35,6 +35,9 @@ var (
 	// ErrStoryHasAudio indicates the story already has audio.
 	ErrStoryHasAudio = errors.New("story already has audio")
 
+	// ErrStoryDateOrder indicates an update that would end a story before it starts.
+	ErrStoryDateOrder = errors.New("story end date before start date")
+
 	// ErrDeleteEventMismatch indicates a conditional restore whose delete
 	// audit event is not the current deletion of the story.
 	ErrDeleteEventMismatch = errors.New("delete event is not the current deletion of the story")

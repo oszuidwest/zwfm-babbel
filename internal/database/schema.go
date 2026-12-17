@@ -50,7 +50,7 @@ var migrations = []migration{
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_station_assets_slot (station_id, slot),
-    CONSTRAINT fk_station_assets_station FOREIGN KEY (station_id) REFERENCES stations(id) ON DELETE CASCADE
+    CONSTRAINT fk_station_assets_station FOREIGN KEY (station_id) REFERENCES stations(id) ON DELETE RESTRICT
 )`,
 		`CREATE TABLE station_voice_assets (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -70,6 +70,8 @@ var migrations = []migration{
 )`,
 	}},
 	{4, []string{
+		// One voice per name, so two requests cannot both add the same name.
+		`ALTER TABLE voices ADD UNIQUE KEY uq_voices_name (name)`,
 		// The bulletin format per station, null until staff set one.
 		`ALTER TABLE stations ADD COLUMN format JSON NULL`,
 	}},

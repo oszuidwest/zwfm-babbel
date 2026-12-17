@@ -147,22 +147,6 @@ func TestAssetService_UploadForMissingOwner(t *testing.T) {
 	}
 }
 
-func TestStationDeleteRemovesAssets(t *testing.T) {
-	f := newAssetFixture(t)
-	station := createTestStation(t, f.db)
-	if _, _, err := f.upload(t, models.AssetScopeStation, station.ID, "sting", AssetUpload{Kind: models.AssetSound}); err != nil {
-		t.Fatal(err)
-	}
-
-	stations := NewStationService(repository.NewStationRepository(f.db), f.repo)
-	if err := stations.Delete(t.Context(), station.ID); err != nil {
-		t.Fatalf("delete station: %v", err)
-	}
-	if assets, err := f.repo.List(t.Context(), models.AssetScopeStation, station.ID); err != nil || len(assets) != 0 {
-		t.Fatalf("station assets = %v, %v; want none", assets, err)
-	}
-}
-
 // assertUmaskMode fails unless path has the mode the umask gives a new file.
 func assertUmaskMode(t *testing.T, path string) {
 	t.Helper()

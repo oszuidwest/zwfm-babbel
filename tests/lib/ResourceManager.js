@@ -75,6 +75,7 @@ class ResourceManager {
       ['stationVoices', 'station_voice_assets', 'station_voice_id'],
       ['stationVoices', 'station_voices'],
       ['voices', 'voices'],
+      ['stations', 'station_assets', 'station_id'],
       ['stations', 'stations'],
       ['users', 'users']
     ]) {

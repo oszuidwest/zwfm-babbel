@@ -53,7 +53,7 @@ func importStationVoiceAudio(ctx context.Context, conn *sql.Conn, cfg *config.Co
 		}
 	}
 	if problems > 0 {
-		logger.Error(fmt.Sprintf("%d station-voice recordings are not imported as assets. The old station-voice audio stays until each is fixed: restore its file, upload the slot to /station-voices/{id}/assets/{slot} or remove the station-voice, then restart", problems))
+		logger.Error(fmt.Sprintf("%d station-voice recordings are not imported as assets. The old station-voice audio stays until each is fixed: restore its file, upload the slot to /station-voices/{id}/assets/{slot}, or delete the station-voice after removing all its assets, then restart", problems))
 	}
 	return problems == 0, nil
 }

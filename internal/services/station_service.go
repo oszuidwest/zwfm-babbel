@@ -59,13 +59,12 @@ func (s *StationService) Exists(ctx context.Context, id int64) (bool, error) {
 	return exists, nil
 }
 
-// Delete removes a station. The foreign keys from station_voices and bulletins
-// refuse it while either still references the station. Its assets go with it;
-// the cleanup sweeps their files.
+// Delete removes a station. The foreign keys from station_voices, bulletins and
+// station_assets refuse it while any still references the station.
 func (s *StationService) Delete(ctx context.Context, id int64) error {
 	err := s.repo.Delete(ctx, id)
 	if errors.Is(err, repository.ErrForeignKeyViolation) {
-		return apperrors.DependencyWithCause("Station", "bulletins or station_voices", err)
+		return apperrors.DependencyWithCause("Station", "assets, bulletins or station_voices", err)
 	}
 	return apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpDelete, err)
 }

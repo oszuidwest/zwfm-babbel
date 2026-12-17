@@ -233,7 +233,8 @@ docker compose logs -f
 docker exec babbel-mysql sh -c \
   'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump --no-tablespaces --set-gtid-purged=OFF --single-transaction --skip-masking-policies -u "$MYSQL_USER" "$MYSQL_DATABASE"' > backup.sql
 
-# Update Babbel (pull latest image)
+# Update Babbel (pull latest image). For 2.0, follow the upgrade notes in the
+# README first: the check below does not catch duplicate voice names.
 docker pull ghcr.io/oszuidwest/zwfm-babbel:latest
 # Check what the new version would do to the database; this changes nothing
 docker compose run --rm --no-deps babbel ./babbel -check-migrations &&

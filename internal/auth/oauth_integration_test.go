@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
+	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -395,5 +397,27 @@ func TestConcurrentSameOAuthIdentityIntegration(t *testing.T) {
 				t.Fatalf("users = %d, want 1", count)
 			}
 		})
+	}
+}
+
+// A lock set while the correct password is being checked stays, and the
+// login fails.
+func TestLocalLoginKeepsLockSetDuringLogin(t *testing.T) {
+	f := newOAuthFixture(t)
+	hash, _ := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	user := f.createUser(t, oauthUser{Username: "local", PasswordHash: string(hash)})
+	s := &Service{config: &Config{Method: config.AuthMethodLocal}, db: f.svc.db}
+	if err := s.db.Callback().Update().Before("gorm:update").Register("test:lock", func(*gorm.DB) {
+		s.db.Exec("UPDATE users SET locked_until = NOW() + INTERVAL 1 HOUR WHERE id = ?", user.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	var locked int64
+	err := s.LocalLogin(c, user.Username, "secret")
+	if s.db.Table("users").Where("id = ? AND locked_until > NOW()", user.ID).Count(&locked); !errors.Is(err, ErrLocalLoginRejected) || locked != 1 {
+		t.Fatalf("LocalLogin() = %v with %d locked rows, want rejected and the lock kept", err, locked)
 	}
 }
