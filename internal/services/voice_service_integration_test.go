@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
-	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 	"gorm.io/gorm"
@@ -16,12 +15,6 @@ import (
 // The foreign keys must refuse deleting a voice or station that a row still
 // references, instead of losing the reference or removing the row with it.
 func TestDeleteRefusesReferencedRow(t *testing.T) {
-	addStationVoice := func(t *testing.T, db *gorm.DB, stationID, voiceID int64) {
-		t.Helper()
-		if err := db.Create(&models.StationVoice{StationID: stationID, VoiceID: voiceID}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
 	tests := []struct {
 		name string
 		run  func(t *testing.T, db *gorm.DB) error
@@ -37,18 +30,16 @@ func TestDeleteRefusesReferencedRow(t *testing.T) {
 		{
 			name: "voice added to station",
 			run: func(t *testing.T, db *gorm.DB) error {
-				station, voice := createTestStation(t, db), createNamedVoice(t, db, t.Name())
-				addStationVoice(t, db, station.ID, voice.ID)
-				return NewVoiceService(repository.NewVoiceRepository(db)).Delete(t.Context(), voice.ID)
+				stationVoice := createStationVoiceFixture(t, db)
+				return NewVoiceService(repository.NewVoiceRepository(db)).Delete(t.Context(), stationVoice.VoiceID)
 			},
 		},
 		{
 			name: "station given a voice",
 			run: func(t *testing.T, db *gorm.DB) error {
-				station, voice := createTestStation(t, db), createNamedVoice(t, db, t.Name())
-				addStationVoice(t, db, station.ID, voice.ID)
+				stationVoice := createStationVoiceFixture(t, db)
 				service := NewStationService(repository.NewStationRepository(db), repository.NewAssetRepository(db))
-				return service.Delete(t.Context(), station.ID)
+				return service.Delete(t.Context(), stationVoice.StationID)
 			},
 		},
 	}

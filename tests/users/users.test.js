@@ -114,6 +114,7 @@ describe('Users', () => {
         role: 'viewer'
       });
       expect(created.status).toBe(201);
+      global.resources.track('users', created.data.id);
       const deleted = await global.api.apiCall('DELETE', `/users/${created.data.id}`);
       expect(deleted.status).toBe(204);
     });

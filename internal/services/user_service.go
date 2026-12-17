@@ -116,6 +116,7 @@ func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (*model
 		return nil, err
 	}
 
+	var emailValue *string
 	if req.Email != "" {
 		taken, err := s.repo.IsEmailTaken(ctx, req.Email, nil)
 		if err != nil {
@@ -124,16 +125,12 @@ func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (*model
 		if taken {
 			return nil, apperrors.Duplicate("User", "email", req.Email)
 		}
+		emailValue = &req.Email
 	}
 
 	hashedPassword, err := hashPassword(req.Password)
 	if err != nil {
 		return nil, err
-	}
-
-	var emailValue *string
-	if req.Email != "" {
-		emailValue = &req.Email
 	}
 
 	user, err := s.repo.Create(ctx, repository.CreateUserParams{
