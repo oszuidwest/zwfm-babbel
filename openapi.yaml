@@ -3425,13 +3425,21 @@ paths:
       operationId: deleteStationVoicesId
       summary: Delete station-voice relationship
       description: |
-        A station-voice that still has assets is refused with 409
-        (`stationvoice.has_dependencies`): remove its assets first, so an
-        unlink only takes audio the caller removed.
+        Deletes the station-voice and the asset slots named in `assets` in one
+        transaction. A named slot that is already gone is skipped. While it has
+        an asset that `assets` does not name, the station-voice is refused with
+        409 and nothing is deleted, so an unlink only takes audio the caller named.
       tags:
         - Station-Voices
       parameters:
         - $ref: '#/components/parameters/id'
+        - name: assets
+          in: query
+          description: Comma-separated asset slots to delete with the station-voice. Empty is the same as omitted.
+          schema:
+            type: string
+            pattern: '^([a-z][a-z0-9_]{0,63}(,[a-z][a-z0-9_]{0,63})*)?$'
+          example: intro,jingle
       responses:
         '204':
           description: Station-voice relationship deleted
@@ -3440,7 +3448,11 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: The station-voice has an asset that `assets` does not name (`stationvoice.has_dependencies`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ConflictError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':

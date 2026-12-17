@@ -384,18 +384,24 @@ describe('OpenAPI Contract', () => {
           const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, ctx.voice.id);
           const endpoint = `/station-voices/${stationVoice.id}`;
           const slot = `${endpoint}/assets/intro`;
+          const route = '/api/v1/station-voices/{id}';
 
           const uploaded = await uploadCall('/api/v1/station-voices/{id}/assets/{slot}', slot, 'audio',
             { audio: 'contract.wav', kind: 'speech' }, { kind: 'speech' });
           expect(uploaded.status).toBe(201);
 
-          const blocked = await apiCall('DELETE', '/api/v1/station-voices/{id}', endpoint);
+          const blocked = await apiCall('DELETE', route, endpoint);
           expect(blocked.status).toBe(409);
           expect(blocked.data.code).toBe('stationvoice.has_dependencies');
 
-          const removed = await apiCall('DELETE', '/api/v1/station-voices/{id}/assets/{slot}', slot);
-          expect(removed.status).toBe(204);
-          const response = await apiCall('DELETE', '/api/v1/station-voices/{id}', endpoint);
+          expect(() => validator.validateRequestParameters({ method: 'DELETE', operationPath: route, query: { assets: 'intro,' } }))
+            .toThrow(/query parameter assets/);
+          const invalid = await global.api.apiCall('DELETE', `${endpoint}?assets=intro,`);
+          validator.validateResponse({ method: 'DELETE', operationPath: route, response: invalid });
+          expect(invalid.status).toBe(422);
+          expect(invalid.data.errors).toEqual([expect.objectContaining({ field: 'assets', code: 'invalid_format' })]);
+
+          const response = await apiCall('DELETE', route, `${endpoint}?assets=gone,intro`);
           expect(response.status).toBe(204);
           global.resources.untrack('stationVoices', stationVoice.id);
           return response;
