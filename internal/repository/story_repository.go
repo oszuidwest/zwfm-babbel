@@ -306,7 +306,7 @@ func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResu
 	db := r.db.WithContext(ctx).Model(&models.Story{}).Preload("Voice")
 	db = ApplySoftDeleteFilter(db, query.Trashed)
 
-	return ApplyListQuery[models.Story](db, query, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}})
+	return ApplyListQuery[models.Story](db, query, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}})
 }
 
 // BulletinStoryData contains a story selected for a bulletin and the
