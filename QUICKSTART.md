@@ -233,14 +233,15 @@ docker compose logs -f
 docker exec babbel-mysql sh -c \
   'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump --no-tablespaces --set-gtid-purged=OFF --single-transaction --skip-masking-policies -u "$MYSQL_USER" "$MYSQL_DATABASE"' > backup.sql
 
-# Update Babbel (pull latest image)
+# Update Babbel (pull latest image). For 2.0, follow the upgrade notes in the
+# README first: the check below does not catch duplicate voice names.
 docker pull ghcr.io/oszuidwest/zwfm-babbel:latest
 # Check what the new version would do to the database; this changes nothing
 docker compose run --rm --no-deps babbel ./babbel -check-migrations &&
   docker compose up -d
 ```
 
-Babbel applies the migrations of a new version when it starts, and logs each one. Make the backup above first: a migration cannot be undone. Update a database of Babbel 1.1 with Babbel 1.2 first; the [README](README.md#database-migrations) has the details. Before the update to 2.0, follow [its notes](README.md#upgrading-to-20): the check above does not catch duplicate voice names.
+Babbel applies the migrations of a new version when it starts, and logs each one. Make the backup above first: a migration cannot be undone. Update a database of Babbel 1.1 with Babbel 1.2 first; the [README](README.md#database-migrations) has the details.
 
 A newer MySQL version in the compose file upgrades the database files on its first start. An older version cannot start on them again, so make the backup above first.
 
