@@ -130,6 +130,7 @@ function generateCrudTests(schema, setupFn = null) {
         const createResponse = await global.api.apiCall('POST', endpoint, data);
         expect(createResponse.status).toBe(201);
         const deleteId = createResponse.data.id;
+        global.resources.track(namePlural, deleteId);
 
         const response = await global.api.apiCall('DELETE', `${endpoint}/${deleteId}`);
 
