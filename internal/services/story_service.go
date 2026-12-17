@@ -141,8 +141,8 @@ func (s *StoryService) Create(ctx context.Context, req *CreateStoryRequest) (int
 		return 0, err
 	}
 
-	if err := checkDateRange(startDate, endDate, "end_date"); err != nil {
-		return 0, err
+	if endDate.Before(startDate) {
+		return 0, dateOrderError("end_date")
 	}
 
 	if req.VoiceID != nil {
@@ -222,13 +222,6 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 	}
 
 	return s.GetByID(ctx, id)
-}
-
-func checkDateRange(start, end time.Time, field string) error {
-	if !end.Before(start) {
-		return nil
-	}
-	return dateOrderError(field)
 }
 
 func dateOrderError(field string) error {

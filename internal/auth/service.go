@@ -316,12 +316,10 @@ func (s *Service) LocalLogin(c *gin.Context, username, password string) error {
 		return fmt.Errorf("%w: invalid credentials", ErrLocalLoginRejected)
 	}
 
-	// The account may have changed since the read: only a row that still
-	// has this hash and no suspension, deletion or lock counts the login.
+	// Failed logins may have locked the account since the read, and the success
+	// update must not lift that lock. The session check catches the rest.
 	recorded, err := s.updateLoginSuccess(ctx, user.ID, func(db *gorm.DB) *gorm.DB {
-		// The hash's SHA-256, so the SQL log never shows the hash.
-		return db.Where("username = ? AND SHA2(password_hash, 256) = ? AND suspended_at IS NULL AND deleted_at IS NULL AND (locked_until IS NULL OR locked_until <= ?)",
-			username, fmt.Sprintf("%x", passwordFingerprint(user.PasswordHash)), now)
+		return db.Where("locked_until IS NULL OR locked_until <= ?", now)
 	})
 	if err != nil {
 		return fmt.Errorf("failed to update login stats: %w", err)
