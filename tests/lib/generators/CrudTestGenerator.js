@@ -145,6 +145,7 @@ function generateCrudTests(schema, setupFn = null) {
         const response = await global.api.apiCall('DELETE', `${endpoint}/999999`);
 
         expect(response.status).toBe(404);
+        expect(response.data.code).toBe(`${name.toLowerCase()}.not_found`);
         expect(response.data.detail).toBe(`${name} with id 999999 not found`);
       });
     });

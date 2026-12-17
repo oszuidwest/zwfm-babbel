@@ -138,6 +138,7 @@ function generateValidationTests(schema, setupFn = null) {
             const duplicateData = await withFreshDeps(`dup${uniqueValue}`, item => { item[fieldName] = data[fieldName]; });
             const duplicate = await expectPostStatus(duplicateData, 409);
             expect(duplicate.data.code).toBe(`${name.toLowerCase()}.duplicate`);
+            expect(duplicate.data.detail).toContain(data[fieldName]);
           });
         });
       });

@@ -24,41 +24,39 @@ func TestDeleteRefusesReferencedRow(t *testing.T) {
 	}
 	tests := []struct {
 		name string
-		// arrange creates the referencing row and returns the delete.
-		arrange func(t *testing.T, db *gorm.DB) func() error
+		run  func(t *testing.T, db *gorm.DB) error
 	}{
 		{
 			name: "story assigned to voice",
-			arrange: func(t *testing.T, db *gorm.DB) func() error {
+			run: func(t *testing.T, db *gorm.DB) error {
 				voice := createNamedVoice(t, db, t.Name())
 				createAudioIntegrationStory(t, db, &voice.ID)
-				return func() error { return NewVoiceService(repository.NewVoiceRepository(db)).Delete(t.Context(), voice.ID) }
+				return NewVoiceService(repository.NewVoiceRepository(db)).Delete(t.Context(), voice.ID)
 			},
 		},
 		{
 			name: "voice added to station",
-			arrange: func(t *testing.T, db *gorm.DB) func() error {
+			run: func(t *testing.T, db *gorm.DB) error {
 				station, voice := createTestStation(t, db), createNamedVoice(t, db, t.Name())
 				addStationVoice(t, db, station.ID, voice.ID)
-				return func() error { return NewVoiceService(repository.NewVoiceRepository(db)).Delete(t.Context(), voice.ID) }
+				return NewVoiceService(repository.NewVoiceRepository(db)).Delete(t.Context(), voice.ID)
 			},
 		},
 		{
 			name: "station given a voice",
-			arrange: func(t *testing.T, db *gorm.DB) func() error {
+			run: func(t *testing.T, db *gorm.DB) error {
 				station, voice := createTestStation(t, db), createNamedVoice(t, db, t.Name())
 				addStationVoice(t, db, station.ID, voice.ID)
-				return func() error {
-					return NewStationService(repository.NewStationRepository(db), repository.NewAssetRepository(db)).Delete(t.Context(), station.ID)
-				}
+				service := NewStationService(repository.NewStationRepository(db), repository.NewAssetRepository(db))
+				return service.Delete(t.Context(), station.ID)
 			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.arrange(t, testutil.OpenIntegrationDB(t))()
-			if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok {
-				t.Fatalf("Delete() = %v, want a dependency error", err)
+			err := tt.run(t, testutil.OpenIntegrationDB(t))
+			if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok || !errors.Is(err, repository.ErrForeignKeyViolation) {
+				t.Fatalf("Delete() = %v, want a dependency error wrapping ErrForeignKeyViolation", err)
 			}
 		})
 	}
