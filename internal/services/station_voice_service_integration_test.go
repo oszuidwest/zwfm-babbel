@@ -36,6 +36,13 @@ func TestStationVoiceService_DeleteWithNamedAssets(t *testing.T) {
 	if err := db.First(&models.StationVoice{}, sv.ID).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("station-voice still there: %v", err)
 	}
+	empty := models.StationVoice{StationID: createNamedStation(t, db, t.Name()+"/empty").ID, VoiceID: sv.VoiceID}
+	if err := db.Create(&empty).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Delete(t.Context(), empty.ID, []string{"intro"}); err != nil {
+		t.Fatalf("Delete with only gone slots = %v", err)
+	}
 }
 
 // createStationVoiceFixture links a new station to a new voice.
