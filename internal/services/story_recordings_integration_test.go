@@ -108,46 +108,31 @@ func TestDeleteStoryRecording(t *testing.T) {
 // The first take of a story without audio becomes its story audio in the
 // voice that recorded it, as an upload with voice_id does.
 func TestStoryRecordingFirstTakeIsTheStoryAudio(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	service := newAudioIntegrationService(t, db)
-	assigned := createNamedVoice(t, db, t.Name()+"/assigned")
-	reader := createNamedVoice(t, db, t.Name()+"/reader")
-	story := createAudioIntegrationStory(t, db, &assigned.ID)
-
-	if err := service.ProcessRecording(t.Context(), story.ID, reader.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil); err != nil {
-		t.Fatal(err)
-	}
-	got, err := service.GetByID(t.Context(), story.ID)
+	f := newRecordingFixture(t)
+	f.record(t, f.other.ID, "sine=frequency=440:duration=1")
+	got, err := f.service.GetByID(t.Context(), f.story.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.VoiceID == nil || *got.VoiceID != reader.ID || got.AudioFile != utils.StoryFilename(story.ID) {
+	if got.VoiceID == nil || *got.VoiceID != f.other.ID || got.AudioFile != utils.StoryFilename(f.story.ID) {
 		t.Fatalf("story voice %v, audio %q; want the reader's story audio", got.VoiceID, got.AudioFile)
 	}
 }
 
 // Story audio in a voice supersedes that voice's separate recording.
 func TestStoryAudioReplacesTheVoicesRecording(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	service := newAudioIntegrationService(t, db)
-	own := createNamedVoice(t, db, t.Name()+"/own")
-	other := createNamedVoice(t, db, t.Name()+"/other")
-	story := createAudioIntegrationStory(t, db, &own.ID)
+	f := newRecordingFixture(t)
 	ctx := t.Context()
-
-	for _, voiceID := range []int64{own.ID, other.ID} {
-		if err := service.ProcessRecording(ctx, story.ID, voiceID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := service.ProcessAudio(ctx, story.ID, audioFixture(t, service, "sine=frequency=880:duration=1"), &other.ID, nil); err != nil {
+	f.record(t, f.own.ID, "sine=frequency=440:duration=1")
+	f.record(t, f.other.ID, "sine=frequency=440:duration=1")
+	if err := f.service.ProcessAudio(ctx, f.story.ID, audioFixture(t, f.service, "sine=frequency=880:duration=1"), &f.other.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	recordings, err := service.ListRecordings(ctx, story.ID)
+	recordings, err := f.service.ListRecordings(ctx, f.story.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recordings) != 1 || !recordings[0].IsStoryVoice || recordings[0].VoiceID != other.ID {
+	if len(recordings) != 1 || !recordings[0].IsStoryVoice || recordings[0].VoiceID != f.other.ID {
 		t.Fatalf("recordings = %+v, want only the story audio of the other voice", recordings)
 	}
 }

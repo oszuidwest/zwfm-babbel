@@ -20,11 +20,7 @@ func TestUserService_VoiceLink(t *testing.T) {
 	service := NewUserService(repository.NewUserRepository(db), repository.NewTxManager(db), PasswordPolicy{})
 	suffix := time.Now().UnixNano()
 
-	voice := models.Voice{Name: fmt.Sprintf("Newsreader %d", suffix)}
-	if err := db.Create(&voice).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Delete(&models.Voice{}, voice.ID) })
+	voice := createNamedVoice(t, db, fmt.Sprintf("Newsreader %d", suffix))
 
 	user, err := service.Create(t.Context(), CreateUserRequest{
 		Username: fmt.Sprintf("reader%d", suffix), FullName: "Reader", Password: "Password1",
@@ -39,16 +35,15 @@ func TestUserService_VoiceLink(t *testing.T) {
 	}
 
 	missing := int64(999999999)
-	_, err = service.Create(t.Context(), CreateUserRequest{
+	_, createErr := service.Create(t.Context(), CreateUserRequest{
 		Username: fmt.Sprintf("other%d", suffix), FullName: "Other", Password: "Password1",
 		Role: string(models.RoleEditor), VoiceID: &missing,
 	})
-	if validation, ok := errors.AsType[*apperrors.ValidationError](err); !ok || validation.Errors[0].Code != apperrors.CodeNotFound {
-		t.Fatalf("Create() with an unknown voice error = %v, want voice_id not_found", err)
-	}
-	_, err = service.Update(t.Context(), user.ID, &UpdateUserRequest{VoiceID: utils.Optional[int64]{Set: true, Value: &missing}})
-	if validation, ok := errors.AsType[*apperrors.ValidationError](err); !ok || validation.Errors[0].Code != apperrors.CodeNotFound {
-		t.Fatalf("Update() with an unknown voice error = %v, want voice_id not_found", err)
+	_, updateErr := service.Update(t.Context(), user.ID, &UpdateUserRequest{VoiceID: utils.Optional[int64]{Set: true, Value: &missing}})
+	for op, err := range map[string]error{"Create": createErr, "Update": updateErr} {
+		if validation, ok := errors.AsType[*apperrors.ValidationError](err); !ok || validation.Errors[0].Code != apperrors.CodeNotFound {
+			t.Fatalf("%s() with an unknown voice error = %v, want voice_id not_found", op, err)
+		}
 	}
 
 	updated, err := service.Update(t.Context(), user.ID, &UpdateUserRequest{VoiceID: utils.Optional[int64]{Set: true}})
@@ -59,8 +54,12 @@ func TestUserService_VoiceLink(t *testing.T) {
 		t.Fatalf("voice_id after clearing = %d, want null", *updated.VoiceID)
 	}
 
-	if _, err := service.Update(t.Context(), user.ID, &UpdateUserRequest{VoiceID: utils.Optional[int64]{Set: true, Value: &voice.ID}}); err != nil {
+	updated, err = service.Update(t.Context(), user.ID, &UpdateUserRequest{VoiceID: utils.Optional[int64]{Set: true, Value: &voice.ID}})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if updated.VoiceID == nil || *updated.VoiceID != voice.ID {
+		t.Fatalf("updated user voice_id = %v, want %d", updated.VoiceID, voice.ID)
 	}
 	// Deleting the voice unlinks the user rather than being refused.
 	if err := db.Delete(&models.Voice{}, voice.ID).Error; err != nil {

@@ -22,7 +22,6 @@ import (
 // first two stories, on a station that keeps each bulletin to one voice.
 type oneVoiceFixture struct {
 	*formatFixture
-	stories    []models.Story
 	own        int64
 	reader     models.Voice
 	readerLink models.StationVoice
@@ -33,9 +32,6 @@ func newOneVoiceFixture(t *testing.T) *oneVoiceFixture {
 	t.Helper()
 	f := &oneVoiceFixture{formatFixture: newFormatFixture(t, 3)}
 	f.setStoryBlocks(t, 2)
-	if err := f.db.Where("title LIKE ?", t.Name()+" %").Order("id").Find(&f.stories).Error; err != nil || len(f.stories) != 3 {
-		t.Fatalf("stories = %d, %v", len(f.stories), err)
-	}
 	f.own = *f.stories[0].VoiceID
 	f.reader = createNamedVoice(t, f.db, t.Name()+"/reader")
 	f.readerLink = models.StationVoice{StationID: f.stationID, VoiceID: f.reader.ID}
