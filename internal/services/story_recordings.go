@@ -18,7 +18,7 @@ import (
 // ListRecordings returns every voice's recording of a story: the story audio
 // first, then those of other voices by voice ID.
 func (s *StoryService) ListRecordings(ctx context.Context, storyID int64) ([]models.Recording, error) {
-	if _, err := s.GetByID(ctx, storyID); err != nil {
+	if err := requireExists(ctx, s.storyRepo.Exists, "Story", storyID); err != nil {
 		return nil, err
 	}
 	recordings, err := s.storyRepo.Recordings(ctx, storyID)
