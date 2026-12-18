@@ -5,6 +5,7 @@ package services
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,7 @@ import (
 
 // oneVoiceFixture is a format fixture of three stories by the own voice and
 // two story blocks, with a second linked voice, the reader, that recorded the
-// first two stories, on a station that keeps each bulletin to one voice.
+// first two stories. The reader takes two seconds per story, the own voice one.
 type oneVoiceFixture struct {
 	*formatFixture
 	own        int64
@@ -45,11 +46,11 @@ func newOneVoiceFixture(t *testing.T) *oneVoiceFixture {
 	for _, story := range f.stories[:2] {
 		file := fmt.Sprintf("reader_%d.wav", story.ID)
 		//nolint:gosec // Test fixture audio from the ffmpeg on PATH.
-		if out, err := exec.CommandContext(t.Context(), f.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=500:duration=1",
+		if out, err := exec.CommandContext(t.Context(), f.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=500:duration=2",
 			"-ar", "48000", "-ac", "1", "-y", filepath.Join(f.cfg.Audio.ProcessedPath, file)).CombinedOutput(); err != nil {
 			t.Fatalf("render recording: %v: %s", err, out)
 		}
-		if err := f.db.Create(&models.StoryRecording{StoryID: story.ID, VoiceID: f.reader.ID, AudioFile: file, DurationSeconds: 1}).Error; err != nil {
+		if err := f.db.Create(&models.StoryRecording{StoryID: story.ID, VoiceID: f.reader.ID, AudioFile: file, DurationSeconds: 2}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -70,11 +71,14 @@ func (f *oneVoiceFixture) roster(t *testing.T, voiceID int64) {
 }
 
 // played generates a bulletin and returns its stories by ID.
-func (f *oneVoiceFixture) played(t *testing.T) []int64 {
+func (f *oneVoiceFixture) played(t *testing.T, wantSeconds float64) []int64 {
 	t.Helper()
 	bulletin, err := f.service.Create(t.Context(), f.stationID)
 	if err != nil {
 		t.Fatalf("Create() = %v", err)
+	}
+	if math.Abs(bulletin.DurationSeconds-wantSeconds) > 0.01 {
+		t.Fatalf("duration = %.3f s, want %.3f s", bulletin.DurationSeconds, wantSeconds)
 	}
 	var ids []int64
 	if err := f.db.Model(&models.BulletinStory{}).Where("bulletin_id = ?", bulletin.ID).Order("story_id").Pluck("story_id", &ids).Error; err != nil {
@@ -89,7 +93,7 @@ func (f *oneVoiceFixture) played(t *testing.T) []int64 {
 func TestBulletinService_OneVoice(t *testing.T) {
 	f := newOneVoiceFixture(t)
 	f.roster(t, f.reader.ID)
-	if got, want := f.played(t), []int64{f.stories[0].ID, f.stories[1].ID}; !slices.Equal(got, want) {
+	if got, want := f.played(t, 4), []int64{f.stories[0].ID, f.stories[1].ID}; !slices.Equal(got, want) {
 		t.Fatalf("rostered reader played %v, want its recordings %v", got, want)
 	}
 	if slices.Contains(f.alertKeys(), f.voiceKey) || !slices.Contains(f.alerts.resolved, f.voiceKey) {
@@ -100,7 +104,7 @@ func TestBulletinService_OneVoice(t *testing.T) {
 	if err := f.db.Where("story_id = ? AND voice_id = ?", f.stories[1].ID, f.reader.ID).Delete(&models.StoryRecording{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got := f.played(t); len(got) != 2 {
+	if got := f.played(t, 2); len(got) != 2 {
 		t.Fatalf("fallback played %v, want two stories of the own voice", got)
 	}
 	if keys := f.alertKeys(); keys[len(keys)-1] != f.voiceKey {
@@ -109,7 +113,7 @@ func TestBulletinService_OneVoice(t *testing.T) {
 
 	f.roster(t, f.own)
 	f.alerts.resolved = nil
-	f.played(t)
+	f.played(t, 2)
 	if !slices.Contains(f.alerts.resolved, f.voiceKey) {
 		t.Fatalf("resolved = %v, want %s once the rostered voice reads", f.alerts.resolved, f.voiceKey)
 	}
@@ -132,7 +136,7 @@ func TestBulletinService_OneVoiceLeavesOutUnrecordedBreaking(t *testing.T) {
 
 	setBreaking(recorded, true)
 	setBreaking(unrecorded, true)
-	if got := f.played(t); slices.Contains(got, unrecorded) || !slices.Contains(got, recorded) {
+	if got := f.played(t, 4); slices.Contains(got, unrecorded) || !slices.Contains(got, recorded) {
 		t.Fatalf("played %v, want breaking story %d and not %d", got, recorded, unrecorded)
 	}
 	if i := slices.Index(f.alertKeys(), key); i < 0 || !strings.Contains(f.alerts.events[i].Details, fmt.Sprintf("[%d]", unrecorded)) {
@@ -142,7 +146,7 @@ func TestBulletinService_OneVoiceLeavesOutUnrecordedBreaking(t *testing.T) {
 	// The recorded breaking story stays breaking; it does not keep the alert.
 	setBreaking(unrecorded, false)
 	f.alerts.resolved = nil
-	f.played(t)
+	f.played(t, 4)
 	if !slices.Contains(f.alerts.resolved, key) {
 		t.Fatalf("resolved = %v, want %s once no breaking story is left out", f.alerts.resolved, key)
 	}
