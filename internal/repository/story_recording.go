@@ -34,37 +34,21 @@ const storyTakes = `(SELECT id AS story_id, voice_id, audio_file, duration_secon
 // transaction the story stays locked until that transaction commits, so the
 // caller can publish the file before commit.
 func (r *StoryRepository) SaveRecording(ctx context.Context, id, voiceID int64, audioFile string, duration float64, actorUserID *int64) error {
-	return r.changeRecording(ctx, id, voiceID, actorUserID, func(story *storyAuditRow, _ *models.StoryRecording) (*models.StoryRecording, error) {
-		if !story.hasAudio() || story.VoiceID == nil || *story.VoiceID == voiceID {
-			return nil, ErrStoryVoiceRecording
-		}
-		return &models.StoryRecording{StoryID: id, VoiceID: voiceID, AudioFile: audioFile, DurationSeconds: duration}, nil
-	})
+	after := &models.StoryRecording{StoryID: id, VoiceID: voiceID, AudioFile: audioFile, DurationSeconds: duration}
+	return r.changeRecording(ctx, id, voiceID, actorUserID, after)
 }
 
 // DeleteRecording removes voiceID's recording of story id with its audit
 // event. It returns ErrStoryVoiceRecording for the story audio and
 // ErrNoRecording when there is no such recording.
 func (r *StoryRepository) DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) error {
-	return r.changeRecording(ctx, id, voiceID, actorUserID, func(story *storyAuditRow, before *models.StoryRecording) (*models.StoryRecording, error) {
-		switch {
-		case story.hasAudio() && story.VoiceID != nil && *story.VoiceID == voiceID:
-			return nil, ErrStoryVoiceRecording
-		case before == nil:
-			return nil, ErrNoRecording
-		}
-		return nil, nil
-	})
+	return r.changeRecording(ctx, id, voiceID, actorUserID, nil)
 }
 
-// changeRecording replaces voiceID's recording of a live story id, nil when
-// there is none, with what change returns, nil to delete it, and records the
-// change as an audio event of the story. The story stays locked until the
-// surrounding transaction ends, so recording and story audio writes run one
-// after another.
-func (r *StoryRepository) changeRecording(ctx context.Context, id, voiceID int64, actorUserID *int64,
-	change func(story *storyAuditRow, before *models.StoryRecording) (*models.StoryRecording, error),
-) error {
+// changeRecording saves after, or deletes the recording if after is nil,
+// and records the change as an audio event. The story stays locked until
+// the surrounding transaction ends, serializing writes with story audio.
+func (r *StoryRepository) changeRecording(ctx context.Context, id, voiceID int64, actorUserID *int64, after *models.StoryRecording) error {
 	return r.inTx(ctx, func(ctx context.Context) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		story, err := readStoryAuditRow(db.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}), id)
@@ -74,6 +58,16 @@ func (r *StoryRepository) changeRecording(ctx context.Context, id, voiceID int64
 		if story.DeletedAt != nil {
 			return &StoryDeletedError{ID: id, DeletedAt: *story.DeletedAt}
 		}
+		// The story audio is the recording of the story's voice, and a take
+		// of a story without voiced audio becomes the story audio.
+		if story.hasAudio() && story.VoiceID != nil {
+			if *story.VoiceID == voiceID {
+				return ErrStoryVoiceRecording
+			}
+		} else if after != nil {
+			return ErrStoryVoiceRecording
+		}
+
 		var found []models.StoryRecording
 		if err := db.Where("story_id = ? AND voice_id = ?", id, voiceID).Find(&found).Error; err != nil {
 			return ParseDBError(err)
@@ -82,14 +76,13 @@ func (r *StoryRepository) changeRecording(ctx context.Context, id, voiceID int64
 		if len(found) > 0 {
 			before = &found[0]
 		}
-		after, err := change(story, before)
 		switch {
-		case err != nil:
-			return err
 		case after != nil:
 			err = db.Clauses(clause.OnConflict{UpdateAll: true}).Create(after).Error
 		case before != nil:
 			err = db.Delete(before).Error
+		default:
+			return ErrNoRecording
 		}
 		if err != nil {
 			return ParseDBError(err)

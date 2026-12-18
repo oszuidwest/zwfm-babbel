@@ -104,10 +104,8 @@ func (r *StationRepository) Statuses(ctx context.Context, date time.Time) ([]Sta
 		Select("sv.station_id, COUNT(*) AS n").
 		Joins("JOIN station_voices sv ON sv.voice_id = stories.voice_id").
 		Group("sv.station_id")
-	perVoice := bulletinEligible(r.db.Model(&models.Story{}), date).
+	perVoice := voiceRecordings(r.db, date).
 		Select("sv.station_id, COUNT(*) AS n").
-		Joins("JOIN " + storyTakes + " ON takes.story_id = stories.id").
-		Joins("JOIN station_voices sv ON sv.voice_id = takes.voice_id").
 		Group("sv.station_id, sv.voice_id")
 	latest := r.db.Model(&models.Bulletin{}).
 		Select("station_id, MAX(created_at) AS at").

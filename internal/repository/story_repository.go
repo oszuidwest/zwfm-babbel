@@ -394,7 +394,8 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 // voice: it selects the eligible stories voiceID recorded, with the same
 // priorities, and plays voiceID's recording of each with its station-voice.
 func (r *StoryRepository) GetStoriesForVoice(ctx context.Context, stationID, voiceID int64, date time.Time, limit int) ([]BulletinStoryData, error) {
-	db := voiceRecordings(bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date), stationID).
+	db := voiceRecordings(r.db.WithContext(ctx), date).
+		Where("sv.station_id = ?", stationID).
 		Where("takes.voice_id = ?", voiceID)
 	return selectForBulletin(db, "takes.voice_id, takes.audio_file", stationID, date, limit)
 }
@@ -406,7 +407,8 @@ func (r *StoryRepository) RecordingCounts(ctx context.Context, stationID int64, 
 		VoiceID int64
 		N       int
 	}
-	err := voiceRecordings(bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date), stationID).
+	err := voiceRecordings(r.db.WithContext(ctx), date).
+		Where("sv.station_id = ?", stationID).
 		Select("sv.voice_id, COUNT(*) AS n").Group("sv.voice_id").Scan(&rows).Error
 	if err != nil {
 		return nil, ParseDBError(err)
@@ -422,18 +424,20 @@ func (r *StoryRepository) RecordingCounts(ctx context.Context, stationID int64, 
 // date could play in a voice linked to the station, but not in voiceID.
 func (r *StoryRepository) BreakingNotRecordedBy(ctx context.Context, stationID, voiceID int64, date time.Time) ([]int64, error) {
 	var ids []int64
-	err := voiceRecordings(bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date), stationID).
-		Where("stories.is_breaking = ?", true).Group("stories.id").Having("SUM(takes.voice_id = ?) = 0", voiceID).
+	err := voiceRecordings(r.db.WithContext(ctx), date).
+		Where("sv.station_id = ? AND stories.is_breaking = ?", stationID, true).Group("stories.id").Having("SUM(takes.voice_id = ?) = 0", voiceID).
 		Order("stories.id").Pluck("stories.id", &ids).Error
 	return ids, ParseDBError(err)
 }
 
-// voiceRecordings joins db, a query on eligible stories, to their takes by
-// voices linked to the station (sv). A story with takes always has story
-// audio, so eligibility does not miss one.
-func voiceRecordings(db *gorm.DB, stationID int64) *gorm.DB {
-	return db.Joins("JOIN "+storyTakes+" ON takes.story_id = stories.id").
-		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = takes.voice_id", stationID)
+// voiceRecordings selects the stories a bulletin on date may play, once per
+// take by a voice linked to a station (sv); callers narrow sv to their
+// station. A story with takes always has story audio, so eligibility does
+// not miss one.
+func voiceRecordings(db *gorm.DB, date time.Time) *gorm.DB {
+	return bulletinEligible(db.Model(&models.Story{}), date).
+		Joins("JOIN " + storyTakes + " ON takes.story_id = stories.id").
+		Joins("JOIN station_voices sv ON sv.voice_id = takes.voice_id")
 }
 
 // selectForBulletin selects up to limit stories of db by bulletin priority,

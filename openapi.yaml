@@ -2589,7 +2589,8 @@ paths:
       description: |
         Update user information. All fields are optional - only provided fields will be updated.
         Can also suspend/restore users by setting the suspended field to true/false.
-        An empty body or a body with only null values fails with 422
+        An empty object or one with only null values fails unless it includes
+        `voice_id`. Setting `voice_id` to null unlinks the voice. Empty updates return 422
         (`request`, `empty_update`). A present empty string is validated like
         any other value: `full_name: ""` fails as `blank`, `role: ""` as
         `invalid_choice` and `password: ""` as `too_short`.
@@ -5471,12 +5472,11 @@ components:
       description: |
         All fields are optional - only provided fields will be updated. Null is
         treated as omit, except for `voice_id`. At least one non-null field
-        or a `voice_id` must be provided; an object containing only null
-        values is rejected.
+        or a `voice_id` must be provided. A null `voice_id` unlinks the voice.
       minProperties: 1
       not:
         # Keep this list aligned with the updatable properties below.
-        description: Rejects objects whose provided updatable fields are all null.
+        description: Rejects updates with no voice_id and no non-null field.
         properties:
           username:
             type: 'null'
@@ -5492,15 +5492,8 @@ components:
             type: 'null'
           suspended:
             type: 'null'
-          voice_id:
-            description: Any value; voice_id, null included, is an update of its own.
-        # voice_id: null unlinks the voice, so a body that sends voice_id is
-        # never an only-null body.
-        not:
-          properties:
-            voice_id: {}
-          required:
-            - voice_id
+          # Any voice_id, including null, makes this an update.
+          voice_id: false
       properties:
         username:
           type: [string, 'null']
