@@ -3575,8 +3575,9 @@ components:
         write runs only while the story still has that revision; otherwise
         it fails with 412 (`story.modified`) and changes nothing. A list of
         tags matches any of them. A weak tag (`W/"7"`) never matches. `*`, like
-        no header, sets no condition. A value that is not `*` or a list of
-        entity tags fails with 422 (`If-Match`, `invalid_format`).
+        no header, sets no condition. A value that is not `*` or a
+        comma-separated list of quoted tags, an empty one included, fails
+        with 422 (`If-Match`, `invalid_format`).
       example: '"7"'
     id:
       name: id
@@ -4784,10 +4785,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: |
-            Rises with every recorded change to the story, including new
-            audio. The story's `ETag` is this number in double quotes; send
-            it in `If-Match` to write only while the story is unchanged.
+          description: Rises with every recorded change. The story's `ETag` is this number in double quotes.
 
     StoryCreate:
       type: object

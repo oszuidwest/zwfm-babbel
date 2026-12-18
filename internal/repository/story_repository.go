@@ -16,8 +16,8 @@ import (
 // Nil pointer fields are not updated.
 type StoryUpdate struct {
 	ActorUserID *int64 `gorm:"-"`
-	// IfMatch, if not nil, lists the revisions the story must have.
-	IfMatch []int64 `gorm:"-"`
+	// IfMatch, if not nil, lists the entity tags of which the story must have one.
+	IfMatch []string `gorm:"-"`
 
 	Title      *string            `gorm:"column:title"`
 	Text       *string            `gorm:"column:text"`
@@ -158,8 +158,7 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 }
 
 // SoftDelete marks a story as deleted without removing it from the database.
-// A non-nil ifMatch lists the revisions the story must have.
-func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []int64) error {
+func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error {
 	return r.withAudit(ctx, id, models.AuditActionDelete, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {
 		if before.DeletedAt != nil {
 			return nil
@@ -169,9 +168,8 @@ func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID 
 }
 
 // Restore clears the deleted_at timestamp. With deleteEventID, a deleted story
-// is restored only when that delete audit event is its current deletion. A
-// non-nil ifMatch lists the revisions the story must have.
-func (r *StoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []int64) error {
+// is restored only when that delete audit event is its current deletion.
+func (r *StoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error {
 	return r.withAudit(ctx, id, models.AuditActionRestore, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {
 		db := DBFromContext(ctx, r.db)
 		if deleteEventID != nil && before.DeletedAt != nil {

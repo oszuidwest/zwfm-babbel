@@ -369,15 +369,6 @@ func assertStoryDeleted(t *testing.T, db *gorm.DB, id int64, want bool) {
 	}
 }
 
-func storyRevision(t *testing.T, db *gorm.DB, id int64) int64 {
-	t.Helper()
-	var revision int64
-	if err := db.Table("stories").Where("id = ?", id).Pluck("revision", &revision).Error; err != nil {
-		t.Fatal(err)
-	}
-	return revision
-}
-
 // Each write with If-Match runs only on a revision it lists, and moves the story to the next one.
 func TestStoryRepositoryIntegration_IfMatchRefusesAnotherRevision(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
@@ -385,27 +376,27 @@ func TestStoryRepositoryIntegration_IfMatchRefusesAnotherRevision(t *testing.T) 
 	id := createIntegrationStory(t, db)
 	first, second := "First", "Second"
 
-	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &first, IfMatch: []int64{1}}); err != nil {
+	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &first, IfMatch: []string{`"1"`}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &second, IfMatch: []int64{1}}); !errors.Is(err, ErrModified) {
+	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &second, IfMatch: []string{`"1"`}}); !errors.Is(err, ErrModified) {
 		t.Fatalf("Update with revision 1 = %v, want ErrModified", err)
 	}
-	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &second, IfMatch: []int64{}}); !errors.Is(err, ErrModified) {
-		t.Fatalf("Update with no revision = %v, want ErrModified", err)
+	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &second, IfMatch: []string{`W/"2"`}}); !errors.Is(err, ErrModified) {
+		t.Fatalf("Update with a weak tag = %v, want ErrModified", err)
 	}
-	if err := repo.SoftDelete(t.Context(), id, nil, []int64{1}); !errors.Is(err, ErrModified) {
+	if err := repo.SoftDelete(t.Context(), id, nil, []string{`"1"`}); !errors.Is(err, ErrModified) {
 		t.Fatalf("SoftDelete with revision 1 = %v, want ErrModified", err)
 	}
 	assertStoryDeleted(t, db, id, false)
-	if err := repo.SoftDelete(t.Context(), id, nil, []int64{1, 2}); err != nil {
+	if err := repo.SoftDelete(t.Context(), id, nil, []string{`"1"`, `"2"`}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Restore(t.Context(), id, nil, nil, []int64{2}); !errors.Is(err, ErrModified) {
+	if err := repo.Restore(t.Context(), id, nil, nil, []string{`"2"`}); !errors.Is(err, ErrModified) {
 		t.Fatalf("Restore with revision 2 = %v, want ErrModified", err)
 	}
 	assertStoryDeleted(t, db, id, true)
-	if err := repo.Restore(t.Context(), id, nil, nil, []int64{3}); err != nil {
+	if err := repo.Restore(t.Context(), id, nil, nil, []string{`"3"`}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -430,7 +421,7 @@ func TestStoryRepositoryIntegration_IfMatchWaitsForRowLock(t *testing.T) {
 	update := make(chan error, 1)
 	go func() {
 		update <- NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
-			err := repo.Update(ctx, id, &StoryUpdate{Title: &first, IfMatch: []int64{1}})
+			err := repo.Update(ctx, id, &StoryUpdate{Title: &first, IfMatch: []string{`"1"`}})
 			close(locked)
 			time.Sleep(200 * time.Millisecond) // Commit after the other write reached the lock.
 			return err
@@ -438,7 +429,7 @@ func TestStoryRepositoryIntegration_IfMatchWaitsForRowLock(t *testing.T) {
 	}()
 	<-locked
 
-	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &second, IfMatch: []int64{1}}); !errors.Is(err, ErrModified) {
+	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &second, IfMatch: []string{`"1"`}}); !errors.Is(err, ErrModified) {
 		t.Fatalf("Update = %v, want ErrModified", err)
 	}
 	if err := <-update; err != nil {
@@ -460,41 +451,28 @@ func TestStoryRepositoryIntegration_RevisionCountsRecordedChanges(t *testing.T) 
 	repo := NewStoryRepository(db)
 	yesterday := models.Date(time.Now().AddDate(0, 0, -1))
 	id := createIntegrationStory(t, db)
-	active := string(models.StoryStatusActive)
-	if err := repo.Update(t.Context(), id, &StoryUpdate{Status: &active, StartDate: &yesterday, EndDate: &yesterday}); err != nil {
-		t.Fatal(err)
+	checkRevision := func(want int64, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := repo.GetByID(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Revision != want {
+			t.Fatalf("revision = %d, want %d", saved.Revision, want)
+		}
 	}
-	want := int64(2)
 
-	steps := []struct {
-		name   string
-		write  func() error
-		raises bool
-	}{
-		{"unchanged title", func() error {
-			title := "Integration story"
-			return repo.Update(t.Context(), id, &StoryUpdate{Title: &title})
-		}, false},
-		{"audio", func() error {
-			return repo.UpdateAudio(t.Context(), id, StoryAudioUpdate{Action: models.AuditActionAudio, AudioFile: "story.wav", DurationSeconds: 2})
-		}, true},
-		{"same audio again", func() error {
-			return repo.UpdateAudio(t.Context(), id, StoryAudioUpdate{Action: models.AuditActionAudio, AudioFile: "story.wav", DurationSeconds: 2})
-		}, true},
-		{"expiry", func() error {
-			_, err := repo.ExpireStoriesPastEndDate(t.Context())
-			return err
-		}, true},
-	}
-	for _, step := range steps {
-		if err := step.write(); err != nil {
-			t.Fatalf("%s: %v", step.name, err)
-		}
-		if step.raises {
-			want++
-		}
-		if got := storyRevision(t, db, id); got != want {
-			t.Fatalf("after %s: revision = %d, want %d", step.name, got, want)
-		}
-	}
+	active := string(models.StoryStatusActive)
+	checkRevision(2, repo.Update(t.Context(), id, &StoryUpdate{Status: &active, StartDate: &yesterday, EndDate: &yesterday}))
+	checkRevision(2, repo.Update(t.Context(), id, &StoryUpdate{Status: &active}))
+	audio := StoryAudioUpdate{Action: models.AuditActionAudio, AudioFile: "story.wav", DurationSeconds: 2}
+	checkRevision(3, repo.UpdateAudio(t.Context(), id, audio))
+	checkRevision(4, repo.UpdateAudio(t.Context(), id, audio))
+	audio.Action = models.AuditActionTTS
+	checkRevision(5, repo.UpdateAudio(t.Context(), id, audio))
+	_, err := repo.ExpireStoriesPastEndDate(t.Context())
+	checkRevision(6, err)
 }

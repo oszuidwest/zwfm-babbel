@@ -15,9 +15,10 @@ import (
 // the before/after difference as one story audit event, which raises the
 // story's revision. Writes that change nothing are not recorded, except audio
 // and TTS writes. Both reads are locking reads, so a transaction with an older
-// snapshot compares current values too. A non-nil ifMatch lists the revisions
-// the story must have for write to run; otherwise it returns ErrModified.
-func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, ifMatch []int64, write func(context.Context, *storyAuditRow) error) error {
+// snapshot compares current values too. A non-nil ifMatch lists the entity
+// tags of which the story must have one for write to run; otherwise it
+// returns ErrModified.
+func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, ifMatch []string, write func(context.Context, *storyAuditRow) error) error {
 	return r.inTx(ctx, func(ctx context.Context) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		locking := clause.Locking{Strength: clause.LockingStrengthUpdate}
@@ -25,7 +26,7 @@ func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models
 		if err != nil {
 			return err
 		}
-		if ifMatch != nil && !slices.Contains(ifMatch, before.Revision) {
+		if ifMatch != nil && !slices.Contains(ifMatch, models.StoryETag(before.Revision)) {
 			return ErrModified
 		}
 		if err := write(ctx, before); err != nil {
