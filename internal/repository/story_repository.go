@@ -418,6 +418,16 @@ func (r *StoryRepository) RecordingCounts(ctx context.Context, stationID int64, 
 	return counts, nil
 }
 
+// BreakingNotRecordedBy returns the IDs of the breaking stories a bulletin on
+// date could play in a voice linked to the station, but not in voiceID.
+func (r *StoryRepository) BreakingNotRecordedBy(ctx context.Context, stationID, voiceID int64, date time.Time) ([]int64, error) {
+	var ids []int64
+	err := voiceRecordings(bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date), stationID).
+		Where("stories.is_breaking = ?", true).Group("stories.id").Having("SUM(takes.voice_id = ?) = 0", voiceID).
+		Order("stories.id").Pluck("stories.id", &ids).Error
+	return ids, ParseDBError(err)
+}
+
 // voiceRecordings joins db, a query on eligible stories, to their takes by
 // voices linked to the station (sv). A story with takes always has story
 // audio, so eligibility does not miss one.

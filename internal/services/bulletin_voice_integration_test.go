@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,6 +116,37 @@ func TestBulletinService_OneVoice(t *testing.T) {
 	f.played(t)
 	if !slices.Contains(f.alerts.resolved, f.voiceKey) {
 		t.Fatalf("resolved = %v, want %s once the rostered voice reads", f.alerts.resolved, f.voiceKey)
+	}
+}
+
+// A breaking story the reading voice did not record stays out of the
+// bulletin and raises the station's breaking alert, which a bulletin that
+// leaves out none resolves.
+func TestBulletinService_OneVoiceLeavesOutUnrecordedBreaking(t *testing.T) {
+	f := newOneVoiceFixture(t)
+	f.roster(t, f.reader.ID)
+	unrecorded := f.stories[2].ID
+	setBreaking := func(breaking bool) {
+		t.Helper()
+		if err := f.db.Model(&models.Story{}).Where("id = ?", unrecorded).Update("is_breaking", breaking).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := fmt.Sprintf("bulletin_breaking:%d", f.stationID)
+
+	setBreaking(true)
+	if got := f.played(t); slices.Contains(got, unrecorded) {
+		t.Fatalf("played %v, want breaking story %d left out", got, unrecorded)
+	}
+	if i := slices.Index(f.alertKeys(), key); i < 0 || !strings.Contains(f.alerts.events[i].Details, fmt.Sprint(unrecorded)) {
+		t.Fatalf("alerts = %+v, want %s naming story %d", f.alerts.events, key, unrecorded)
+	}
+
+	setBreaking(false)
+	f.alerts.resolved = nil
+	f.played(t)
+	if !slices.Contains(f.alerts.resolved, key) {
+		t.Fatalf("resolved = %v, want %s once no breaking story is left out", f.alerts.resolved, key)
 	}
 }
 

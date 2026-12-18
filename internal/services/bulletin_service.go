@@ -380,10 +380,20 @@ func voiceAlertKey(stationID int64) string {
 	return fmt.Sprintf("bulletin_voice:%d", stationID)
 }
 
+// breakingAlertKey is the alert of a station that keeps each bulletin to one
+// voice, whose bulletin leaves out breaking stories the reading voice did not
+// record. A bulletin that leaves out none resolves it: the voice recorded
+// them, they stopped being breaking or scheduled, or the station mixes
+// voices again.
+func breakingAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin_breaking:%d", stationID)
+}
+
 // ForgetStation resolves the alerts of a deleted station, which no later
 // bulletin can resolve.
 func (s *BulletinService) ForgetStation(ctx context.Context, stationID int64) {
-	for _, key := range []string{bulletinAlertKey(stationID), formatAlertKey(stationID), shortageAlertKey(stationID), voiceAlertKey(stationID)} {
+	for _, key := range []string{bulletinAlertKey(stationID), formatAlertKey(stationID), shortageAlertKey(stationID), voiceAlertKey(stationID),
+		breakingAlertKey(stationID)} {
 		s.alerts.Resolve(ctx, key, fmt.Sprintf("Station %d deleted", stationID), "")
 	}
 }
@@ -465,27 +475,22 @@ func (s *BulletinService) selectStories(
 ) ([]repository.BulletinStoryData, error) {
 	stationID, now := station.ID, time.Now()
 	var stories []repository.BulletinStoryData
-	var overruled string
+	var notes voiceNotes
 	var err error
 	if station.MixesVoices() {
 		stories, err = s.storyRepo.GetStoriesForBulletin(ctx, stationID, now, limit)
 	} else {
-		stories, overruled, err = s.selectOneVoice(ctx, stationID, now, limit)
+		stories, notes, err = s.selectOneVoice(ctx, stationID, now, limit)
 	}
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 	}
-	if overruled != "" {
-		logger.Warn("Rostered voice recorded too few stories; another voice reads the bulletin", "station_id", stationID, "details", overruled)
-		s.alerts.Alert(ctx, notify.Event{
-			Key:     voiceAlertKey(stationID),
-			Summary: fmt.Sprintf("Station %d bulletin not read by its rostered voice", stationID),
-			Details: overruled,
-		})
-	} else {
-		s.alerts.Resolve(ctx, voiceAlertKey(stationID), fmt.Sprintf("Station %d bulletin read by its rostered voice again", stationID),
-			"The rostered voice reads, the roster names no voice for the day, or the station mixes voices.")
-	}
+	s.raiseOrResolve(ctx, voiceAlertKey(stationID), notes.overruled,
+		fmt.Sprintf("Station %d bulletin not read by its rostered voice", stationID),
+		fmt.Sprintf("Station %d bulletin read by its rostered voice again", stationID))
+	s.raiseOrResolve(ctx, breakingAlertKey(stationID), notes.skipped,
+		fmt.Sprintf("Station %d bulletin leaves out breaking stories its voice did not record", stationID),
+		fmt.Sprintf("Station %d bulletin leaves out no breaking story", stationID))
 
 	stories, err = s.filterStoriesWithMissingAudio(stories, stationID, dir)
 	if err != nil {
@@ -516,28 +521,54 @@ func (s *BulletinService) selectStories(
 	return stories, nil
 }
 
+// voiceNotes explain, for the station's alerts, how a one-voice bulletin
+// differs from what the roster and the breaking stories ask; empty when it
+// does not.
+type voiceNotes struct {
+	overruled string // the rostered voice does not read
+	skipped   string // breaking stories the reading voice did not record
+}
+
 // selectOneVoice selects the stories of a bulletin read by the voice
-// pickReader picks. When that is not the rostered voice, it also returns why,
-// for the station's voice alert.
+// pickReader picks, with notes for the station's alerts.
 func (s *BulletinService) selectOneVoice(
 	ctx context.Context, stationID int64, now time.Time, limit int,
-) ([]repository.BulletinStoryData, string, error) {
+) ([]repository.BulletinStoryData, voiceNotes, error) {
+	var notes voiceNotes
 	counts, err := s.storyRepo.RecordingCounts(ctx, stationID, now)
 	if err != nil {
-		return nil, "", err
+		return nil, notes, err
 	}
 	roster, err := s.stationRepo.Roster(ctx, stationID)
 	if err != nil {
-		return nil, "", err
+		return nil, notes, err
 	}
 	reader, rostered := pickReader(counts, roster, now.Weekday(), limit)
-	var overruled string
 	if rostered != 0 && reader != rostered {
-		overruled = fmt.Sprintf("Voice %d reads today's bulletins of station %d according to the roster, but recorded %d of the scheduled stories for %d story blocks. Voice %d, with %d, reads the bulletin instead. Record the stories with the rostered voice to put it on air.",
+		notes.overruled = fmt.Sprintf("Voice %d reads today's bulletins of station %d according to the roster, but recorded %d of the scheduled stories for %d story blocks. Voice %d, with %d, reads the bulletin instead. Record the stories with the rostered voice to put it on air.",
 			rostered, stationID, counts[rostered], limit, reader, counts[reader])
 	}
+	skipped, err := s.storyRepo.BreakingNotRecordedBy(ctx, stationID, reader, now)
+	if err != nil {
+		return nil, notes, err
+	}
+	if len(skipped) > 0 {
+		notes.skipped = fmt.Sprintf("Voice %d reads the bulletins of station %d but did not record breaking stories %v, so the bulletin leaves them out. Record them with that voice to put them on air.",
+			reader, stationID, skipped)
+	}
 	stories, err := s.storyRepo.GetStoriesForVoice(ctx, stationID, reader, now, limit)
-	return stories, overruled, err
+	return stories, notes, err
+}
+
+// raiseOrResolve logs and raises the station alert key with details, or
+// resolves it when details is empty.
+func (s *BulletinService) raiseOrResolve(ctx context.Context, key, details, summary, recovered string) {
+	if details == "" {
+		s.alerts.Resolve(ctx, key, recovered, "")
+		return
+	}
+	logger.Warn(summary, "alert", key, "details", details)
+	s.alerts.Alert(ctx, notify.Event{Key: key, Summary: summary, Details: details})
 }
 
 // pickReader returns the voice that reads a bulletin on weekday, and the

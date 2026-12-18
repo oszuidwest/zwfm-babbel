@@ -4558,7 +4558,8 @@ components:
             voice, and otherwise the linked voice with the most recordings,
             which raises the `bulletin_voice:<id>` alert. The bulletin then
             plays only stories that voice recorded, with that voice's
-            station-voice assets.
+            station-voice assets. A breaking story the voice did not record
+            is left out and raises the `bulletin_breaking:<id>` alert.
         created_at:
           type: string
           format: date-time
