@@ -225,8 +225,6 @@ type StoryRecording struct {
 	VoiceID         int64 `gorm:"primaryKey"`
 	AudioFile       string
 	DurationSeconds float64
-
-	Voice *Voice `gorm:"foreignKey:VoiceID"`
 }
 
 // Recording is one voice's recording of a story as the API lists it.

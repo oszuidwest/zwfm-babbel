@@ -327,7 +327,7 @@ func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResu
 		}
 		today := time.Now().Format(time.DateOnly)
 		db = db.Where(needsRecordingCondition,
-			[]models.StoryStatus{models.StoryStatusDraft, models.StoryStatusActive}, today, today, voiceID, voiceID)
+			[]models.StoryStatus{models.StoryStatusDraft, models.StoryStatusActive}, today, today, voiceID)
 	}
 
 	return ApplyListQuery[models.Story](db, &filtered, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}})
@@ -344,8 +344,7 @@ const needsRecordingByField = "needs_recording_by"
 const needsRecordingCondition = `stories.deleted_at IS NULL
 	AND stories.status IN ?
 	AND stories.start_date <= ? AND stories.end_date >= ?
-	AND NOT (stories.voice_id <=> ? AND COALESCE(stories.audio_file, '') != '')
-	AND NOT EXISTS (SELECT 1 FROM story_recordings sr WHERE sr.story_id = stories.id AND sr.voice_id = ?)`
+	AND NOT EXISTS (SELECT 1 FROM ` + storyTakes + ` WHERE takes.story_id = stories.id AND takes.voice_id = ?)`
 
 // needsRecordingVoice returns the voice ID of a needs_recording_by filter.
 func needsRecordingVoice(filter FilterCondition) (int64, error) {
@@ -416,8 +415,8 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 // priorities, and plays voiceID's recording of each with its station-voice.
 func (r *StoryRepository) GetStoriesForVoice(ctx context.Context, stationID, voiceID int64, date time.Time, limit int) ([]BulletinStoryData, error) {
 	db := voiceRecordings(bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date), stationID).
-		Where("sv.voice_id = ?", voiceID)
-	return selectForBulletin(db, "sv.voice_id, COALESCE(sr.audio_file, stories.audio_file) AS audio_file", stationID, date, limit)
+		Where("takes.voice_id = ?", voiceID)
+	return selectForBulletin(db, "takes.voice_id, takes.audio_file", stationID, date, limit)
 }
 
 // RecordingCounts returns, per voice linked to the station, how many stories
@@ -439,14 +438,12 @@ func (r *StoryRepository) RecordingCounts(ctx context.Context, stationID int64, 
 	return counts, nil
 }
 
-// voiceRecordings joins db, a query on eligible stories, to every voice
-// linked to the station (sv) that recorded the story: as its story audio, or
-// in a recording of its own (sr). A story with recordings always has story
+// voiceRecordings joins db, a query on eligible stories, to their takes by
+// voices linked to the station (sv). A story with takes always has story
 // audio, so eligibility does not miss one.
 func voiceRecordings(db *gorm.DB, stationID int64) *gorm.DB {
-	return db.Joins("JOIN station_voices sv ON sv.station_id = ?", stationID).
-		Joins("LEFT JOIN story_recordings sr ON sr.story_id = stories.id AND sr.voice_id = sv.voice_id").
-		Where("(stories.voice_id = sv.voice_id OR sr.story_id IS NOT NULL)")
+	return db.Joins("JOIN "+storyTakes+" ON takes.story_id = stories.id").
+		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = takes.voice_id", stationID)
 }
 
 // selectForBulletin selects up to limit stories of db by bulletin priority,
