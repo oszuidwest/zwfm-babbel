@@ -271,6 +271,8 @@ func registerStationRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 	protected.DELETE("/stations/:id", perm(auth.ResourceStations, auth.ActionWrite), h.DeleteStation)
 	protected.GET("/stations/:id/format", perm(auth.ResourceStations, auth.ActionRead), h.GetStationFormat)
 	protected.PUT("/stations/:id/format", perm(auth.ResourceStations, auth.ActionWrite), h.SetStationFormat)
+	protected.GET("/stations/:id/voice-roster", perm(auth.ResourceStations, auth.ActionRead), h.GetStationRoster)
+	protected.PUT("/stations/:id/voice-roster", perm(auth.ResourceStations, auth.ActionWrite), h.SetStationRoster)
 }
 
 func registerVoiceRoutes(protected *gin.RouterGroup, deps *routerDeps) {

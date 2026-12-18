@@ -838,10 +838,12 @@ paths:
                     data:
                       - id: 1
                         name: "Radio Station 1"
+                        mix_voices: true
                         created_at: "2024-01-15T10:30:00Z"
                         updated_at: "2024-01-15T10:30:00Z"
                       - id: 2
                         name: "News FM"
+                        mix_voices: true
                         created_at: "2024-01-16T14:20:00Z"
                         updated_at: "2024-01-16T14:20:00Z"
                     total: 2
@@ -853,6 +855,7 @@ paths:
                     data:
                       - id: 1
                         name: "Radio Station 1"
+                        mix_voices: true
                         created_at: "2024-01-15T10:30:00Z"
                         updated_at: "2024-01-15T10:30:00Z"
                     total: 1
@@ -1050,6 +1053,79 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StationFormat'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/stations/{id}/voice-roster:
+    get:
+      operationId: getStationsIdVoiceRoster
+      summary: Get the station's voice roster
+      description: |
+        Returns which voice reads the station's bulletins per weekday. The
+        roster applies when the station's `mix_voices` is false.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: The roster
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationRoster'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      operationId: putStationsIdVoiceRoster
+      summary: Replace the station's voice roster
+      description: |
+        Replaces the roster whole and returns it as `GET` does. Every voice
+        must be linked to the station; while the roster names a voice, its
+        station-voice cannot be deleted.
+      tags:
+        - Stations
+      parameters:
+        - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StationRosterInput'
+            example:
+              weekdays:
+                - weekday: 1
+                  voice_id: 3
+                - weekday: 2
+                  voice_id: 4
+      responses:
+        '200':
+          description: The stored roster
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationRoster'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -3622,7 +3698,8 @@ paths:
       summary: Delete station-voice relationship
       description: |
         Deletes the station-voice and the asset slots named in `assets` in one
-        transaction. Any other asset refuses it with 409
+        transaction. Any other asset, or a weekday of the station's voice
+        roster that names the voice, refuses it with 409
         (`stationvoice.has_dependencies`) and nothing is deleted.
       tags:
         - Station-Voices
@@ -4458,6 +4535,7 @@ components:
       required:
         - id
         - name
+        - mix_voices
         - created_at
         - updated_at
       properties:
@@ -4471,6 +4549,18 @@ components:
           maxLength: 255
           description: Unique station name (must be unique across all stations)
           x-unique: true
+        mix_voices:
+          type: boolean
+          description: |
+            Whether a bulletin plays each story in its own voice. True, the
+            default, selects stories as before. False keeps every bulletin to
+            one voice: the voice of the weekday in the station's voice roster
+            (`GET /stations/{id}/voice-roster`) when it recorded enough
+            stories to fill the story blocks, or no fewer than any other
+            voice, and otherwise the linked voice with the most recordings,
+            which raises the `bulletin_voice:<id>` alert. The bulletin then
+            plays only stories that voice recorded, with that voice's
+            station-voice assets.
         created_at:
           type: string
           format: date-time
@@ -4491,6 +4581,74 @@ components:
           pattern: '[^\s\x85]'
           description: Unique station name (must be unique across all stations)
           x-unique: true
+        mix_voices:
+          type: boolean
+          default: true
+          description: |
+            See `Station.mix_voices`. Omitting the field creates a station
+            that mixes voices; on an update it keeps the stored value.
+
+    StationRoster:
+      type: object
+      additionalProperties: false
+      description: |
+        The voice that reads a station's bulletins per weekday when the
+        station's `mix_voices` is false.
+      required:
+        - weekdays
+      properties:
+        weekdays:
+          type: array
+          description: Weekday entries, ordered by weekday.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - weekday
+              - voice_id
+              - voice_name
+            properties:
+              weekday:
+                type: integer
+                minimum: 0
+                maximum: 6
+                description: 0 is Sunday, 6 is Saturday.
+              voice_id:
+                type: integer
+                format: int64
+              voice_name:
+                type: string
+
+    StationRosterInput:
+      type: object
+      additionalProperties: false
+      required:
+        - weekdays
+      properties:
+        weekdays:
+          type: array
+          maxItems: 7
+          description: |
+            The complete roster; it replaces the stored one. An empty list
+            clears it. A weekday given twice fails with 422 (`weekdays`,
+            `duplicate`), a voice that is not linked to the station with 422
+            (`weekdays`, `not_found`).
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - weekday
+              - voice_id
+            properties:
+              weekday:
+                type: integer
+                minimum: 0
+                maximum: 6
+                description: 0 is Sunday, 6 is Saturday.
+              voice_id:
+                type: integer
+                format: int64
+                minimum: 1
 
     Voice:
       type: object

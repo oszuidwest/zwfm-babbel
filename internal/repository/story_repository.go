@@ -406,10 +406,52 @@ func bulletinEligible(db *gorm.DB, date time.Time) *gorm.DB {
 //
 // Breaking stories count toward limit. The caller determines playback order.
 func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID int64, date time.Time, limit int) ([]BulletinStoryData, error) {
-	var stories []BulletinStoryData
+	db := bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date).
+		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = stories.voice_id", stationID)
+	return selectForBulletin(db, "stories.voice_id, stories.audio_file", stationID, date, limit)
+}
 
-	todayLocal := startOfDay(date)
+// GetStoriesForVoice is GetStoriesForBulletin for a bulletin read by one
+// voice: it selects the eligible stories voiceID recorded, with the same
+// priorities, and plays voiceID's recording of each with its station-voice.
+func (r *StoryRepository) GetStoriesForVoice(ctx context.Context, stationID, voiceID int64, date time.Time, limit int) ([]BulletinStoryData, error) {
+	db := voiceRecordings(bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date), stationID).
+		Where("sv.voice_id = ?", voiceID)
+	return selectForBulletin(db, "sv.voice_id, COALESCE(sr.audio_file, stories.audio_file) AS audio_file", stationID, date, limit)
+}
 
+// RecordingCounts returns, per voice linked to the station, how many stories
+// a bulletin on date can play in that voice. Voices without one are left out.
+func (r *StoryRepository) RecordingCounts(ctx context.Context, stationID int64, date time.Time) (map[int64]int, error) {
+	var rows []struct {
+		VoiceID int64
+		N       int
+	}
+	err := voiceRecordings(bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date), stationID).
+		Select("sv.voice_id, COUNT(*) AS n").Group("sv.voice_id").Scan(&rows).Error
+	if err != nil {
+		return nil, ParseDBError(err)
+	}
+	counts := make(map[int64]int, len(rows))
+	for _, row := range rows {
+		counts[row.VoiceID] = row.N
+	}
+	return counts, nil
+}
+
+// voiceRecordings joins db, a query on eligible stories, to every voice
+// linked to the station (sv) that recorded the story: as its story audio, or
+// in a recording of its own (sr). A story with recordings always has story
+// audio, so eligibility does not miss one.
+func voiceRecordings(db *gorm.DB, stationID int64) *gorm.DB {
+	return db.Joins("JOIN station_voices sv ON sv.station_id = ?", stationID).
+		Joins("LEFT JOIN story_recordings sr ON sr.story_id = stories.id AND sr.voice_id = sv.voice_id").
+		Where("(stories.voice_id = sv.voice_id OR sr.story_id IS NOT NULL)")
+}
+
+// selectForBulletin selects up to limit stories of db by bulletin priority,
+// with the recording columns, which name voice_id and audio_file.
+func selectForBulletin(db *gorm.DB, recording string, stationID int64, date time.Time, limit int) ([]BulletinStoryData, error) {
 	// NULL marks stories unused by this station since local midnight.
 	lastUsedSubquery := `(
 		SELECT MAX(b.created_at)
@@ -420,17 +462,14 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 		  AND b.created_at >= ?
 	)`
 
-	err := bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date).
-		Select("stories.id, stories.is_breaking, stories.voice_id, stories.audio_file, "+
-			"sv.id AS station_voice_id, "+lastUsedSubquery+" as last_used_today", stationID, todayLocal).
-		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = stories.voice_id", stationID).
+	var stories []BulletinStoryData
+	err := db.Select("stories.id, stories.is_breaking, "+recording+", "+
+		"sv.id AS station_voice_id, "+lastUsedSubquery+" as last_used_today", stationID, startOfDay(date)).
 		Order("stories.is_breaking DESC, CASE WHEN stories.is_breaking = 1 THEN stories.start_date END DESC, last_used_today IS NULL DESC, CASE WHEN last_used_today IS NULL THEN stories.start_date END DESC, last_used_today ASC, RAND()").
 		Limit(limit).
 		Find(&stories).Error
-
 	if err != nil {
 		return nil, ParseDBError(err)
 	}
-
 	return stories, nil
 }

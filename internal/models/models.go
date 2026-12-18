@@ -16,7 +16,11 @@ type Station struct {
 	Name string `gorm:"size:255;not null;uniqueIndex" json:"name"`
 	// Format is the bulletin format, nil until staff set one; the format
 	// routes read and write it.
-	Format    *Format   `gorm:"serializer:json" json:"-"`
+	Format *Format `gorm:"serializer:json" json:"-"`
+	// MixVoices lets a bulletin play each story in its own voice; false
+	// keeps each bulletin to one voice. A pointer, so a station created
+	// without it gets the database default, true.
+	MixVoices *bool     `gorm:"not null;default:true" json:"mix_voices"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
@@ -233,4 +237,17 @@ type Recording struct {
 	IsStoryVoice    bool     `json:"is_story_voice"`
 	DurationSeconds *float64 `json:"duration_seconds"`
 	AudioURL        string   `json:"audio_url"`
+}
+
+// MixesVoices reports whether a bulletin of the station may mix voices.
+func (s *Station) MixesVoices() bool {
+	return s.MixVoices == nil || *s.MixVoices
+}
+
+// RosterEntry names the voice that reads a station's bulletins on a weekday,
+// 0 being Sunday.
+type RosterEntry struct {
+	Weekday   int    `json:"weekday"`
+	VoiceID   int64  `json:"voice_id"`
+	VoiceName string `json:"voice_name"`
 }

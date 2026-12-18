@@ -521,7 +521,7 @@ describe('openapi.yaml contract invariants', () => {
   ];
 
   const REQUIRED_SCHEMA_FIELDS = {
-    Station: ['id', 'name', 'created_at', 'updated_at'],
+    Station: ['id', 'name', 'mix_voices', 'created_at', 'updated_at'],
     Voice: ['id', 'name', 'created_at', 'updated_at'],
     Story: [
       'id', 'title', 'text', 'voice_id', 'audio_file', 'audio_url', 'duration_seconds',

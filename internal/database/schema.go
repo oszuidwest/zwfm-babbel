@@ -98,6 +98,26 @@ var migrations = []migration{
     CONSTRAINT fk_story_recordings_voice FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE RESTRICT
 )`,
 	}},
+	{8, []string{
+		// Lets a station keep each bulletin to one voice. The default keeps
+		// every station as it was: a bulletin plays each story in its own
+		// voice.
+		`ALTER TABLE stations ADD COLUMN mix_voices BOOLEAN NOT NULL DEFAULT TRUE`,
+	}},
+	{9, []string{
+		// The voice that reads a station's bulletins per weekday, 0 being
+		// Sunday, when the station keeps each bulletin to one voice. The
+		// voice must be linked to the station, which then cannot unlink it.
+		`CREATE TABLE station_voice_roster (
+    station_id INT NOT NULL,
+    weekday TINYINT UNSIGNED NOT NULL,
+    voice_id INT NOT NULL,
+    PRIMARY KEY (station_id, weekday),
+    CONSTRAINT chk_station_voice_roster_weekday CHECK (weekday <= 6),
+    CONSTRAINT fk_station_voice_roster_station_voice FOREIGN KEY (station_id, voice_id)
+        REFERENCES station_voices(station_id, voice_id) ON DELETE RESTRICT
+)`,
+	}},
 }
 
 // dropOldStationVoiceColumns is migration 5. It drops the columns that held

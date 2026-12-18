@@ -45,7 +45,7 @@ func (h *Handlers) CreateStation(c *gin.Context) {
 		return
 	}
 
-	station, err := h.stationSvc.Create(c.Request.Context(), req.Name)
+	station, err := h.stationSvc.Create(c.Request.Context(), req.Name, req.MixVoices)
 	if err != nil {
 		handleServiceError(c, err, "Station")
 		return
@@ -54,7 +54,7 @@ func (h *Handlers) CreateStation(c *gin.Context) {
 	utils.CreatedWithLocation(c, station.ID, "/api/v1/stations", "Station created successfully")
 }
 
-// UpdateStation renames a station.
+// UpdateStation renames a station and sets whether its bulletins mix voices.
 func (h *Handlers) UpdateStation(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
@@ -66,7 +66,7 @@ func (h *Handlers) UpdateStation(c *gin.Context) {
 		return
 	}
 
-	updated, err := h.stationSvc.Update(c.Request.Context(), id, req.Name)
+	updated, err := h.stationSvc.Update(c.Request.Context(), id, req.Name, req.MixVoices)
 	if err != nil {
 		handleServiceError(c, err, "Station")
 		return
@@ -123,4 +123,44 @@ func (h *Handlers) SetStationFormat(c *gin.Context) {
 		return
 	}
 	utils.Success(c, gin.H{"format": format})
+}
+
+// GetStationRoster returns the voice that reads a station's bulletins per
+// weekday.
+func (h *Handlers) GetStationRoster(c *gin.Context) {
+	id, ok := utils.IDParam(c)
+	if !ok || !utils.RejectQueryParams(c) {
+		return
+	}
+
+	entries, err := h.stationSvc.GetRoster(c.Request.Context(), id)
+	if err != nil {
+		handleServiceError(c, err, "Station")
+		return
+	}
+	utils.Success(c, gin.H{"weekdays": entries})
+}
+
+// SetStationRoster replaces a station's voice roster whole.
+func (h *Handlers) SetStationRoster(c *gin.Context) {
+	id, ok := utils.IDParam(c)
+	if !ok {
+		return
+	}
+
+	var req utils.RosterRequest
+	if !utils.BindJSON(c, &req) {
+		return
+	}
+	entries := make([]models.RosterEntry, len(req.Weekdays))
+	for i, entry := range req.Weekdays {
+		entries[i] = models.RosterEntry{Weekday: *entry.Weekday, VoiceID: *entry.VoiceID}
+	}
+
+	entries, err := h.stationSvc.ReplaceRoster(c.Request.Context(), id, entries)
+	if err != nil {
+		handleServiceError(c, err, "Station")
+		return
+	}
+	utils.Success(c, gin.H{"weekdays": entries})
 }
