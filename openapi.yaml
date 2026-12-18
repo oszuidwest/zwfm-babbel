@@ -4882,6 +4882,7 @@ components:
         - full_name
         - email
         - role
+        - voice_id
         - last_login_at
         - login_count
         - deleted_at
@@ -4908,6 +4909,15 @@ components:
             - admin: Full access to all resources
             - editor: Can manage content (stations, voices, stories)
             - viewer: Read-only access
+        voice_id:
+          type: [integer, 'null']
+          format: int64
+          description: |
+            The voice this user reads with, when the user is a newsreader. A
+            client can use it to list the stories that still need this
+            user's recording (`filter[needs_recording_by]` on
+            `GET /stories`). Null when the user is not linked to a voice.
+            Deleting the voice unlinks the user.
         suspended_at:
           type: [string, 'null']
           format: date-time
@@ -5017,6 +5027,14 @@ components:
             - admin: Full access to all resources including user management
             - editor: Can manage content (stations, voices, stories, bulletins)
             - viewer: Read-only access to content
+        voice_id:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          description: |
+            Links the user to the voice they read with. Omit or set to null
+            for a user who is not a newsreader. An unknown voice fails with
+            422 (`voice_id`, `not_found`).
         metadata:
           type: object
           additionalProperties: true
@@ -5027,8 +5045,9 @@ components:
       additionalProperties: false
       description: |
         All fields are optional - only provided fields will be updated. Null is
-        treated as omit. At least one non-null field must be provided; an
-        object containing only null values is rejected.
+        treated as omit, except for `voice_id`. At least one non-null field
+        or a `voice_id` must be provided; an object containing only null
+        values is rejected.
       minProperties: 1
       not:
         # Keep this list aligned with the updatable properties below.
@@ -5048,6 +5067,15 @@ components:
             type: 'null'
           suspended:
             type: 'null'
+          voice_id:
+            description: Any value; voice_id, null included, is an update of its own.
+        # voice_id: null unlinks the voice, so a body that sends voice_id is
+        # never an only-null body.
+        not:
+          properties:
+            voice_id: {}
+          required:
+            - voice_id
       properties:
         username:
           type: [string, 'null']
@@ -5095,6 +5123,15 @@ components:
           description: |
             Set to true to suspend user, false to restore. A restore can let a session
             from before the suspension work again, see PATCH /api/v1/users/{id}.
+        voice_id:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          description: |
+            Links the user to the voice they read with. Unlike the other
+            fields, null is not treated as omit: it unlinks the user from
+            their voice. An unknown voice fails with 422 (`voice_id`,
+            `not_found`).
 
     BulletinResponse:
       type: object

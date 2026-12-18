@@ -527,7 +527,7 @@ describe('openapi.yaml contract invariants', () => {
       'created_at', 'updated_at', 'deleted_at'
     ],
     User: [
-      'id', 'username', 'full_name', 'email', 'role', 'last_login_at',
+      'id', 'username', 'full_name', 'email', 'role', 'voice_id', 'last_login_at',
       'login_count', 'deleted_at', 'created_at', 'updated_at'
     ],
     StationVoice: ['id', 'station_id', 'voice_id', 'created_at', 'updated_at'],

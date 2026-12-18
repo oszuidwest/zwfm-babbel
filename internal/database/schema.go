@@ -76,6 +76,13 @@ var migrations = []migration{
 		`ALTER TABLE stations ADD COLUMN format JSON NULL`,
 	}},
 	dropOldStationVoiceColumns,
+	{6, []string{
+		// The voice a user reads with, so a client can list the stories that
+		// still need their recording. Deleting the voice unlinks the user.
+		`ALTER TABLE users
+    ADD COLUMN voice_id INT NULL AFTER role,
+    ADD CONSTRAINT fk_users_voice FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE SET NULL`,
+	}},
 }
 
 // dropOldStationVoiceColumns is migration 5. It drops the columns that held
