@@ -184,5 +184,6 @@ func (s *StationService) ReplaceRoster(ctx context.Context, id int64, entries []
 	case err != nil:
 		return nil, apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpUpdate, err)
 	}
-	return s.GetRoster(ctx, id)
+	entries, err = s.repo.Roster(ctx, id)
+	return entries, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
 }

@@ -70,17 +70,6 @@ func (r *StationRepository) ReplaceRoster(ctx context.Context, stationID int64, 
 	})
 }
 
-// RosterVoice returns the voice the roster names for weekday, or nil.
-func (r *StationRepository) RosterVoice(ctx context.Context, stationID int64, weekday time.Weekday) (*int64, error) {
-	var voiceIDs []int64
-	err := r.db.WithContext(ctx).Table("station_voice_roster").
-		Where("station_id = ? AND weekday = ?", stationID, int(weekday)).Pluck("voice_id", &voiceIDs).Error
-	if err != nil || len(voiceIDs) == 0 {
-		return nil, ParseDBError(err)
-	}
-	return &voiceIDs[0], nil
-}
-
 var stationFieldMapping = FieldMapping{
 	"id":         {Column: "id", Type: filterInteger},
 	"name":       {Column: "name", Type: filterString},
