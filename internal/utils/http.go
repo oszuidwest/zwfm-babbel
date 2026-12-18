@@ -272,6 +272,7 @@ type UserCreateRequest struct {
 	Password string             `json:"password" binding:"required"`
 	Email    *string            `json:"email" binding:"omitempty,email,max=255"`
 	Role     string             `json:"role" binding:"required,oneof=admin editor viewer"`
+	VoiceID  *int64             `json:"voice_id" binding:"omitempty,min=1"`
 	Metadata *datatypes.JSONMap `json:"metadata,omitempty"`
 }
 
@@ -285,6 +286,8 @@ type UserUpdateRequest struct {
 	Role      *string            `json:"role" binding:"omitempty,oneof=admin editor viewer"`
 	Metadata  *datatypes.JSONMap `json:"metadata,omitempty"`
 	Suspended *bool              `json:"suspended"`
+	// VoiceID links the user to the voice they read with; null unlinks.
+	VoiceID Optional[int64] `json:"voice_id"`
 }
 
 // StoryCreateRequest is the JSON body for creating scheduled news stories.
