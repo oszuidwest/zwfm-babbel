@@ -121,24 +121,26 @@ func TestBulletinService_OneVoice(t *testing.T) {
 func TestBulletinService_OneVoiceLeavesOutUnrecordedBreaking(t *testing.T) {
 	f := newOneVoiceFixture(t)
 	f.roster(t, f.reader.ID)
-	unrecorded := f.stories[2].ID
-	setBreaking := func(breaking bool) {
+	recorded, unrecorded := f.stories[0].ID, f.stories[2].ID
+	setBreaking := func(id int64, breaking bool) {
 		t.Helper()
-		if err := f.db.Model(&models.Story{}).Where("id = ?", unrecorded).Update("is_breaking", breaking).Error; err != nil {
+		if err := f.db.Model(&models.Story{}).Where("id = ?", id).Update("is_breaking", breaking).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	key := fmt.Sprintf("bulletin_breaking:%d", f.stationID)
 
-	setBreaking(true)
-	if got := f.played(t); slices.Contains(got, unrecorded) {
-		t.Fatalf("played %v, want breaking story %d left out", got, unrecorded)
+	setBreaking(recorded, true)
+	setBreaking(unrecorded, true)
+	if got := f.played(t); slices.Contains(got, unrecorded) || !slices.Contains(got, recorded) {
+		t.Fatalf("played %v, want breaking story %d and not %d", got, recorded, unrecorded)
 	}
-	if i := slices.Index(f.alertKeys(), key); i < 0 || !strings.Contains(f.alerts.events[i].Details, fmt.Sprint(unrecorded)) {
-		t.Fatalf("alerts = %+v, want %s naming story %d", f.alerts.events, key, unrecorded)
+	if i := slices.Index(f.alertKeys(), key); i < 0 || !strings.Contains(f.alerts.events[i].Details, fmt.Sprintf("[%d]", unrecorded)) {
+		t.Fatalf("alerts = %+v, want %s naming only story %d", f.alerts.events, key, unrecorded)
 	}
 
-	setBreaking(false)
+	// The recorded breaking story stays breaking; it does not keep the alert.
+	setBreaking(unrecorded, false)
 	f.alerts.resolved = nil
 	f.played(t)
 	if !slices.Contains(f.alerts.resolved, key) {

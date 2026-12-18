@@ -157,22 +157,24 @@ func isNotFound(err error) bool {
 // filters a recording session uses, the current draft and active ones.
 func TestNeedsRecordingByFilter(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
-	service := newAudioIntegrationService(t, db)
+	service := &StoryService{storyRepo: repository.NewStoryRepository(db)}
 	own := createNamedVoice(t, db, t.Name()+"/own")
 	other := createNamedVoice(t, db, t.Name()+"/other")
 	ctx := t.Context()
 
+	// The filter reads only stored rows, so no audio is processed.
 	stories := map[string]models.Story{}
 	for _, name := range []string{"recorded by own", "unrecorded", "recorded by both", "expired", "future", "deleted"} {
 		story := createAudioIntegrationStory(t, db, &own.ID)
 		stories[name] = story
 		if name != "unrecorded" {
-			if err := service.ProcessRecording(ctx, story.ID, own.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil); err != nil {
+			if err := db.Model(&story).Update("audio_file", utils.StoryFilename(story.ID)).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	if err := service.ProcessRecording(ctx, stories["recorded by both"].ID, other.ID, audioFixture(t, service, "sine=frequency=880:duration=1"), nil); err != nil {
+	if err := db.Create(&models.StoryRecording{StoryID: stories["recorded by both"].ID, VoiceID: other.ID,
+		AudioFile: utils.NewRecordingFilename(stories["recorded by both"].ID, other.ID), DurationSeconds: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	tomorrow := models.Date(time.Now().AddDate(0, 0, 1))
