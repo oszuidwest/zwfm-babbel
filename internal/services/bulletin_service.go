@@ -487,10 +487,10 @@ func (s *BulletinService) selectStories(
 	}
 	s.raiseOrResolve(ctx, voiceAlertKey(stationID), notes.overruled,
 		fmt.Sprintf("Station %d bulletin not read by its rostered voice", stationID),
-		fmt.Sprintf("Station %d bulletin read by its rostered voice again", stationID))
+		fmt.Sprintf("Station %d no longer needs a substitute for its rostered voice", stationID))
 	s.raiseOrResolve(ctx, breakingAlertKey(stationID), notes.skipped,
 		fmt.Sprintf("Station %d bulletin leaves out breaking stories its voice did not record", stationID),
-		fmt.Sprintf("Station %d bulletin leaves out no breaking story", stationID))
+		fmt.Sprintf("Station %d no longer leaves out breaking stories for missing recordings", stationID))
 
 	stories, err = s.filterStoriesWithMissingAudio(stories, stationID, dir)
 	if err != nil {
