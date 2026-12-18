@@ -465,16 +465,26 @@ func (s *BulletinService) selectStories(
 ) ([]repository.BulletinStoryData, error) {
 	stationID, now := station.ID, time.Now()
 	var stories []repository.BulletinStoryData
+	var overruled string
 	var err error
 	if station.MixesVoices() {
-		s.alerts.Resolve(ctx, voiceAlertKey(stationID), fmt.Sprintf("Station %d mixes voices again", stationID),
-			"The voice roster no longer applies.")
 		stories, err = s.storyRepo.GetStoriesForBulletin(ctx, stationID, now, limit)
 	} else {
-		stories, err = s.selectOneVoice(ctx, stationID, now, limit)
+		stories, overruled, err = s.selectOneVoice(ctx, stationID, now, limit)
 	}
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
+	}
+	if overruled != "" {
+		logger.Warn("Rostered voice recorded too few stories; another voice reads the bulletin", "station_id", stationID, "details", overruled)
+		s.alerts.Alert(ctx, notify.Event{
+			Key:     voiceAlertKey(stationID),
+			Summary: fmt.Sprintf("Station %d bulletin not read by its rostered voice", stationID),
+			Details: overruled,
+		})
+	} else {
+		s.alerts.Resolve(ctx, voiceAlertKey(stationID), fmt.Sprintf("Station %d bulletin read by its rostered voice again", stationID),
+			"The rostered voice reads, the roster names no voice for the day, or the station mixes voices.")
 	}
 
 	stories, err = s.filterStoriesWithMissingAudio(stories, stationID, dir)
@@ -506,51 +516,50 @@ func (s *BulletinService) selectStories(
 	return stories, nil
 }
 
-// selectOneVoice selects the stories of a bulletin read by one voice. The
-// voice of the weekday roster reads when it recorded enough stories to fill
-// the story blocks, or no fewer than any other voice. Otherwise the linked
-// voice with the most recordings reads, the lowest ID on a tie, and the
-// fallback raises the station's voice alert. Without any recording the
-// bulletin has no stories.
+// selectOneVoice selects the stories of a bulletin read by the voice
+// pickReader picks. When that is not the rostered voice, it also returns why,
+// for the station's voice alert.
 func (s *BulletinService) selectOneVoice(
 	ctx context.Context, stationID int64, now time.Time, limit int,
-) ([]repository.BulletinStoryData, error) {
+) ([]repository.BulletinStoryData, string, error) {
 	counts, err := s.storyRepo.RecordingCounts(ctx, stationID, now)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	rostered, err := s.stationRepo.RosterVoice(ctx, stationID, now.Weekday())
+	roster, err := s.stationRepo.Roster(ctx, stationID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	reader, rostered := pickReader(counts, roster, now.Weekday(), limit)
+	var overruled string
+	if rostered != 0 && reader != rostered {
+		overruled = fmt.Sprintf("Voice %d reads today's bulletins of station %d according to the roster, but recorded %d of the scheduled stories for %d story blocks. Voice %d, with %d, reads the bulletin instead. Record the stories with the rostered voice to put it on air.",
+			rostered, stationID, counts[rostered], limit, reader, counts[reader])
+	}
+	stories, err := s.storyRepo.GetStoriesForVoice(ctx, stationID, reader, now, limit)
+	return stories, overruled, err
+}
 
-	var reader int64
+// pickReader returns the voice that reads a bulletin on weekday, and the
+// roster's voice for it or 0. The rostered voice reads when it recorded
+// enough stories, by counts, to fill limit story blocks, or no fewer than
+// any other voice. Otherwise the voice with the most recordings reads, the
+// lowest ID on a tie.
+func pickReader(counts map[int64]int, roster []models.RosterEntry, weekday time.Weekday, limit int) (reader, rostered int64) {
 	for voiceID, n := range counts {
 		if n > counts[reader] || n == counts[reader] && voiceID < reader {
 			reader = voiceID
 		}
 	}
-	switch {
-	case rostered != nil && counts[*rostered] >= min(limit, counts[reader]):
-		reader = *rostered
-		fallthrough
-	case rostered == nil:
-		s.alerts.Resolve(ctx, voiceAlertKey(stationID), fmt.Sprintf("Station %d read by its rostered voice again", stationID),
-			"The rostered voice reads the bulletin, or the roster names no voice for the day.")
-	default:
-		logger.Warn("Rostered voice recorded too few stories; another voice reads the bulletin",
-			"station_id", stationID, "rostered_voice_id", *rostered, "voice_id", reader)
-		s.alerts.Alert(ctx, notify.Event{
-			Key:     voiceAlertKey(stationID),
-			Summary: fmt.Sprintf("Station %d bulletin not read by its rostered voice", stationID),
-			Details: fmt.Sprintf("Voice %d reads today's bulletins of station %d according to the roster, but recorded %d of the scheduled stories for %d story blocks. Voice %d, with %d, reads the bulletin instead. Record the stories with the rostered voice to put it on air.",
-				*rostered, stationID, counts[*rostered], limit, reader, counts[reader]),
-		})
+	for _, entry := range roster {
+		if entry.Weekday == int(weekday) {
+			rostered = entry.VoiceID
+		}
 	}
-	if reader == 0 {
-		return nil, nil
+	if rostered != 0 && counts[rostered] >= min(limit, counts[reader]) {
+		reader = rostered
 	}
-	return s.storyRepo.GetStoriesForVoice(ctx, stationID, reader, now, limit)
+	return reader, rostered
 }
 
 // filterStoriesWithMissingAudio pins each story's recording in dir and skips
