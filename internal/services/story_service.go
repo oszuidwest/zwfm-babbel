@@ -54,7 +54,7 @@ type storyRepository interface {
 	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.Story], error)
 	SaveRecording(ctx context.Context, id, voiceID int64, audioFile string, duration float64, actorUserID *int64) error
 	DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) error
-	Recordings(context.Context, int64) ([]models.StoryRecording, error)
+	Recordings(context.Context, int64) ([]models.Recording, error)
 	RecordingFile(ctx context.Context, id, voiceID int64) (string, error)
 }
 

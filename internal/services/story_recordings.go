@@ -18,27 +18,15 @@ import (
 // ListRecordings returns every voice's recording of a story: the story audio
 // first, then those of other voices by voice ID.
 func (s *StoryService) ListRecordings(ctx context.Context, storyID int64) ([]models.Recording, error) {
-	story, err := s.GetByID(ctx, storyID)
-	if err != nil {
+	if _, err := s.GetByID(ctx, storyID); err != nil {
 		return nil, err
 	}
-	others, err := s.storyRepo.Recordings(ctx, storyID)
+	recordings, err := s.storyRepo.Recordings(ctx, storyID)
 	if err != nil {
 		return nil, apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpQuery, err)
 	}
-
-	recordings := make([]models.Recording, 0, len(others)+1)
-	if story.VoiceID != nil && story.AudioFile != "" {
-		recordings = append(recordings, models.Recording{
-			VoiceID: *story.VoiceID, VoiceName: story.VoiceName, IsStoryVoice: true,
-			DurationSeconds: story.DurationSeconds, AudioURL: recordingURL(storyID, *story.VoiceID),
-		})
-	}
-	for _, recording := range others {
-		recordings = append(recordings, models.Recording{
-			VoiceID: recording.VoiceID, VoiceName: recording.Voice.Name,
-			DurationSeconds: &recording.DurationSeconds, AudioURL: recordingURL(storyID, recording.VoiceID),
-		})
+	for i := range recordings {
+		recordings[i].AudioURL = recordingURL(storyID, recordings[i].VoiceID)
 	}
 	return recordings, nil
 }
@@ -82,15 +70,12 @@ func (s *StoryService) ProcessRecording(ctx context.Context, storyID, voiceID in
 // DeleteRecording removes voiceID's recording of storyID; the cleanup sweeps
 // its file. The story audio cannot be removed here.
 func (s *StoryService) DeleteRecording(ctx context.Context, storyID, voiceID int64, actorUserID *int64) error {
-	if _, err := s.GetByIDForWrite(ctx, storyID); err != nil {
-		return err
-	}
 	err := s.storyRepo.DeleteRecording(ctx, storyID, voiceID, actorUserID)
 	switch {
 	case errors.Is(err, repository.ErrStoryVoiceRecording):
 		return apperrors.Conflict("story.voice_recording", "The recording of the story's own voice is the story audio",
 			"Replace it by uploading a new recording for this voice")
-	case errors.Is(err, repository.ErrNotFound):
+	case errors.Is(err, repository.ErrNoRecording):
 		return apperrors.NotFoundWithID("Recording", voiceID)
 	}
 	return apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpDelete, err)
@@ -100,7 +85,7 @@ func (s *StoryService) DeleteRecording(ctx context.Context, storyID, voiceID int
 // storyID, also of a deleted story.
 func (s *StoryService) RecordingFile(ctx context.Context, storyID, voiceID int64) (string, error) {
 	file, err := s.storyRepo.RecordingFile(ctx, storyID, voiceID)
-	if errors.Is(err, repository.ErrNotFound) {
+	if errors.Is(err, repository.ErrNoRecording) {
 		return "", apperrors.NotFoundWithID("Recording", voiceID)
 	}
 	return file, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
