@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"strconv"
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
@@ -321,48 +320,24 @@ func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResu
 			filtered.Filters = append(filtered.Filters, filter)
 			continue
 		}
-		voiceID, err := needsRecordingVoice(filter)
+		if filter.Operator != FilterEquals {
+			return nil, &InvalidFilterError{Key: filter.Key, Field: filter.Field, Operator: filter.Operator,
+				Code: "unsupported", Reason: "operator not allowed on this field"}
+		}
+		voiceID, err := FilterField{Type: filterInteger}.bind(filter)
 		if err != nil {
 			return nil, err
 		}
-		today := time.Now().Format(time.DateOnly)
-		db = db.Where(needsRecordingCondition,
-			[]models.StoryStatus{models.StoryStatusDraft, models.StoryStatusActive}, today, today, voiceID)
+		db = db.Where("NOT EXISTS (SELECT 1 FROM "+storyTakes+" WHERE takes.story_id = stories.id AND takes.voice_id = ?)", voiceID...)
 	}
 
 	return ApplyListQuery[models.Story](db, &filtered, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}})
 }
 
-// needsRecordingByField filters the stories a voice still has to record. It
-// is a condition on the voice, not a story field, so it takes only equality.
+// needsRecordingByField filters the stories a voice has recorded neither as
+// the story audio nor as a recording of its own. It is a condition on the
+// voice, not a story field, so it takes only equality.
 const needsRecordingByField = "needs_recording_by"
-
-// needsRecordingCondition selects the stories that are not deleted, draft or
-// active, and scheduled on a date range that includes today, on any weekday
-// so a story can be recorded before the days it plays, which the voice has
-// not recorded: neither as the story audio nor as a recording of its own.
-const needsRecordingCondition = `stories.deleted_at IS NULL
-	AND stories.status IN ?
-	AND stories.start_date <= ? AND stories.end_date >= ?
-	AND NOT EXISTS (SELECT 1 FROM ` + storyTakes + ` WHERE takes.story_id = stories.id AND takes.voice_id = ?)`
-
-// needsRecordingVoice returns the voice ID of a needs_recording_by filter.
-func needsRecordingVoice(filter FilterCondition) (int64, error) {
-	invalid := func(code, reason string) error {
-		return &InvalidFilterError{Key: filter.Key, Field: filter.Field, Operator: filter.Operator, Code: code, Reason: reason}
-	}
-	if filter.Operator != FilterEquals {
-		return 0, invalid("unsupported", "operator not allowed on this field")
-	}
-	if len(filter.Values) != 1 {
-		return 0, invalid("invalid_format", "expected a single value")
-	}
-	voiceID, err := strconv.ParseInt(filter.Values[0], 10, 64)
-	if err != nil || voiceID < 1 {
-		return 0, invalid("invalid_format", "expected a positive integer voice ID")
-	}
-	return voiceID, nil
-}
 
 // BulletinStoryData contains a story selected for a bulletin and the
 // station-voice of its voice. Generation sets Path to the pinned recording.

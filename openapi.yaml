@@ -4000,15 +4000,13 @@ components:
         The default excludes deleted stories; `deleted_at` conditions other
         than `[null]=true` need `trashed=only` or `trashed=with` to match.
 
-        `filter[needs_recording_by]=<voice_id>` lists the stories that voice
-        still has to record: not deleted (whatever `trashed` says), status
-        `draft` or `active`, with `start_date` <= today <= `end_date` on any
-        weekday, so a story can be recorded before the days it plays, and
-        recorded by the voice neither as the story audio nor as a recording
-        of its own (see `GET /stories/{id}/recordings`). Today is the
-        server's local date. It combines with the other filters, search and
-        pagination; `sort=-is_breaking,-start_date` lists the stories in the
-        order a bulletin prefers them. Only equality is supported.
+        `filter[needs_recording_by]=<voice_id>` keeps the stories that voice
+        has recorded neither as the story audio nor as a recording of its
+        own (see `GET /stories/{id}/recordings`). Only equality is
+        supported. A recording session combines it with the other filters,
+        for example `filter[status][in]=draft,active`,
+        `filter[start_date][lte]=<today>` and `filter[end_date][gte]=<today>`,
+        and `sort=-is_breaking,-start_date` for the order a bulletin prefers.
       schema:
         type: object
         additionalProperties: false
