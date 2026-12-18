@@ -52,6 +52,10 @@ type storyRepository interface {
 	Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error
 	UpdateAudio(context.Context, int64, repository.StoryAudioUpdate) (int64, error)
 	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.Story], error)
+	SaveRecording(ctx context.Context, id, voiceID int64, audioFile string, duration float64, actorUserID *int64) error
+	DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) error
+	Recordings(context.Context, int64) ([]models.StoryRecording, error)
+	RecordingFile(ctx context.Context, id, voiceID int64) (string, error)
 }
 
 type speechGenerator interface {
@@ -380,14 +384,34 @@ func rejectedUpload(field string, err error) error {
 	return nil
 }
 
-// publishAudio converts audio at tempPath and publishes it with u, recording
-// u.Action in the story's history. Cancelling ctx stops the conversion;
-// publication then ignores cancellation and is bounded by audioPublishTimeout.
-// With u.KeepExisting, audio that arrived during processing stays and the new
-// file is dropped.
+// publishAudio converts audio at tempPath and publishes it as the story audio
+// with u, recording u.Action in the story's history, and returns the story's
+// revision after it. With u.KeepExisting, audio that arrived during processing
+// stays and the new file is dropped.
 func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath string, u repository.StoryAudioUpdate) (int64, error) {
-	finalPath := utils.StoryPath(s.config, storyID)
-	convertedPath, cleanup, err := utils.ProcessingPath(finalPath, fmt.Sprintf("story_%d", storyID))
+	return s.publishTake(ctx, storyID, tempPath, func(txCtx context.Context, duration float64) (string, int64, error) {
+		return s.placeStoryAudio(txCtx, storyID, u, duration)
+	})
+}
+
+// placeStoryAudio records a take of duration seconds as the story audio with
+// u and returns the path to publish it at and the story's new revision.
+func (s *StoryService) placeStoryAudio(txCtx context.Context, storyID int64, u repository.StoryAudioUpdate, duration float64) (string, int64, error) {
+	u.AudioFile, u.DurationSeconds = utils.StoryFilename(storyID), duration
+	revision, err := s.storyRepo.UpdateAudio(txCtx, storyID, u)
+	return utils.StoryPath(s.config, storyID), revision, err
+}
+
+// publishTake converts audio at tempPath and publishes it where place, which
+// records the take of duration seconds, says. It returns the revision place
+// returned. Cancelling ctx stops the conversion; publication then ignores
+// cancellation and is bounded by audioPublishTimeout.
+func (s *StoryService) publishTake(ctx context.Context, storyID int64, tempPath string,
+	place func(txCtx context.Context, duration float64) (string, int64, error),
+) (int64, error) {
+	// Every take is published in the processed directory, so a rename onto
+	// any of its paths is atomic.
+	convertedPath, cleanup, err := utils.ProcessingPath(utils.StoryPath(s.config, storyID), fmt.Sprintf("story_%d", storyID))
 	if err != nil {
 		return 0, apperrors.Audio("Story", "convert", err)
 	}
@@ -407,12 +431,12 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 	// audit event behind the live file.
 	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
 	defer cancel()
+	var finalPath string
 	published := false
 	var revision int64
 	err = s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
-		u.AudioFile, u.DurationSeconds = utils.StoryFilename(storyID), duration
 		var err error
-		if revision, err = s.storyRepo.UpdateAudio(txCtx, storyID, u); err != nil {
+		if finalPath, revision, err = place(txCtx, duration); err != nil {
 			return err
 		}
 		if err := os.Rename(convertedPath, finalPath); err != nil {

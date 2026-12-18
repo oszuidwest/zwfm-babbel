@@ -68,3 +68,43 @@ func TestCleanAssetLeftovers(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanRecordingLeftovers(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	voice := models.Voice{Name: t.Name()}
+	if err := db.Create(&voice).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Delete(&voice) })
+	story := models.Story{Title: t.Name(), Text: "Text", StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now())}
+	if err := db.Create(&story).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Unscoped().Delete(&story) })
+	live := utils.NewRecordingFilename(story.ID, voice.ID)
+	if err := db.Create(&models.StoryRecording{StoryID: story.ID, VoiceID: voice.ID, AudioFile: live, DurationSeconds: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}}
+	now := time.Now()
+	old := now.Add(-25 * time.Hour)
+	replaced := utils.NewRecordingFilename(story.ID, voice.ID)
+	fresh := utils.NewRecordingFilename(story.ID, voice.ID)
+	kept := map[string]bool{live: true, replaced: false, fresh: true, utils.StoryFilename(story.ID): true}
+	for name := range kept {
+		mtime := old
+		if name == fresh {
+			mtime = now
+		}
+		writeCleanupFile(t, filepath.Join(cfg.Audio.ProcessedPath, name), mtime)
+	}
+
+	if err := NewBulletinCleanupService(db, cfg).cleanRecordingLeftovers(t.Context(), now); err != nil {
+		t.Fatalf("cleanRecordingLeftovers = %v", err)
+	}
+	for name, want := range kept {
+		if _, err := os.Lstat(filepath.Join(cfg.Audio.ProcessedPath, name)); want != (err == nil) || !want && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Lstat(%s) = %v, want kept %v", name, err, want)
+		}
+	}
+}

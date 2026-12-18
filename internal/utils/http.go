@@ -35,12 +35,17 @@ const maxJSONRequestBodyBytes int64 = 1 << 20
 // IDParam parses the positive integer id path parameter. On failure it writes
 // a 422 naming the id parameter and returns false.
 func IDParam(c *gin.Context) (int64, bool) {
-	raw := c.Param("id")
+	return NamedIDParam(c, "id")
+}
+
+// NamedIDParam is [IDParam] for the path parameter called name.
+func NamedIDParam(c *gin.Context, name string) (int64, bool) {
+	raw := c.Param(name)
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err == nil && id > 0 {
 		return id, true
 	}
-	fe := apperrors.FieldError{Field: "id", Code: apperrors.CodeOutOfRange, Message: "must be a positive integer"}
+	fe := apperrors.FieldError{Field: name, Code: apperrors.CodeOutOfRange, Message: "must be a positive integer"}
 	switch {
 	case errors.Is(err, strconv.ErrRange):
 		fe.Message = "must be a positive 64-bit integer"
