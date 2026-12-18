@@ -3922,6 +3922,16 @@ components:
         Typed story filters. Use `has_audio` to filter by audio presence.
         The default excludes deleted stories; `deleted_at` conditions other
         than `[null]=true` need `trashed=only` or `trashed=with` to match.
+
+        `filter[needs_recording_by]=<voice_id>` lists the stories that voice
+        still has to record: not deleted (whatever `trashed` says), status
+        `draft` or `active`, with `start_date` <= today <= `end_date` on any
+        weekday, so a story can be recorded before the days it plays, and
+        recorded by the voice neither as the story audio nor as a recording
+        of its own (see `GET /stories/{id}/recordings`). Today is the
+        server's local date. It combines with the other filters, search and
+        pagination; `sort=-is_breaking,-start_date` lists the stories in the
+        order a bulletin prefers them. Only equality is supported.
       schema:
         type: object
         additionalProperties: false
@@ -3942,6 +3952,7 @@ components:
           created_at: { $ref: '#/components/schemas/DateTimeFilter' }
           updated_at: { $ref: '#/components/schemas/DateTimeFilter' }
           deleted_at: { $ref: '#/components/schemas/NullableDateTimeFilter' }
+          needs_recording_by: { $ref: '#/components/schemas/VoiceIDFilter' }
     userFilter:
       name: filter
       in: query
@@ -4093,6 +4104,18 @@ components:
         - type: integer
           format: int64
         - $ref: '#/components/schemas/IntegerFilterOperators'
+    VoiceIDFilter:
+      description: A voice ID; only equality is supported.
+      oneOf:
+        - type: integer
+          format: int64
+          minimum: 1
+        - type: object
+          additionalProperties: false
+          required:
+            - eq
+          properties:
+            eq: { type: integer, format: int64, minimum: 1 }
     NullableIntegerFilter:
       oneOf:
         - type: integer

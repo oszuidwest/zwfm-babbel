@@ -6,8 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
@@ -162,4 +165,77 @@ func isDependency(err error) bool {
 func isNotFound(err error) bool {
 	_, ok := errors.AsType[*apperrors.NotFoundError](err)
 	return ok
+}
+
+// needs_recording_by lists the current draft and active stories a voice has
+// recorded neither as the story audio nor as a recording of its own.
+func TestNeedsRecordingByFilter(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	service := newAudioIntegrationService(t, db)
+	own := createNamedVoice(t, db, t.Name()+"/own")
+	other := createNamedVoice(t, db, t.Name()+"/other")
+	ctx := t.Context()
+
+	stories := map[string]models.Story{}
+	for _, name := range []string{"recorded by own", "unrecorded", "recorded by both", "expired", "future", "deleted"} {
+		story := createAudioIntegrationStory(t, db, &own.ID)
+		stories[name] = story
+		if name != "unrecorded" {
+			if err := service.ProcessRecording(ctx, story.ID, own.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := service.ProcessRecording(ctx, stories["recorded by both"].ID, other.ID, audioFixture(t, service, "sine=frequency=880:duration=1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	tomorrow := models.Date(time.Now().AddDate(0, 0, 1))
+	for _, update := range []struct {
+		name   string
+		column string
+		value  any
+	}{{"expired", "status", models.StoryStatusExpired}, {"future", "start_date", tomorrow}, {"future", "end_date", tomorrow}} {
+		if err := db.Model(&models.Story{}).Where("id = ?", stories[update.name].ID).Update(update.column, update.value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := service.SoftDelete(ctx, stories["deleted"].ID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	ids := make([]string, 0, len(stories))
+	names := map[int64]string{}
+	for name, story := range stories {
+		ids = append(ids, strconv.FormatInt(story.ID, 10))
+		names[story.ID] = name
+	}
+	needs := func(voiceID int64) []string {
+		t.Helper()
+		result, err := service.List(ctx, &repository.ListQuery{Limit: 100, Trashed: "with", Filters: []repository.FilterCondition{
+			{Field: "id", Operator: repository.FilterIn, Values: ids},
+			{Field: "needs_recording_by", Operator: repository.FilterEquals, Values: []string{strconv.FormatInt(voiceID, 10)}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, story := range result.Data {
+			got = append(got, names[story.ID])
+		}
+		slices.Sort(got)
+		return got
+	}
+	if got, want := needs(own.ID), []string{"unrecorded"}; !slices.Equal(got, want) {
+		t.Errorf("needs_recording_by own = %v, want %v", got, want)
+	}
+	if got, want := needs(other.ID), []string{"recorded by own", "unrecorded"}; !slices.Equal(got, want) {
+		t.Errorf("needs_recording_by other = %v, want %v", got, want)
+	}
+
+	_, err := service.List(ctx, &repository.ListQuery{Limit: 10, Filters: []repository.FilterCondition{
+		{Key: "filter[needs_recording_by][gt]", Field: "needs_recording_by", Operator: repository.FilterGreaterThan, Values: []string{"1"}},
+	}})
+	if _, ok := errors.AsType[*repository.InvalidFilterError](err); !ok {
+		t.Errorf("needs_recording_by with gt = %v, want an invalid filter", err)
+	}
 }
