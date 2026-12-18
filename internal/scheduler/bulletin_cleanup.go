@@ -113,40 +113,38 @@ func (s *BulletinCleanupService) cleanProcessingLeftovers(now time.Time) error {
 	})
 }
 
-// cleanAssetLeftovers removes regular files older than processingMinAge from
-// the assets directory that no asset references: replaced or deleted assets and
-// uploads whose commit failed. Asset names are random and never reused, so such
-// a file cannot become live again.
+// cleanAssetLeftovers removes the asset files no asset references.
 func (s *BulletinCleanupService) cleanAssetLeftovers(ctx context.Context, now time.Time) error {
 	files, err := s.assets.AllFiles(ctx)
 	if err != nil {
 		return fmt.Errorf("query asset files: %w", err)
 	}
-	referenced := make(map[string]bool, len(files))
-	for _, file := range files {
-		referenced[file] = true
-	}
-	return sweepOldEntries(s.config.Audio.AssetsPath(), "asset", "asset file", now, func(entry fs.DirEntry) bool {
-		return entry.Type().IsRegular() && !referenced[entry.Name()]
-	})
+	return sweepUnreferenced(s.config.Audio.AssetsPath(), "asset", "asset file", now, files, func(string) bool { return true })
 }
 
-// cleanRecordingLeftovers removes recording files older than processingMinAge
-// that no story recording references: replaced or deleted recordings and
-// uploads whose commit failed. Recording names are random and never reused,
-// so such a file cannot become live again.
+// cleanRecordingLeftovers removes the recording files in the processed audio
+// directory that no story recording references.
 func (s *BulletinCleanupService) cleanRecordingLeftovers(ctx context.Context, now time.Time) error {
 	files, err := s.stories.RecordingFiles(ctx)
 	if err != nil {
 		return fmt.Errorf("query recording files: %w", err)
 	}
+	return sweepUnreferenced(s.config.Audio.ProcessedPath, "processed audio", "recording file", now, files, func(name string) bool {
+		return strings.HasPrefix(name, utils.RecordingPrefix)
+	})
+}
+
+// sweepUnreferenced removes the regular files of dir older than
+// processingMinAge whose name matches and is not in files: replaced or
+// deleted ones and uploads whose commit failed. Those names are random and
+// never reused, so such a file cannot become live again.
+func sweepUnreferenced(dir, dirDesc, entryDesc string, now time.Time, files []string, match func(name string) bool) error {
 	referenced := make(map[string]bool, len(files))
 	for _, file := range files {
 		referenced[file] = true
 	}
-	return sweepOldEntries(s.config.Audio.ProcessedPath, "processed audio", "recording file", now, func(entry fs.DirEntry) bool {
-		name := entry.Name()
-		return entry.Type().IsRegular() && strings.HasPrefix(name, utils.RecordingPrefix) && !referenced[name]
+	return sweepOldEntries(dir, dirDesc, entryDesc, now, func(entry fs.DirEntry) bool {
+		return entry.Type().IsRegular() && match(entry.Name()) && !referenced[entry.Name()]
 	})
 }
 
