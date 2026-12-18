@@ -50,7 +50,7 @@ func (s *StoryService) CheckRecordingUpload(ctx context.Context, storyID, voiceI
 // is that voice's own recording. Which one it is gets decided with the story
 // locked, when the take is published.
 func (s *StoryService) ProcessRecording(ctx context.Context, storyID, voiceID int64, tempPath string, actorUserID *int64) error {
-	err := s.publishTake(ctx, storyID, tempPath, func(txCtx context.Context, duration float64) (string, error) {
+	return uploadError(s.publishTake(ctx, storyID, tempPath, func(txCtx context.Context, duration float64) (string, error) {
 		file := utils.NewRecordingFilename(storyID, voiceID)
 		err := s.storyRepo.SaveRecording(txCtx, storyID, voiceID, file, duration, actorUserID)
 		if errors.Is(err, repository.ErrStoryVoiceRecording) {
@@ -59,12 +59,7 @@ func (s *StoryService) ProcessRecording(ctx context.Context, storyID, voiceID in
 			}, duration)
 		}
 		return filepath.Join(s.config.Audio.ProcessedPath, file), err
-	})
-	// The AudioError message omits its cause, which has ffprobe's message.
-	if rejected := rejectedUpload("audio", errors.Unwrap(err)); rejected != nil {
-		return rejected
-	}
-	return err
+	}))
 }
 
 // DeleteRecording removes voiceID's recording of storyID; the cleanup sweeps

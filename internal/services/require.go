@@ -28,7 +28,12 @@ func requireReference(ctx context.Context, exists func(context.Context, int64) (
 		return apperrors.TranslateRepoError(owner, apperrors.OpQuery, err)
 	}
 	if !ok {
-		return apperrors.Invalid(field, apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", id))
+		return unknownReference(field, id, nil)
 	}
 	return nil
+}
+
+// unknownReference is the 422 for field naming an id that does not exist.
+func unknownReference(field string, id int64, cause error) error {
+	return apperrors.InvalidWithCause(field, apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", id), cause)
 }

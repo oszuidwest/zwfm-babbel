@@ -302,7 +302,7 @@ func (s *StoryService) prepareAudio(ctx context.Context, id int64, voiceID *int6
 	}
 	story.VoiceID = voiceID
 	if story.Voice, err = s.voiceRepo.GetByID(ctx, *voiceID); errors.Is(err, repository.ErrNotFound) {
-		return nil, apperrors.Invalid("voice_id", apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", *voiceID))
+		return nil, unknownReference("voice_id", *voiceID, err)
 	}
 	return story, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 }
@@ -354,9 +354,14 @@ func (s *StoryService) Restore(ctx context.Context, id int64, update *UpdateStor
 // ProcessAudio converts uploaded audio and atomically replaces the published
 // file, and the story's voice with a given voiceID.
 func (s *StoryService) ProcessAudio(ctx context.Context, storyID int64, tempPath string, voiceID, actorUserID *int64) error {
-	err := s.publishAudio(ctx, storyID, tempPath, repository.StoryAudioUpdate{
+	return uploadError(s.publishAudio(ctx, storyID, tempPath, repository.StoryAudioUpdate{
 		ActorUserID: actorUserID, Action: models.AuditActionAudio, VoiceID: voiceID,
-	})
+	}))
+}
+
+// uploadError returns the client error for an uploaded file that err shows
+// is not usable audio, and err otherwise.
+func uploadError(err error) error {
 	// The AudioError message omits its cause, which has ffprobe's message.
 	if rejected := rejectedUpload("audio", errors.Unwrap(err)); rejected != nil {
 		return rejected

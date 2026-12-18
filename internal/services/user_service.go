@@ -151,7 +151,7 @@ func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (*model
 			return nil, apperrors.DuplicateWithCause("User", "username", req.Username, err)
 		}
 		if errors.Is(err, repository.ErrForeignKeyViolation) {
-			return nil, unknownVoice(*req.VoiceID, err)
+			return nil, unknownReference("voice_id", *req.VoiceID, err)
 		}
 		return nil, apperrors.TranslateRepoError("User", apperrors.OpCreate, err)
 	}
@@ -266,7 +266,7 @@ func (s *UserService) Update(ctx context.Context, id int64, req *UpdateUserReque
 				return apperrors.DuplicateWithCause("User", "username", *req.Username, err)
 			}
 			if updates.VoiceID != nil && errors.Is(err, repository.ErrForeignKeyViolation) {
-				return unknownVoice(*updates.VoiceID, err)
+				return unknownReference("voice_id", *updates.VoiceID, err)
 			}
 			return apperrors.TranslateRepoErrorWithID("User", id, apperrors.OpUpdate, err)
 		}
@@ -277,11 +277,6 @@ func (s *UserService) Update(ctx context.Context, id int64, req *UpdateUserReque
 	}
 
 	return s.GetByID(ctx, id)
-}
-
-// unknownVoice is the 422 for a voice_id the users foreign key refused.
-func unknownVoice(id int64, err error) error {
-	return apperrors.InvalidWithCause("voice_id", apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", id), err)
 }
 
 // GetByID retrieves a user by their ID.
