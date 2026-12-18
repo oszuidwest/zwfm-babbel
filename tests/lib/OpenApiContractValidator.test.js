@@ -494,6 +494,7 @@ describe('openapi.yaml contract invariants', () => {
   const AUDIO_DOWNLOAD_PATHS = [
     '/public/stations/{id}/bulletin.wav',
     '/api/v1/stories/{id}/audio',
+    '/api/v1/stories/{id}/recordings/{voice_id}/audio',
     '/api/v1/bulletins/{id}/audio',
     '/api/v1/stations/{id}/assets/{slot}/audio',
     '/api/v1/station-voices/{id}/assets/{slot}/audio'

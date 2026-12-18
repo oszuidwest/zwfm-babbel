@@ -213,3 +213,24 @@ type BulletinStory struct {
 	Bulletin *Bulletin `gorm:"foreignKey:BulletinID" json:"-"`
 	Story    *Story    `gorm:"foreignKey:StoryID" json:"-"`
 }
+
+// StoryRecording is a story's recording by a voice other than the story's
+// own voice, whose recording is the story audio.
+type StoryRecording struct {
+	StoryID         int64 `gorm:"primaryKey"`
+	VoiceID         int64 `gorm:"primaryKey"`
+	AudioFile       string
+	DurationSeconds float64
+
+	Voice *Voice `gorm:"foreignKey:VoiceID"`
+}
+
+// Recording is one voice's recording of a story as the API lists it.
+type Recording struct {
+	VoiceID   int64  `json:"voice_id"`
+	VoiceName string `json:"voice_name"`
+	// IsStoryVoice marks the story audio, the recording of the story's voice.
+	IsStoryVoice    bool     `json:"is_story_voice"`
+	DurationSeconds *float64 `json:"duration_seconds"`
+	AudioURL        string   `json:"audio_url"`
+}

@@ -36,23 +36,26 @@ var (
 )
 
 // BulletinCleanupService purges expired audio, abandoned conversions,
-// unused asset files and terminal job state while retaining bulletins.
+// unused asset and recording files and terminal job state while retaining
+// bulletins.
 type BulletinCleanupService struct {
-	repo   *repository.BulletinRepository
-	jobs   *repository.BulletinJobRepository
-	assets *repository.AssetRepository
-	config *config.Config
-	runner *runner
+	repo    *repository.BulletinRepository
+	jobs    *repository.BulletinJobRepository
+	assets  *repository.AssetRepository
+	stories *repository.StoryRepository
+	config  *config.Config
+	runner  *runner
 }
 
 // NewBulletinCleanupService returns a stopped cleanup service.
 // Call [BulletinCleanupService.Start] to begin daily purges.
 func NewBulletinCleanupService(db *gorm.DB, cfg *config.Config) *BulletinCleanupService {
 	s := &BulletinCleanupService{
-		repo:   repository.NewBulletinRepository(db),
-		jobs:   repository.NewBulletinJobRepository(db),
-		assets: repository.NewAssetRepository(db),
-		config: cfg,
+		repo:    repository.NewBulletinRepository(db),
+		jobs:    repository.NewBulletinJobRepository(db),
+		assets:  repository.NewAssetRepository(db),
+		stories: repository.NewStoryRepository(db),
+		config:  cfg,
 	}
 	s.runner = newRunner("bulletin cleanup service", 24*time.Hour, 5*time.Minute, s.cleanup)
 	return s
@@ -74,7 +77,8 @@ func (s *BulletinCleanupService) cleanup(ctx context.Context) error {
 	logger.Info("Running bulletin file cleanup...")
 
 	now := time.Now()
-	processingErr := errors.Join(s.cleanProcessingLeftovers(now), s.cleanInputLeftovers(now), s.cleanAssetLeftovers(ctx, now))
+	processingErr := errors.Join(s.cleanProcessingLeftovers(now), s.cleanInputLeftovers(now), s.cleanAssetLeftovers(ctx, now),
+		s.cleanRecordingLeftovers(ctx, now))
 	cutoff := now.Add(-s.config.Audio.BulletinRetention)
 	bulletins, err := s.repo.GetExpiredBulletins(ctx, cutoff)
 	if err != nil {
@@ -124,6 +128,25 @@ func (s *BulletinCleanupService) cleanAssetLeftovers(ctx context.Context, now ti
 	}
 	return sweepOldEntries(s.config.Audio.AssetsPath(), "asset", "asset file", now, func(entry fs.DirEntry) bool {
 		return entry.Type().IsRegular() && !referenced[entry.Name()]
+	})
+}
+
+// cleanRecordingLeftovers removes recording files older than processingMinAge
+// that no story recording references: replaced or deleted recordings and
+// uploads whose commit failed. Recording names are random and never reused,
+// so such a file cannot become live again.
+func (s *BulletinCleanupService) cleanRecordingLeftovers(ctx context.Context, now time.Time) error {
+	files, err := s.stories.RecordingFiles(ctx)
+	if err != nil {
+		return fmt.Errorf("query recording files: %w", err)
+	}
+	referenced := make(map[string]bool, len(files))
+	for _, file := range files {
+		referenced[file] = true
+	}
+	return sweepOldEntries(s.config.Audio.ProcessedPath, "processed audio", "recording file", now, func(entry fs.DirEntry) bool {
+		name := entry.Name()
+		return entry.Type().IsRegular() && strings.HasPrefix(name, utils.RecordingPrefix) && !referenced[name]
 	})
 }
 

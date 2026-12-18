@@ -1,0 +1,165 @@
+//go:build integration
+
+package services
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
+	"github.com/oszuidwest/zwfm-babbel/internal/repository"
+	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
+	"github.com/oszuidwest/zwfm-babbel/internal/utils"
+	"gorm.io/gorm"
+)
+
+// recordingFixture is a story of the own voice, with the story service and a
+// second voice.
+type recordingFixture struct {
+	db         *gorm.DB
+	service    *StoryService
+	own, other models.Voice
+	story      models.Story
+}
+
+func newRecordingFixture(t *testing.T) *recordingFixture {
+	t.Helper()
+	db := testutil.OpenIntegrationDB(t)
+	f := &recordingFixture{db: db, service: newAudioIntegrationService(t, db),
+		own: createNamedVoice(t, db, t.Name()+"/own"), other: createNamedVoice(t, db, t.Name()+"/other")}
+	f.story = createAudioIntegrationStory(t, db, &f.own.ID)
+	return f
+}
+
+// record publishes a take of source by voiceID.
+func (f *recordingFixture) record(t *testing.T, voiceID int64, source string) {
+	t.Helper()
+	if err := f.service.ProcessRecording(t.Context(), f.story.ID, voiceID, audioFixture(t, f.service, source), nil); err != nil {
+		t.Fatalf("ProcessRecording(voice %d) = %v", voiceID, err)
+	}
+}
+
+// Each voice's take lands with that voice: the story's own voice in the story
+// audio, any other in a recording of its own, which lists, serves and
+// replaces on its own.
+func TestStoryRecordings(t *testing.T) {
+	f := newRecordingFixture(t)
+	ctx, story := t.Context(), f.story
+	f.record(t, f.own.ID, "sine=frequency=440:duration=1")
+	f.record(t, f.other.ID, "sine=frequency=880:duration=2")
+
+	recordings, err := f.service.ListRecordings(ctx, story.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 2 || !recordings[0].IsStoryVoice || recordings[0].VoiceID != f.own.ID ||
+		recordings[1].IsStoryVoice || recordings[1].VoiceID != f.other.ID || recordings[1].VoiceName != f.other.Name {
+		t.Fatalf("recordings = %+v, want the story audio of the own voice, then the other voice", recordings)
+	}
+	if file, err := f.service.RecordingFile(ctx, story.ID, f.own.ID); err != nil || file != utils.StoryFilename(story.ID) {
+		t.Fatalf("RecordingFile(own) = %q, %v; want the story audio", file, err)
+	}
+	first, err := f.service.RecordingFile(ctx, story.ID, f.other.ID)
+	if err != nil || !strings.HasPrefix(first, utils.RecordingPrefix) {
+		t.Fatalf("RecordingFile(other) = %q, %v; want a recording file", first, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.service.config.Audio.ProcessedPath, first)); err != nil {
+		t.Fatalf("recording file: %v", err)
+	}
+
+	f.record(t, f.other.ID, "sine=frequency=660:duration=1")
+	if again, err := f.service.RecordingFile(ctx, story.ID, f.other.ID); err != nil || again == first {
+		t.Fatalf("RecordingFile after a new take = %q, %v; want a new file", again, err)
+	}
+}
+
+// A recording of another voice deletes, and keeps its voice until then; the
+// story audio does not delete through the recording routes.
+func TestDeleteStoryRecording(t *testing.T) {
+	f := newRecordingFixture(t)
+	ctx, story := t.Context(), f.story
+	f.record(t, f.own.ID, "sine=frequency=440:duration=1")
+	f.record(t, f.other.ID, "sine=frequency=880:duration=1")
+
+	if err := f.service.DeleteRecording(ctx, story.ID, f.own.ID, nil); !isConflict(err, "story.voice_recording") {
+		t.Fatalf("DeleteRecording(own) = %v, want story.voice_recording", err)
+	}
+	if err := (&VoiceService{repo: repository.NewVoiceRepository(f.db)}).Delete(ctx, f.other.ID); !isDependency(err) {
+		t.Fatalf("deleting a voice with a recording = %v, want a dependency error", err)
+	}
+	if err := f.service.DeleteRecording(ctx, story.ID, f.other.ID, nil); err != nil {
+		t.Fatalf("DeleteRecording(other) = %v", err)
+	}
+	if err := f.service.DeleteRecording(ctx, story.ID, f.other.ID, nil); !isNotFound(err) {
+		t.Fatalf("DeleteRecording(other) again = %v, want not found", err)
+	}
+	if _, err := f.service.RecordingFile(ctx, story.ID, f.other.ID); !isNotFound(err) {
+		t.Fatalf("RecordingFile after delete = %v, want not found", err)
+	}
+}
+
+// The first take of a story without audio becomes its story audio in the
+// voice that recorded it, as an upload with voice_id does.
+func TestStoryRecordingFirstTakeIsTheStoryAudio(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	service := newAudioIntegrationService(t, db)
+	assigned := createNamedVoice(t, db, t.Name()+"/assigned")
+	reader := createNamedVoice(t, db, t.Name()+"/reader")
+	story := createAudioIntegrationStory(t, db, &assigned.ID)
+
+	if err := service.ProcessRecording(t.Context(), story.ID, reader.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := service.GetByID(t.Context(), story.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.VoiceID == nil || *got.VoiceID != reader.ID || got.AudioFile != utils.StoryFilename(story.ID) {
+		t.Fatalf("story voice %v, audio %q; want the reader's story audio", got.VoiceID, got.AudioFile)
+	}
+}
+
+// Story audio in a voice supersedes that voice's separate recording.
+func TestStoryAudioReplacesTheVoicesRecording(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	service := newAudioIntegrationService(t, db)
+	own := createNamedVoice(t, db, t.Name()+"/own")
+	other := createNamedVoice(t, db, t.Name()+"/other")
+	story := createAudioIntegrationStory(t, db, &own.ID)
+	ctx := t.Context()
+
+	for _, voiceID := range []int64{own.ID, other.ID} {
+		if err := service.ProcessRecording(ctx, story.ID, voiceID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := service.ProcessAudio(ctx, story.ID, audioFixture(t, service, "sine=frequency=880:duration=1"), &other.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	recordings, err := service.ListRecordings(ctx, story.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recordings) != 1 || !recordings[0].IsStoryVoice || recordings[0].VoiceID != other.ID {
+		t.Fatalf("recordings = %+v, want only the story audio of the other voice", recordings)
+	}
+}
+
+func isConflict(err error, code string) bool {
+	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
+	return ok && conflict.Code == code
+}
+
+func isDependency(err error) bool {
+	_, ok := errors.AsType[*apperrors.DependencyError](err)
+	return ok
+}
+
+func isNotFound(err error) bool {
+	_, ok := errors.AsType[*apperrors.NotFoundError](err)
+	return ok
+}

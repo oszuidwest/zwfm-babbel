@@ -1568,6 +1568,8 @@ paths:
       description: |
         Upload audio file for a story. Accepts WAV, MP3, M4A, AAC, OGG, FLAC, and Opus files.
         Audio duration is automatically calculated and stored.
+        Story audio in a voice replaces that voice's separate recording, if
+        it has one (see `GET /stories/{id}/recordings`).
 
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
@@ -1637,6 +1639,195 @@ paths:
         '504':
           $ref: '#/components/responses/GatewayTimeout'
 
+  /api/v1/stories/{id}/recordings:
+    get:
+      operationId: getStoriesIdRecordings
+      summary: List the recordings of a story
+      description: |
+        Lists every voice's recording of a story. Several newsreaders can each
+        record the same story; a bulletin of a station that keeps each
+        bulletin to one voice plays the recordings of that voice (see
+        `mix_voices` on the station).
+
+        The story audio is the recording of the story's own voice
+        (`voice_id` on the story). It comes first, with
+        `is_story_voice: true`. The recordings of other voices follow,
+        ordered by voice ID.
+      tags:
+        - Stories
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: The story's recordings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordingsList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/stories/{id}/recordings/{voice_id}:
+    post:
+      operationId: postStoriesIdRecordingsVoiceId
+      summary: Upload a voice's recording of a story
+      description: |
+        Uploads a voice's recording of a story. Audio is processed like story
+        audio: accepted formats, silence trimming and loudness normalization
+        are the same.
+
+        A take of the story's own voice, a take of a story without audio and
+        a take of a story whose audio has no voice become the story audio, in
+        this voice, as `POST /stories/{id}/audio?voice_id=` does. Any other
+        take is the voice's own recording, which leaves the story audio alone;
+        uploading again replaces it. Babbel decides which of the two a take is
+        when it publishes the take, with the story locked, so a take always
+        lands with the voice in the path. Clients that work with several
+        voices upload here, naming the voice that recorded the take.
+
+        Errors:
+        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
+        - 404: the story or the voice does not exist.
+        - 408: the upload did not complete within the time limit.
+        - 410: the story is deleted.
+        - 413: the file is larger than 100 MB.
+        - 422: the `audio` file is missing (`required`), has an unsupported
+          extension (`unsupported`), cannot be decoded as audio
+          (`undecodable_audio`), or is silent, below -50 LUFS, or shorter
+          than 100 ms after silence trimming (`silent_audio`). An existing
+          recording is kept.
+        - 500: the server could not store or process the file.
+        - 504: the database did not save the upload in time. The new audio
+          may already be live; upload it again to record it.
+      tags:
+        - Stories
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/voiceId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - audio
+              properties:
+                audio:
+                  $ref: '#/components/schemas/AudioUploadFile'
+      responses:
+        '201':
+          description: Recording uploaded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: "Recording uploaded successfully"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '410':
+          $ref: '#/components/responses/StoryDeleted'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+    delete:
+      operationId: deleteStoriesIdRecordingsVoiceId
+      summary: Delete a voice's recording of a story
+      description: |
+        Removes the recording of a story by a voice other than the story's own
+        voice. The story audio, the recording of the story's own voice, cannot
+        be removed here (409 `story.voice_recording`).
+      tags:
+        - Stories
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/voiceId'
+      responses:
+        '204':
+          description: Recording deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The voice is the story's own voice (`story.voice_recording`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ConflictError'
+        '410':
+          $ref: '#/components/responses/StoryDeleted'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/stories/{id}/recordings/{voice_id}/audio:
+    get:
+      operationId: getStoriesIdRecordingsVoiceIdAudio
+      summary: Download a voice's recording of a story
+      description: |
+        Streams the processed WAV file of a voice's recording, with the same
+        byte-range and conditional request support as
+        `GET /stories/{id}/audio`, which it serves for the story's own voice.
+        Recordings of a deleted story stay downloadable.
+      tags:
+        - Stories
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/voiceId'
+        - $ref: '#/components/parameters/rangeHeader'
+        - $ref: '#/components/parameters/ifModifiedSinceHeader'
+      responses:
+        '200':
+          $ref: '#/components/responses/AudioOK'
+        '206':
+          $ref: '#/components/responses/AudioPartialContent'
+        '304':
+          $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /api/v1/stories/{id}/tts:
     post:
       operationId: postStoriesIdTts
@@ -1646,6 +1837,8 @@ paths:
         The generated audio is stored as the story audio. If the story already has audio,
         the request fails unless `force=true` is provided, in which case the existing
         story audio is replaced.
+        Story audio in a voice replaces that voice's separate recording, if
+        it has one (see `GET /stories/{id}/recordings`).
 
         TTS request options are read from the global settings row exposed at
         `GET/PATCH /api/v1/settings/tts`. The API key remains environment configuration,
@@ -3543,6 +3736,18 @@ components:
         same write as the audio. The default is the story's voice when processing starts.
         Malformed or out-of-range IDs return 422 (`invalid_format`). Unknown IDs
         return 422 (`not_found`). Both errors identify `voice_id` in `errors[].field`.
+    voiceId:
+      name: voice_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+      description: |
+        Voice ID. Must be a positive integer. A malformed ID is rejected with
+        422 Unprocessable Entity (`errors[].field` is `voice_id`, code
+        `invalid_format`); a zero, negative or too large ID with code
+        `out_of_range`.
     rangeHeader:
       name: Range
       in: header
@@ -4874,6 +5079,46 @@ components:
             priority: "medium"
             updated: true
 
+    RecordingsList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Recording'
+
+    Recording:
+      type: object
+      additionalProperties: false
+      description: One voice's recording of a story.
+      required:
+        - voice_id
+        - voice_name
+        - is_story_voice
+        - duration_seconds
+        - audio_url
+      properties:
+        voice_id:
+          type: integer
+          format: int64
+        voice_name:
+          type: string
+        is_story_voice:
+          type: boolean
+          description: |
+            True for the story audio, the recording of the story's own voice,
+            which `/stories/{id}/audio` also serves.
+        duration_seconds:
+          type: [number, 'null']
+          description: Length of the processed recording in seconds.
+        audio_url:
+          type: string
+          description: API path of the recording's audio, relative to `/api/v1`.
+          example: /stories/12/recordings/3/audio
+
     User:
       type: object
       required:
@@ -5817,6 +6062,7 @@ components:
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - The story or voice is not ready for TTS
         - `story.delete_event_mismatch` - A conditional restore named a delete audit event that is not the story's latest delete event
         - `story.voice_locked` - The story has audio, so its voice can only change with new audio
+        - `story.voice_recording` - The recording of the story's own voice is the story audio and cannot be deleted through the recording endpoints
       content:
         application/problem+json:
           schema:

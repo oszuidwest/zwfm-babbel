@@ -220,7 +220,8 @@ type StoryAudioUpdate struct {
 	VoiceID *int64
 }
 
-// UpdateAudio updates the row and records the audit event atomically. Inside
+// UpdateAudio updates the row and records the audit event atomically. The new
+// audio supersedes a separate recording by its voice, which it removes. Inside
 // a caller's transaction the row stays locked until that transaction commits,
 // so the caller can publish the file before commit in row-lock order.
 func (r *StoryRepository) UpdateAudio(ctx context.Context, id int64, u StoryAudioUpdate) error {
@@ -228,11 +229,17 @@ func (r *StoryRepository) UpdateAudio(ctx context.Context, id int64, u StoryAudi
 		if u.KeepExisting && before.hasAudio() {
 			return ErrStoryHasAudio
 		}
-		return r.UpdateByID(ctx, id, map[string]any{
+		voiceID := cmp.Or(u.VoiceID, before.VoiceID)
+		if err := r.UpdateByID(ctx, id, map[string]any{
 			"audio_file":       u.AudioFile,
 			"duration_seconds": u.DurationSeconds,
-			"voice_id":         cmp.Or(u.VoiceID, before.VoiceID),
-		})
+			"voice_id":         voiceID,
+		}); err != nil || voiceID == nil {
+			return err
+		}
+		err := DBFromContext(ctx, r.db).WithContext(ctx).
+			Delete(&models.StoryRecording{StoryID: id, VoiceID: *voiceID}).Error
+		return ParseDBError(err)
 	})
 }
 

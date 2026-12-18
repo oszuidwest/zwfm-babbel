@@ -99,6 +99,10 @@ Scenario: 13 stories that are not breaking news, 4 stories for each bulletin, on
 
 All 13 stories air 3 or 4 times in 12 bulletins (48 slots). The `RAND()` function makes different combinations.
 
+## Several Newsreaders
+
+A station can have more than one human newsreader. Each newsreader is a voice, and a user can be linked to the voice they read with (`voice_id` on the user, also returned by `GET /sessions/current`). The story audio is the recording of the story's own voice, as before. Other voices can record the story too: `POST /stories/{id}/recordings/{voice_id}` stores a recording per voice, and `GET /stories/{id}/recordings` lists the story audio and those recordings. A take of the story's own voice, or the first take of a story without audio, becomes the story audio in that voice, as an upload with `voice_id` does. Babbel decides this when it publishes the take, with the story locked, so every take lands with the voice in the path. Story audio in a voice replaces that voice's separate recording.
+
 ## Bulletin File Cleanup
 
 Each bulletin WAV file uses approximately 15 MB. A background service deletes the old files automatically. The same retention period applies to finished job records. Bulletin records stay as an audit trail.
@@ -108,6 +112,7 @@ Each bulletin WAV file uses approximately 15 MB. A background service deletes th
 - The service removes the files that have no database record.
 - The service removes abandoned audio conversions older than 24 hours directly in `./audio/processed`: `*.processing` directories, and `*.processing.wav` files left by earlier releases. It never follows symlinks and logs each removal.
 - The service removes regular files older than 24 hours from `./audio/temp` (upload and TTS inputs). It never follows symlinks or enters directories, and it refuses to sweep a temporary directory that is also the processed or output directory.
+- The service removes recording files (`recording_*` in `./audio/processed`) older than 24 hours that no story recording references, such as replaced and deleted recordings.
 - Set the retention period with `BABBEL_BULLETIN_RETENTION` (default: `336h` = 14 days). The value must be greater than zero.
 
 ## Bulletin Structure
@@ -439,6 +444,8 @@ PUT    /api/v1/stations/{id}         # Update station
 GET    /api/v1/stories               # List stories (with filters)
 POST   /api/v1/stories               # Create story
 GET    /api/v1/stories/{id}/audio    # Download story audio
+GET    /api/v1/stories/{id}/recordings              # List the recordings per voice
+POST   /api/v1/stories/{id}/recordings/{voice_id}   # Upload a voice's recording
 POST   /api/v1/stories/{id}/tts     # Generate audio via ElevenLabs TTS
 
 # Settings

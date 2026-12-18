@@ -83,6 +83,21 @@ var migrations = []migration{
     ADD COLUMN voice_id INT NULL AFTER role,
     ADD CONSTRAINT fk_users_voice FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE SET NULL`,
 	}},
+	{7, []string{
+		// Lets several newsreaders record the same story. The story audio is
+		// the recording of the story's own voice; this table holds those of
+		// other voices, one per voice, in random files under the processed
+		// audio directory.
+		`CREATE TABLE story_recordings (
+    story_id INT NOT NULL,
+    voice_id INT NOT NULL,
+    audio_file VARCHAR(255) NOT NULL,
+    duration_seconds DECIMAL(8,2) NOT NULL,
+    PRIMARY KEY (story_id, voice_id),
+    CONSTRAINT fk_story_recordings_story FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    CONSTRAINT fk_story_recordings_voice FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE RESTRICT
+)`,
+	}},
 }
 
 // dropOldStationVoiceColumns is migration 5. It drops the columns that held
