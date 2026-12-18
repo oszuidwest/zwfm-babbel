@@ -90,7 +90,9 @@ type StationStatus struct {
 	ID   int64
 	Name string
 	// Eligible counts the stories a bulletin on the given date can choose
-	// from, by the rules of [StoryRepository.GetStoriesForBulletin].
+	// from, by the rules of [StoryRepository.GetStoriesForBulletin]. For a
+	// station that keeps each bulletin to one voice it is the most stories
+	// one linked voice recorded, by [StoryRepository.RecordingCounts].
 	Eligible       int
 	LastBulletinAt *time.Time
 }
@@ -102,14 +104,20 @@ func (r *StationRepository) Statuses(ctx context.Context, date time.Time) ([]Sta
 		Select("sv.station_id, COUNT(*) AS n").
 		Joins("JOIN station_voices sv ON sv.voice_id = stories.voice_id").
 		Group("sv.station_id")
+	perVoice := bulletinEligible(r.db.Model(&models.Story{}), date).
+		Select("sv.station_id, COUNT(*) AS n").
+		Joins("JOIN " + storyTakes + " ON takes.story_id = stories.id").
+		Joins("JOIN station_voices sv ON sv.voice_id = takes.voice_id").
+		Group("sv.station_id, sv.voice_id")
 	latest := r.db.Model(&models.Bulletin{}).
 		Select("station_id, MAX(created_at) AS at").
 		Group("station_id")
 
 	var statuses []StationStatus
 	err := r.db.WithContext(ctx).Model(&models.Station{}).
-		Select("stations.id, stations.name, COALESCE(e.n, 0) AS eligible, b.at AS last_bulletin_at").
+		Select("stations.id, stations.name, COALESCE(IF(stations.mix_voices, e.n, v.n), 0) AS eligible, b.at AS last_bulletin_at").
 		Joins("LEFT JOIN (?) e ON e.station_id = stations.id", eligible).
+		Joins("LEFT JOIN (SELECT station_id, MAX(n) AS n FROM (?) p GROUP BY station_id) v ON v.station_id = stations.id", perVoice).
 		Joins("LEFT JOIN (?) b ON b.station_id = stations.id", latest).
 		Order("stations.id").
 		Scan(&statuses).Error

@@ -92,6 +92,13 @@ func (f *oneVoiceFixture) played(t *testing.T) []int64 {
 func TestBulletinService_OneVoice(t *testing.T) {
 	f := newOneVoiceFixture(t)
 	f.roster(t, f.reader.ID)
+	statuses, err := f.stations.Statuses(t.Context(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(statuses, func(s repository.StationStatus) bool { return s.ID == f.stationID }); i < 0 || statuses[i].Eligible != 3 {
+		t.Fatalf("statuses = %+v, want 3 eligible stories, the own voice's", statuses)
+	}
 	if got, want := f.played(t), []int64{f.stories[0].ID, f.stories[1].ID}; !slices.Equal(got, want) {
 		t.Fatalf("rostered reader played %v, want its recordings %v", got, want)
 	}
