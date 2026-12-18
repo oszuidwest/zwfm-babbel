@@ -406,7 +406,7 @@ Every minute Babbel sends one JSON snapshot to the trapper item `babbel.status`.
 | Item key | Value |
 |---|---|
 | `babbel.status` | the snapshot |
-| `babbel.station.eligible[<id>]` | stories a bulletin generated now could choose from |
+| `babbel.station.eligible[<id>]` | stories a bulletin generated now could choose from; for a station with `mix_voices` off, the most stories one of its voices recorded |
 | `babbel.station.last_bulletin_age[<id>]` | seconds since the latest bulletin, `-1` when there is none |
 | `babbel.alert["<key>"]` | `1` while the alert condition is active, `0` after its recovery |
 
