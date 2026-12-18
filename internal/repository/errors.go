@@ -38,6 +38,10 @@ var (
 	// ErrStoryDateOrder indicates an update that would end a story before it starts.
 	ErrStoryDateOrder = errors.New("story end date before start date")
 
+	// ErrModified indicates a conditional write to a row that no longer has
+	// a revision the client read.
+	ErrModified = errors.New("modified since the given revision")
+
 	// ErrDeleteEventMismatch indicates a conditional restore whose delete
 	// audit event is not the current deletion of the story.
 	ErrDeleteEventMismatch = errors.New("delete event is not the current deletion of the story")

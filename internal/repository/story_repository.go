@@ -16,6 +16,8 @@ import (
 // Nil pointer fields are not updated.
 type StoryUpdate struct {
 	ActorUserID *int64 `gorm:"-"`
+	// IfMatch, if not nil, lists the revisions the story must have.
+	IfMatch []int64 `gorm:"-"`
 
 	Title      *string            `gorm:"column:title"`
 	Text       *string            `gorm:"column:text"`
@@ -140,7 +142,7 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 	if len(updateMap) == 0 {
 		return nil
 	}
-	return r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, func(ctx context.Context, before *storyAuditRow) error {
+	return r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, u.IfMatch, func(ctx context.Context, before *storyAuditRow) error {
 		// Compare calendar days, as stored, whatever the time and zone of a date.
 		day := func(d *models.Date) string { return time.Time(*d).Format(time.DateOnly) }
 		start, end := day(cmp.Or(u.StartDate, &before.StartDate)), day(cmp.Or(u.EndDate, &before.EndDate))
@@ -156,8 +158,9 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 }
 
 // SoftDelete marks a story as deleted without removing it from the database.
-func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID *int64) error {
-	return r.withAudit(ctx, id, models.AuditActionDelete, actorUserID, func(ctx context.Context, before *storyAuditRow) error {
+// A non-nil ifMatch lists the revisions the story must have.
+func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []int64) error {
+	return r.withAudit(ctx, id, models.AuditActionDelete, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {
 		if before.DeletedAt != nil {
 			return nil
 		}
@@ -166,9 +169,10 @@ func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID 
 }
 
 // Restore clears the deleted_at timestamp. With deleteEventID, a deleted story
-// is restored only when that delete audit event is its current deletion.
-func (r *StoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64) error {
-	return r.withAudit(ctx, id, models.AuditActionRestore, actorUserID, func(ctx context.Context, before *storyAuditRow) error {
+// is restored only when that delete audit event is its current deletion. A
+// non-nil ifMatch lists the revisions the story must have.
+func (r *StoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []int64) error {
+	return r.withAudit(ctx, id, models.AuditActionRestore, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {
 		db := DBFromContext(ctx, r.db)
 		if deleteEventID != nil && before.DeletedAt != nil {
 			if err := r.checkCurrentDeletion(ctx, id, *deleteEventID); err != nil {
@@ -224,7 +228,7 @@ type StoryAudioUpdate struct {
 // a caller's transaction the row stays locked until that transaction commits,
 // so the caller can publish the file before commit in row-lock order.
 func (r *StoryRepository) UpdateAudio(ctx context.Context, id int64, u StoryAudioUpdate) error {
-	return r.withAudit(ctx, id, u.Action, u.ActorUserID, func(ctx context.Context, before *storyAuditRow) error {
+	return r.withAudit(ctx, id, u.Action, u.ActorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
 		if u.KeepExisting && before.hasAudio() {
 			return ErrStoryHasAudio
 		}
@@ -253,7 +257,8 @@ func (r *StoryRepository) ExpireStoriesPastEndDate(ctx context.Context) (int64, 
 		if len(ids) == 0 {
 			return nil
 		}
-		if err := db.Model(&models.Story{}).Where("id IN ?", ids).Update("status", models.StoryStatusExpired).Error; err != nil {
+		if err := db.Model(&models.Story{}).Where("id IN ?", ids).
+			Updates(map[string]any{"status": models.StoryStatusExpired, "revision": gorm.Expr("revision + 1")}).Error; err != nil {
 			return ParseDBError(err)
 		}
 		changes, err := auditChanges(map[string]any{"status": models.StoryStatusActive},

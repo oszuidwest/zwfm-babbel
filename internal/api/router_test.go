@@ -57,6 +57,18 @@ func TestCORSMiddlewareAllowOriginHeader(t *testing.T) {
 	}
 }
 
+// A cross-origin editor sends If-Match and reads the ETag of a story.
+func TestCORSMiddlewareAllowsConditionalStoryWrites(t *testing.T) {
+	t.Parallel()
+	recorder := performCORSRequest(t, "https://app.example.com", "https://app.example.com")
+	if got := recorder.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(got, "If-Match") {
+		t.Fatalf("Access-Control-Allow-Headers = %q, want If-Match", got)
+	}
+	if got := recorder.Header().Get("Access-Control-Expose-Headers"); got != "ETag" {
+		t.Fatalf("Access-Control-Expose-Headers = %q, want ETag", got)
+	}
+}
+
 func performCORSRequest(t *testing.T, origin, allowedOrigins string) *httptest.ResponseRecorder {
 	t.Helper()
 
