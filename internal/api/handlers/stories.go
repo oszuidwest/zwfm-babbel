@@ -44,50 +44,43 @@ func (h *Handlers) GetStory(c *gin.Context) {
 	storyResponse(c, story)
 }
 
-// storyResponse sends story with its revision as the ETag, which a later
-// write can send back in If-Match.
+// storyResponse sends story with its ETag, which a later write can send back
+// in If-Match.
 func storyResponse(c *gin.Context, story *models.Story) {
-	c.Header("ETag", fmt.Sprintf(`"%d"`, story.Revision))
+	c.Header("ETag", models.StoryETag(story.Revision))
 	utils.Success(c, story)
 }
 
-// storyIfMatch reads the If-Match revisions of a story write. Nil means no
-// condition: no header, or "*", which any existing story matches. A weak tag
-// or a tag that is not a revision matches nothing, so a header of only such
-// tags gives an empty, non-nil list. A malformed header gets a 422.
-func storyIfMatch(c *gin.Context) ([]int64, bool) {
+// storyIfMatch reads the If-Match entity tags of a story write. Nil means no
+// condition: no header, or "*", which any existing story matches. A header
+// without tags, such as an empty one, or with an unquoted tag gets a 422, so
+// a client never writes unconditionally by mistake.
+func storyIfMatch(c *gin.Context) ([]string, bool) {
 	values := c.Request.Header.Values("If-Match")
-	if len(values) == 0 {
-		return nil, true
-	}
 	header := strings.TrimSpace(strings.Join(values, ","))
-	if header == "*" {
+	if len(values) == 0 || header == "*" {
 		return nil, true
 	}
-	revisions := []int64{}
-	for rest := header; ; {
-		rest = strings.TrimLeft(rest, " \t,")
-		if rest == "" {
+	var tags []string
+	for tag := range strings.SplitSeq(header, ",") {
+		if tag = strings.TrimSpace(tag); tag == "" {
+			continue
+		}
+		opaque, open := strings.CutPrefix(strings.TrimPrefix(tag, "W/"), `"`)
+		opaque, closed := strings.CutSuffix(opaque, `"`)
+		if !open || !closed || strings.Contains(opaque, `"`) {
+			tags = nil
 			break
 		}
-		weak := strings.HasPrefix(rest, "W/")
-		opaque, ok := strings.CutPrefix(strings.TrimPrefix(rest, "W/"), `"`)
-		var tag string
-		if ok {
-			tag, rest, ok = strings.Cut(opaque, `"`)
-		}
-		if !ok {
-			utils.ProblemValidationError(c, "The request contains invalid data", apperrors.FieldError{
-				Field: "If-Match", Code: apperrors.CodeInvalidFormat, Message: `must be "*" or a list of entity tags such as "3"`,
-			})
-			return nil, false
-		}
-		// Strong comparison: a weak tag never matches, and "03" is not "3".
-		if revision, err := strconv.ParseInt(tag, 10, 64); err == nil && !weak && strconv.FormatInt(revision, 10) == tag {
-			revisions = append(revisions, revision)
-		}
+		tags = append(tags, tag)
 	}
-	return revisions, true
+	if tags == nil {
+		utils.ProblemValidationError(c, "The request contains invalid data", apperrors.FieldError{
+			Field: "If-Match", Code: apperrors.CodeInvalidFormat, Message: `must be "*" or a list of entity tags such as "3"`,
+		})
+		return nil, false
+	}
+	return tags, true
 }
 
 // CreateStory accepts a JSON story payload and persists a scheduled story.
@@ -162,7 +155,7 @@ func (h *Handlers) UpdateStory(c *gin.Context) {
 	storyResponse(c, updated)
 }
 
-func toStoryUpdateServiceRequest(req utils.StoryUpdateRequest, actorUserID *int64, ifMatch []int64) *services.UpdateStoryRequest {
+func toStoryUpdateServiceRequest(req utils.StoryUpdateRequest, actorUserID *int64, ifMatch []string) *services.UpdateStoryRequest {
 	var weekdays *models.Weekdays
 	if req.Weekdays != nil {
 		w := models.Weekdays(*req.Weekdays) // #nosec G115 - binding limits weekdays to 0-127
@@ -252,7 +245,7 @@ func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 		}
 		storyResponse(c, updated)
 	case *req.DeletedAt == "":
-		restored, err := h.storySvc.Restore(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c), ifMatch), req.DeleteEventID.Value)
+		restored, err := h.storySvc.Restore(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c), nil), req.DeleteEventID.Value, ifMatch)
 		if err != nil {
 			handleServiceError(c, err, "Story")
 			return

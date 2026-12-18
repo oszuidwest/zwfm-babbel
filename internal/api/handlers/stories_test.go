@@ -70,14 +70,12 @@ func TestStoryIfMatch(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		headers []string
-		want    []int64
+		want    []string
 	}{
 		{name: "absent"},
-		{name: "any", headers: []string{"*"}},
-		{name: "revision", headers: []string{`"3"`}, want: []int64{3}},
-		{name: "list", headers: []string{` "3" ,"5"`, `"8"`}, want: []int64{3, 5, 8}},
-		{name: "weak and foreign tags", headers: []string{`W/"3", "x,y", "03", "4"`}, want: []int64{4}},
-		{name: "only a weak tag", headers: []string{`W/"3"`}, want: []int64{}},
+		{name: "any", headers: []string{" * "}},
+		{name: "tag", headers: []string{`"3"`}, want: []string{`"3"`}},
+		{name: "list over lines", headers: []string{` "3" ,W/"5"`, `""`}, want: []string{`"3"`, `W/"5"`, `""`}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -87,9 +85,8 @@ func TestStoryIfMatch(t *testing.T) {
 				c.Request.Header.Add("If-Match", header)
 			}
 
-			got, ok := storyIfMatch(c)
-			if !ok || !slices.Equal(got, tt.want) || (got == nil) != (tt.want == nil) {
-				t.Fatalf("storyIfMatch() = %#v, %v; want %#v", got, ok, tt.want)
+			if got, ok := storyIfMatch(c); !ok || !slices.Equal(got, tt.want) {
+				t.Fatalf("storyIfMatch() = %q, %v; want %q", got, ok, tt.want)
 			}
 		})
 	}
@@ -98,7 +95,7 @@ func TestStoryIfMatch(t *testing.T) {
 func TestStoryIfMatchRejectsMalformedHeader(t *testing.T) {
 	t.Parallel()
 
-	for _, header := range []string{`3`, `"3`, `"3"x`, `*, "3"`, `w/"3"`} {
+	for _, header := range []string{``, ` , `, `"`, `"3", 4`, `3`, `"3`, `"3"x`, `"x"y"`, `*, "3"`, `w/"3"`} {
 		t.Run(header, func(t *testing.T) {
 			t.Parallel()
 			recorder := httptest.NewRecorder()

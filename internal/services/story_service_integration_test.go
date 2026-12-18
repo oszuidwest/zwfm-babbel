@@ -23,7 +23,7 @@ type probingStoryRepository struct {
 	probe func()
 }
 
-func (r probingStoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []int64) error {
+func (r probingStoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error {
 	err := r.StoryRepository.Restore(ctx, id, actorUserID, deleteEventID, ifMatch)
 	r.probe()
 	return err
@@ -63,7 +63,7 @@ func TestStoryService_RestoreAppliesUpdateAtomically(t *testing.T) {
 	}
 
 	actor := int64(307)
-	restored, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{ActorUserID: &actor, StartDate: &start, EndDate: &start}, nil)
+	restored, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{ActorUserID: &actor, StartDate: &start, EndDate: &start}, nil, nil)
 	if err != nil {
 		t.Fatalf("Restore() error = %v", err)
 	}
@@ -114,7 +114,7 @@ func TestStoryService_RestoreRollsBackWhenUpdateFails(t *testing.T) {
 
 	// The end date lies before the start date, so the update fails after the restore ran.
 	start, end := "2030-01-02", "2030-01-01"
-	_, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{StartDate: &start, EndDate: &end}, nil)
+	_, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{StartDate: &start, EndDate: &end}, nil, nil)
 	if invalid, ok := errors.AsType[*apperrors.ValidationError](err); !ok || invalid.Errors[0].Code != apperrors.CodeDateOrder {
 		t.Fatalf("Restore() error = %v, want date_order validation error", err)
 	}
@@ -211,35 +211,5 @@ func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
 	saved, err := service.GetByID(t.Context(), story.ID)
 	if err != nil || *saved.VoiceID != b.ID || saved.Title != story.Title {
 		t.Fatalf("story after refused update = %+v, %v; want it unchanged", saved, err)
-	}
-}
-
-// If-Match applies to the story before the restore, not to the revision the
-// restore itself makes before the fields are written.
-func TestStoryService_RestoreChecksIfMatchOnce(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	_, story := createSelectableDeletedStory(t, db)
-	service := &StoryService{
-		storyRepo: repository.NewStoryRepository(db),
-		voiceRepo: repository.NewVoiceRepository(db),
-		txManager: repository.NewTxManager(db),
-	}
-	var stored models.Story
-	if err := db.Unscoped().First(&stored, story.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	title := "Restored"
-
-	_, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{Title: &title, IfMatch: []int64{stored.Revision - 1}}, nil)
-	if modified, ok := errors.AsType[*apperrors.ModifiedError](err); !ok || modified.Resource != "Story" {
-		t.Fatalf("Restore() with an older revision error = %v, want a Story ModifiedError", err)
-	}
-	restored, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{Title: &title, IfMatch: []int64{stored.Revision}}, nil)
-	if err != nil {
-		t.Fatalf("Restore() with the current revision error = %v", err)
-	}
-	if restored.DeletedAt.Valid || restored.Title != title || restored.Revision != stored.Revision+2 {
-		t.Fatalf("restored story = %q at revision %d, deleted %v; want %q at revision %d",
-			restored.Title, restored.Revision, restored.DeletedAt.Valid, title, stored.Revision+2)
 	}
 }

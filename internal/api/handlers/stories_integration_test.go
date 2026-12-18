@@ -84,6 +84,7 @@ func TestStoryIfMatchIntegration(t *testing.T) {
 		t.Fatalf("code = %q, want story.modified", problem.Code)
 	}
 	expect(send(http.MethodPatch, `"1"`, `{"status":"active"}`), http.StatusPreconditionFailed, "")
+	expect(send(http.MethodPatch, `"1"`, `{"deleted_at":"now"}`), http.StatusPreconditionFailed, "")
 	expect(send(http.MethodDelete, `"1"`, ""), http.StatusPreconditionFailed, "")
 	expect(send(http.MethodGet, "", ""), http.StatusOK, `"2"`)
 
@@ -91,6 +92,7 @@ func TestStoryIfMatchIntegration(t *testing.T) {
 	expect(send(http.MethodPut, "", `{"is_breaking":true}`), http.StatusOK, `"3"`)
 	expect(send(http.MethodPatch, "*", `{"status":"active"}`), http.StatusOK, `"4"`)
 	expect(send(http.MethodDelete, `"4"`, ""), http.StatusNoContent, "")
+	expect(send(http.MethodPatch, `"4"`, `{"deleted_at":"","title":"Restored"}`), http.StatusPreconditionFailed, "")
 	expect(send(http.MethodPatch, `"5"`, `{"deleted_at":"","title":"Restored"}`), http.StatusOK, `"7"`)
 
 	var saved models.Story
