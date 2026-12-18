@@ -92,13 +92,6 @@ func (f *oneVoiceFixture) played(t *testing.T) []int64 {
 func TestBulletinService_OneVoice(t *testing.T) {
 	f := newOneVoiceFixture(t)
 	f.roster(t, f.reader.ID)
-	statuses, err := f.stations.Statuses(t.Context(), time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if i := slices.IndexFunc(statuses, func(s repository.StationStatus) bool { return s.ID == f.stationID }); i < 0 || statuses[i].Eligible != 3 {
-		t.Fatalf("statuses = %+v, want 3 eligible stories, the own voice's", statuses)
-	}
 	if got, want := f.played(t), []int64{f.stories[0].ID, f.stories[1].ID}; !slices.Equal(got, want) {
 		t.Fatalf("rostered reader played %v, want its recordings %v", got, want)
 	}
@@ -122,6 +115,22 @@ func TestBulletinService_OneVoice(t *testing.T) {
 	f.played(t)
 	if !slices.Contains(f.alerts.resolved, f.voiceKey) {
 		t.Fatalf("resolved = %v, want %s once the rostered voice reads", f.alerts.resolved, f.voiceKey)
+	}
+}
+
+// Monitoring counts the recordings of a station's voices: with only the
+// reader linked, its two, where the stories' own voice counts none.
+func TestStationStatuses_OneVoice(t *testing.T) {
+	f := newOneVoiceFixture(t)
+	if err := f.db.Where("station_id = ? AND voice_id = ?", f.stationID, f.own).Delete(&models.StationVoice{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := f.stations.Statuses(t.Context(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(statuses, func(s repository.StationStatus) bool { return s.ID == f.stationID }); i < 0 || statuses[i].Eligible != 2 {
+		t.Fatalf("statuses = %+v, want 2 eligible stories for station %d", statuses, f.stationID)
 	}
 }
 
