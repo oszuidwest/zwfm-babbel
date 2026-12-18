@@ -246,6 +246,22 @@ func WriteTempFile(dir string, r io.Reader, pattern string) (string, error) {
 // StationRequest is the JSON body for creating or renaming a station.
 type StationRequest struct {
 	Name string `json:"name" binding:"required,notblank,max=255"`
+	// MixVoices defaults to true on create; an update without it keeps the
+	// stored value.
+	MixVoices *bool `json:"mix_voices"`
+}
+
+// RosterRequest is the JSON body that replaces a station's voice roster. An
+// empty Weekdays list clears it.
+type RosterRequest struct {
+	Weekdays []RosterWeekdayRequest `json:"weekdays" binding:"required,max=7,dive"`
+}
+
+// RosterWeekdayRequest names the voice that reads a station's bulletins on a
+// weekday, 0 being Sunday.
+type RosterWeekdayRequest struct {
+	Weekday *int   `json:"weekday" binding:"required,gte=0,lte=6"`
+	VoiceID *int64 `json:"voice_id" binding:"required,min=1"`
 }
 
 // VoiceRequest is the JSON body for creating a newsreader voice. The service
