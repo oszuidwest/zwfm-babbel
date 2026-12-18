@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
@@ -324,11 +325,15 @@ func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResu
 			return nil, &InvalidFilterError{Key: filter.Key, Field: filter.Field, Operator: filter.Operator,
 				Code: "unsupported", Reason: "operator not allowed on this field"}
 		}
-		voiceID, err := FilterField{Type: filterInteger}.bind(filter)
-		if err != nil {
+		if _, err := (FilterField{Type: filterInteger}).bind(filter); err != nil {
 			return nil, err
 		}
-		db = db.Where("NOT EXISTS (SELECT 1 FROM "+storyTakes+" WHERE takes.story_id = stories.id AND takes.voice_id = ?)", voiceID...)
+		voiceID, _ := strconv.ParseInt(filter.Values[0], 10, 64)
+		if voiceID < 1 {
+			return nil, &InvalidFilterError{Key: filter.Key, Field: filter.Field, Operator: filter.Operator,
+				Code: "out_of_range", Reason: "must be at least 1"}
+		}
+		db = db.Where("NOT EXISTS (SELECT 1 FROM "+storyTakes+" WHERE takes.story_id = stories.id AND takes.voice_id = ?)", voiceID)
 	}
 
 	return ApplyListQuery[models.Story](db, &filtered, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}})
