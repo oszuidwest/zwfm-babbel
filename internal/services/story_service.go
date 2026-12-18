@@ -48,8 +48,8 @@ type storyRepository interface {
 	GetByIDForWrite(context.Context, int64) (*models.Story, error)
 	Update(context.Context, int64, *repository.StoryUpdate) error
 	Exists(context.Context, int64) (bool, error)
-	SoftDelete(context.Context, int64, *int64) error
-	Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64) error
+	SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []int64) error
+	Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []int64) error
 	UpdateAudio(context.Context, int64, repository.StoryAudioUpdate) error
 	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.Story], error)
 }
@@ -117,6 +117,8 @@ type CreateStoryRequest struct {
 // Dates use YYYY-MM-DD in the server's local timezone.
 type UpdateStoryRequest struct {
 	ActorUserID *int64
+	// IfMatch, if not nil, lists the revisions the story must have.
+	IfMatch []int64
 
 	Title      *string
 	Text       *string
@@ -195,6 +197,7 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 
 	updates := &repository.StoryUpdate{
 		ActorUserID: req.ActorUserID,
+		IfMatch:     req.IfMatch,
 		Title:       req.Title,
 		Text:        req.Text,
 		VoiceID:     req.VoiceID,
@@ -312,9 +315,10 @@ func (s *StoryService) Exists(ctx context.Context, id int64) (bool, error) {
 	return exists, nil
 }
 
-// SoftDelete hides a story without removing its row.
-func (s *StoryService) SoftDelete(ctx context.Context, id int64, actorUserID *int64) error {
-	err := s.storyRepo.SoftDelete(ctx, id, actorUserID)
+// SoftDelete hides a story without removing its row. A non-nil ifMatch lists
+// the revisions the story must have.
+func (s *StoryService) SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []int64) error {
+	err := s.storyRepo.SoftDelete(ctx, id, actorUserID, ifMatch)
 	if err != nil {
 		return apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpDelete, err)
 	}
@@ -325,10 +329,11 @@ func (s *StoryService) SoftDelete(ctx context.Context, id int64, actorUserID *in
 // Restore restores and updates a story atomically, including its audit events.
 // update must be non-nil; an empty update only restores. For a deleted story, a
 // deleteEventID that is not its current deletion is a story.delete_event_mismatch conflict.
+// update.IfMatch applies to the story as it was before the restore.
 func (s *StoryService) Restore(ctx context.Context, id int64, update *UpdateStoryRequest, deleteEventID *int64) (*models.Story, error) {
 	var story *models.Story
 	err := inTransaction(ctx, s.txManager, "Story", apperrors.OpUpdate, func(txCtx context.Context) error {
-		if err := s.storyRepo.Restore(txCtx, id, update.ActorUserID, deleteEventID); err != nil {
+		if err := s.storyRepo.Restore(txCtx, id, update.ActorUserID, deleteEventID, update.IfMatch); err != nil {
 			if errors.Is(err, repository.ErrDeleteEventMismatch) {
 				return apperrors.ConflictWithCause("story.delete_event_mismatch",
 					fmt.Sprintf("Delete event %d is not the current deletion of story %d", *deleteEventID, id),
@@ -336,8 +341,11 @@ func (s *StoryService) Restore(ctx context.Context, id int64, update *UpdateStor
 			}
 			return apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpUpdate, err)
 		}
+		// The restore checked If-Match; its own new revision must not fail the fields.
+		fields := *update
+		fields.IfMatch = nil
 		var err error
-		story, err = s.Update(txCtx, id, update)
+		story, err = s.Update(txCtx, id, &fields)
 		return err
 	})
 	if err != nil {

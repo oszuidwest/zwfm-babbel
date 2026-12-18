@@ -524,7 +524,7 @@ describe('openapi.yaml contract invariants', () => {
     Story: [
       'id', 'title', 'text', 'voice_id', 'audio_file', 'audio_url', 'duration_seconds',
       'status', 'start_date', 'end_date', 'weekdays', 'is_breaking', 'external_id', 'external_url',
-      'created_at', 'updated_at', 'deleted_at'
+      'created_at', 'updated_at', 'deleted_at', 'revision'
     ],
     User: [
       'id', 'username', 'full_name', 'email', 'role', 'last_login_at',

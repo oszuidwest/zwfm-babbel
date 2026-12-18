@@ -3,6 +3,7 @@ package handlers
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
@@ -40,7 +41,53 @@ func (h *Handlers) GetStory(c *gin.Context) {
 		return
 	}
 
+	storyResponse(c, story)
+}
+
+// storyResponse sends story with its revision as the ETag, which a later
+// write can send back in If-Match.
+func storyResponse(c *gin.Context, story *models.Story) {
+	c.Header("ETag", fmt.Sprintf(`"%d"`, story.Revision))
 	utils.Success(c, story)
+}
+
+// storyIfMatch reads the If-Match revisions of a story write. Nil means no
+// condition: no header, or "*", which any existing story matches. A weak tag
+// or a tag that is not a revision matches nothing, so a header of only such
+// tags gives an empty, non-nil list. A malformed header gets a 422.
+func storyIfMatch(c *gin.Context) ([]int64, bool) {
+	values := c.Request.Header.Values("If-Match")
+	if len(values) == 0 {
+		return nil, true
+	}
+	header := strings.TrimSpace(strings.Join(values, ","))
+	if header == "*" {
+		return nil, true
+	}
+	revisions := []int64{}
+	for rest := header; ; {
+		rest = strings.TrimLeft(rest, " \t,")
+		if rest == "" {
+			break
+		}
+		weak := strings.HasPrefix(rest, "W/")
+		opaque, ok := strings.CutPrefix(strings.TrimPrefix(rest, "W/"), `"`)
+		var tag string
+		if ok {
+			tag, rest, ok = strings.Cut(opaque, `"`)
+		}
+		if !ok {
+			utils.ProblemValidationError(c, "The request contains invalid data", apperrors.FieldError{
+				Field: "If-Match", Code: apperrors.CodeInvalidFormat, Message: `must be "*" or a list of entity tags such as "3"`,
+			})
+			return nil, false
+		}
+		// Strong comparison: a weak tag never matches, and "03" is not "3".
+		if revision, err := strconv.ParseInt(tag, 10, 64); err == nil && !weak && strconv.FormatInt(revision, 10) == tag {
+			revisions = append(revisions, revision)
+		}
+	}
+	return revisions, true
 }
 
 // CreateStory accepts a JSON story payload and persists a scheduled story.
@@ -92,6 +139,10 @@ func (h *Handlers) UpdateStory(c *gin.Context) {
 	if !ok {
 		return
 	}
+	ifMatch, ok := storyIfMatch(c)
+	if !ok {
+		return
+	}
 
 	var req utils.StoryUpdateRequest
 	if !utils.BindJSON(c, &req) {
@@ -102,16 +153,16 @@ func (h *Handlers) UpdateStory(c *gin.Context) {
 		return
 	}
 
-	updated, err := h.storySvc.Update(c.Request.Context(), id, toStoryUpdateServiceRequest(req, actorUserID(c)))
+	updated, err := h.storySvc.Update(c.Request.Context(), id, toStoryUpdateServiceRequest(req, actorUserID(c), ifMatch))
 	if err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
 
-	utils.Success(c, updated)
+	storyResponse(c, updated)
 }
 
-func toStoryUpdateServiceRequest(req utils.StoryUpdateRequest, actorUserID *int64) *services.UpdateStoryRequest {
+func toStoryUpdateServiceRequest(req utils.StoryUpdateRequest, actorUserID *int64, ifMatch []int64) *services.UpdateStoryRequest {
 	var weekdays *models.Weekdays
 	if req.Weekdays != nil {
 		w := models.Weekdays(*req.Weekdays) // #nosec G115 - binding limits weekdays to 0-127
@@ -120,6 +171,7 @@ func toStoryUpdateServiceRequest(req utils.StoryUpdateRequest, actorUserID *int6
 
 	return &services.UpdateStoryRequest{
 		ActorUserID: actorUserID,
+		IfMatch:     ifMatch,
 		Title:       req.Title,
 		Text:        req.Text,
 		VoiceID:     req.VoiceID,
@@ -138,8 +190,12 @@ func (h *Handlers) DeleteStory(c *gin.Context) {
 	if !ok {
 		return
 	}
+	ifMatch, ok := storyIfMatch(c)
+	if !ok {
+		return
+	}
 
-	if err := h.storySvc.SoftDelete(c.Request.Context(), id, actorUserID(c)); err != nil {
+	if err := h.storySvc.SoftDelete(c.Request.Context(), id, actorUserID(c), ifMatch); err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
@@ -152,6 +208,10 @@ func (h *Handlers) DeleteStory(c *gin.Context) {
 // and accepts no other fields.
 func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 	id, ok := utils.IDParam(c)
+	if !ok {
+		return
+	}
+	ifMatch, ok := storyIfMatch(c)
 	if !ok {
 		return
 	}
@@ -185,19 +245,19 @@ func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 			Message: "Story fields other than status require deleted_at \"\" (restore); use PUT to update a story",
 		})
 	case req.DeletedAt == nil:
-		updated, err := h.storySvc.Update(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c)))
+		updated, err := h.storySvc.Update(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c), ifMatch))
 		if err != nil {
 			handleServiceError(c, err, "Story")
 			return
 		}
-		utils.Success(c, updated)
+		storyResponse(c, updated)
 	case *req.DeletedAt == "":
-		restored, err := h.storySvc.Restore(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c)), req.DeleteEventID.Value)
+		restored, err := h.storySvc.Restore(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c), ifMatch), req.DeleteEventID.Value)
 		if err != nil {
 			handleServiceError(c, err, "Story")
 			return
 		}
-		utils.Success(c, restored)
+		storyResponse(c, restored)
 	case fields != utils.StoryUpdateRequest{}:
 		utils.ProblemValidationError(c, "The request contains invalid data", apperrors.FieldError{
 			Field:   apperrors.FieldRequest,
@@ -205,7 +265,7 @@ func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 			Message: "A soft delete cannot be combined with other fields",
 		})
 	default:
-		if err := h.storySvc.SoftDelete(c.Request.Context(), id, actorUserID(c)); err != nil {
+		if err := h.storySvc.SoftDelete(c.Request.Context(), id, actorUserID(c), ifMatch); err != nil {
 			handleServiceError(c, err, "Story")
 			return
 		}

@@ -306,6 +306,11 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 			wantStatus: http.StatusGone, wantLevel: "DEBUG", wantType: "deleted",
 		},
 		{
+			name:       "story changed since If-Match",
+			respond:    serviceError(apperrors.TranslateRepoErrorWithID("Story", 1, apperrors.OpUpdate, repository.ErrModified)),
+			wantStatus: http.StatusPreconditionFailed, wantLevel: "DEBUG", wantType: "modified",
+		},
+		{
 			name:       "canceled audio upload",
 			respond:    endRequest(context.WithCancel, apperrors.Audio("Story", "convert", context.Canceled)),
 			wantStatus: utils.StatusClientClosedRequest, wantLevel: "DEBUG", wantType: "client_canceled",
@@ -483,6 +488,12 @@ func TestHandleServiceError_ContractStatuses(t *testing.T) {
 			err:        apperrors.Conflict("story.no_text", "Story has no text for TTS generation", "Add text"),
 			wantStatus: http.StatusConflict,
 			wantCode:   "story.no_text",
+		},
+		{
+			name:       "story changed since If-Match",
+			err:        apperrors.TranslateRepoErrorWithID("Story", 1, apperrors.OpUpdate, fmt.Errorf("transaction failed: %w", repository.ErrModified)),
+			wantStatus: http.StatusPreconditionFailed,
+			wantCode:   "story.modified",
 		},
 		{
 			name:       "reference removed concurrently",

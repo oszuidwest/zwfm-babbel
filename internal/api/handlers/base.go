@@ -126,6 +126,16 @@ func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 		return
 	}
 
+	if modified, ok := errors.AsType[*apperrors.ModifiedError](err); ok {
+		logError(modified.Resource, "modified", err)
+		utils.ProblemExtended(c, http.StatusPreconditionFailed,
+			modified.Error(),
+			strings.ToLower(modified.Resource)+".modified",
+			fmt.Sprintf("Read the %s again and send its current ETag in If-Match", strings.ToLower(modified.Resource)),
+		)
+		return
+	}
+
 	if dependency, ok := errors.AsType[*apperrors.DependencyError](err); ok {
 		logErrorWithCause(dependency.Resource, "has_dependencies", err, dependency.Unwrap())
 		utils.ProblemExtended(c, http.StatusConflict,
@@ -319,7 +329,7 @@ func conflictType(code string) string {
 // failures log at Error.
 func errorLevel(errorType string) slog.Level {
 	switch errorType {
-	case "not_found", "duplicate", "has_dependencies", "validation_failed", "conflict", "deleted", "client_canceled":
+	case "not_found", "duplicate", "has_dependencies", "modified", "validation_failed", "conflict", "deleted", "client_canceled":
 		// Client errors and disconnects: the response tells the client what
 		// to fix, or nobody reads it, and the access log records the status.
 		return slog.LevelDebug

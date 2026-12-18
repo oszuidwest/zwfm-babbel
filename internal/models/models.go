@@ -45,6 +45,8 @@ type Story struct {
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 	DeletedAt   gorm.DeletedAt `gorm:"index" json:"deleted_at"`
+	// Revision rises with every recorded change; the story's ETag quotes it.
+	Revision int64 `gorm:"not null;default:1" json:"revision"`
 
 	Voice *Voice `gorm:"foreignKey:VoiceID" json:"-"`
 

@@ -270,7 +270,7 @@ func TestStoryAudioForMissingOrDeletedStoryKeepsPublishedFile(t *testing.T) {
 	if err := service.ProcessAudio(t.Context(), deleted.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.NewStoryRepository(db).SoftDelete(t.Context(), deleted.ID, nil); err != nil {
+	if err := repository.NewStoryRepository(db).SoftDelete(t.Context(), deleted.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// A file can outlive its story row.
