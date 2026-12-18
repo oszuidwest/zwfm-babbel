@@ -35,12 +35,17 @@ const maxJSONRequestBodyBytes int64 = 1 << 20
 // IDParam parses the positive integer id path parameter. On failure it writes
 // a 422 naming the id parameter and returns false.
 func IDParam(c *gin.Context) (int64, bool) {
-	raw := c.Param("id")
+	return NamedIDParam(c, "id")
+}
+
+// NamedIDParam is [IDParam] for the path parameter called name.
+func NamedIDParam(c *gin.Context, name string) (int64, bool) {
+	raw := c.Param(name)
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err == nil && id > 0 {
 		return id, true
 	}
-	fe := apperrors.FieldError{Field: "id", Code: apperrors.CodeOutOfRange, Message: "must be a positive integer"}
+	fe := apperrors.FieldError{Field: name, Code: apperrors.CodeOutOfRange, Message: "must be a positive integer"}
 	switch {
 	case errors.Is(err, strconv.ErrRange):
 		fe.Message = "must be a positive 64-bit integer"
@@ -241,6 +246,22 @@ func WriteTempFile(dir string, r io.Reader, pattern string) (string, error) {
 // StationRequest is the JSON body for creating or renaming a station.
 type StationRequest struct {
 	Name string `json:"name" binding:"required,notblank,max=255"`
+	// MixVoices defaults to true on create; an update without it keeps the
+	// stored value.
+	MixVoices *bool `json:"mix_voices"`
+}
+
+// RosterRequest is the JSON body that replaces a station's voice roster. An
+// empty Weekdays list clears it.
+type RosterRequest struct {
+	Weekdays []RosterWeekdayRequest `json:"weekdays" binding:"required,max=7,dive"`
+}
+
+// RosterWeekdayRequest names the voice that reads a station's bulletins on a
+// weekday, 0 being Sunday.
+type RosterWeekdayRequest struct {
+	Weekday *int   `json:"weekday" binding:"required,gte=0,lte=6"`
+	VoiceID *int64 `json:"voice_id" binding:"required,min=1"`
 }
 
 // VoiceRequest is the JSON body for creating a newsreader voice. The service
@@ -272,6 +293,7 @@ type UserCreateRequest struct {
 	Password string             `json:"password" binding:"required"`
 	Email    *string            `json:"email" binding:"omitempty,email,max=255"`
 	Role     string             `json:"role" binding:"required,oneof=admin editor viewer"`
+	VoiceID  *int64             `json:"voice_id" binding:"omitempty,min=1"`
 	Metadata *datatypes.JSONMap `json:"metadata,omitempty"`
 }
 
@@ -285,6 +307,8 @@ type UserUpdateRequest struct {
 	Role      *string            `json:"role" binding:"omitempty,oneof=admin editor viewer"`
 	Metadata  *datatypes.JSONMap `json:"metadata,omitempty"`
 	Suspended *bool              `json:"suspended"`
+	// VoiceID links the user to the voice they read with; null unlinks.
+	VoiceID Optional[int64] `json:"voice_id"`
 }
 
 // StoryCreateRequest is the JSON body for creating scheduled news stories.

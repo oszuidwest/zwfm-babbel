@@ -23,9 +23,10 @@ func NewStationService(repo *repository.StationRepository, assetRepo *repository
 	return &StationService{repo: repo, assetRepo: assetRepo}
 }
 
-// Create persists a station. The unique name key rejects duplicate names.
-func (s *StationService) Create(ctx context.Context, name string) (*models.Station, error) {
-	station, err := s.repo.Create(ctx, name)
+// Create persists a station. The unique name key rejects duplicate names. A
+// nil mixVoices lets its bulletins mix voices.
+func (s *StationService) Create(ctx context.Context, name string, mixVoices *bool) (*models.Station, error) {
+	station, err := s.repo.Create(ctx, name, mixVoices)
 	if errors.Is(err, repository.ErrDuplicateKey) {
 		return nil, apperrors.DuplicateWithCause("Station", "name", name, err)
 	}
@@ -36,10 +37,10 @@ func (s *StationService) Create(ctx context.Context, name string) (*models.Stati
 	return station, nil
 }
 
-// Update renames a station. The unique name key rejects a name another
-// station has.
-func (s *StationService) Update(ctx context.Context, id int64, name string) (*models.Station, error) {
-	err := s.repo.Rename(ctx, id, name)
+// Update renames a station and sets mix_voices unless it is nil. The unique
+// name key rejects a name another station has.
+func (s *StationService) Update(ctx context.Context, id int64, name string, mixVoices *bool) (*models.Station, error) {
+	err := s.repo.Update(ctx, id, name, mixVoices)
 	if errors.Is(err, repository.ErrDuplicateKey) {
 		return nil, apperrors.DuplicateWithCause("Station", "name", name, err)
 	}
@@ -156,4 +157,33 @@ func checkFormatAssets(
 		check("bed.slot", b.Scope, b.Slot, models.AssetSound, b.IsRequired())
 	}
 	return issues
+}
+
+// GetRoster returns the voice that reads a station's bulletins per weekday
+// when the station keeps each bulletin to one voice.
+func (s *StationService) GetRoster(ctx context.Context, id int64) ([]models.RosterEntry, error) {
+	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
+		return nil, err
+	}
+	entries, err := s.repo.Roster(ctx, id)
+	return entries, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
+}
+
+// ReplaceRoster replaces a station's voice roster and returns it. Each
+// weekday may appear once, and each voice must be linked to the station.
+func (s *StationService) ReplaceRoster(ctx context.Context, id int64, entries []models.RosterEntry) ([]models.RosterEntry, error) {
+	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
+		return nil, err
+	}
+	err := s.repo.ReplaceRoster(ctx, id, entries)
+	switch {
+	case errors.Is(err, repository.ErrDuplicateKey):
+		return nil, apperrors.InvalidWithCause("weekdays", apperrors.CodeDuplicate, "a weekday appears more than once", err)
+	case errors.Is(err, repository.ErrForeignKeyViolation):
+		return nil, apperrors.InvalidWithCause("weekdays", apperrors.CodeNotFound, "every voice must be linked to the station", err)
+	case err != nil:
+		return nil, apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpUpdate, err)
+	}
+	entries, err = s.repo.Roster(ctx, id)
+	return entries, apperrors.TranslateRepoError("Station", apperrors.OpQuery, err)
 }

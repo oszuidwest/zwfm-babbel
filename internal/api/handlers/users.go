@@ -71,6 +71,7 @@ func (h *Handlers) CreateUser(c *gin.Context) {
 		Email:    email,
 		Password: req.Password,
 		Role:     req.Role,
+		VoiceID:  req.VoiceID,
 		Metadata: req.Metadata,
 	})
 	if err != nil {

@@ -76,6 +76,48 @@ var migrations = []migration{
 		`ALTER TABLE stations ADD COLUMN format JSON NULL`,
 	}},
 	dropOldStationVoiceColumns,
+	{6, []string{
+		// The voice a user reads with, so a client can list the stories that
+		// still need their recording. Deleting the voice unlinks the user.
+		`ALTER TABLE users
+    ADD COLUMN voice_id INT NULL AFTER role,
+    ADD CONSTRAINT fk_users_voice FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE SET NULL`,
+	}},
+	{7, []string{
+		// Lets several newsreaders record the same story. The story audio is
+		// the recording of the story's own voice; this table holds those of
+		// other voices, one per voice, in random files under the processed
+		// audio directory.
+		`CREATE TABLE story_recordings (
+    story_id INT NOT NULL,
+    voice_id INT NOT NULL,
+    audio_file VARCHAR(255) NOT NULL,
+    duration_seconds DECIMAL(8,2) NOT NULL,
+    PRIMARY KEY (story_id, voice_id),
+    CONSTRAINT fk_story_recordings_story FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    CONSTRAINT fk_story_recordings_voice FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE RESTRICT
+)`,
+	}},
+	{8, []string{
+		// Lets a station keep each bulletin to one voice. The default keeps
+		// every station as it was: a bulletin plays each story in its own
+		// voice.
+		`ALTER TABLE stations ADD COLUMN mix_voices BOOLEAN NOT NULL DEFAULT TRUE`,
+	}},
+	{9, []string{
+		// The voice that reads a station's bulletins per weekday, 0 being
+		// Sunday, when the station keeps each bulletin to one voice. The
+		// voice must be linked to the station, which then cannot unlink it.
+		`CREATE TABLE station_voice_roster (
+    station_id INT NOT NULL,
+    weekday TINYINT UNSIGNED NOT NULL,
+    voice_id INT NOT NULL,
+    PRIMARY KEY (station_id, weekday),
+    CONSTRAINT chk_station_voice_roster_weekday CHECK (weekday <= 6),
+    CONSTRAINT fk_station_voice_roster_station_voice FOREIGN KEY (station_id, voice_id)
+        REFERENCES station_voices(station_id, voice_id) ON DELETE RESTRICT
+)`,
+	}},
 }
 
 // dropOldStationVoiceColumns is migration 5. It drops the columns that held

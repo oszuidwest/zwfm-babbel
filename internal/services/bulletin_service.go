@@ -140,7 +140,7 @@ func (s *BulletinService) build(
 	}
 	defer cleanup()
 
-	stories, err := s.selectStories(ctx, stationID, blocks, dir)
+	stories, err := s.selectStories(ctx, station, blocks, dir)
 	if err != nil {
 		return 0, err
 	}
@@ -372,10 +372,28 @@ func shortageAlertKey(stationID int64) string {
 	return fmt.Sprintf("bulletin_shortage:%d", stationID)
 }
 
+// voiceAlertKey is the alert of a station that keeps each bulletin to one
+// voice, whose rostered voice recorded too few stories, so another voice
+// reads. A bulletin read by the rostered voice, a day the roster names no
+// voice for, or mixing voices again resolves it.
+func voiceAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin_voice:%d", stationID)
+}
+
+// breakingAlertKey is the alert of a station that keeps each bulletin to one
+// voice, whose bulletin leaves out breaking stories the reading voice did not
+// record. A bulletin that leaves out none resolves it: the voice recorded
+// them, they stopped being breaking or scheduled, or the station mixes
+// voices again.
+func breakingAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin_breaking:%d", stationID)
+}
+
 // ForgetStation resolves the alerts of a deleted station, which no later
 // bulletin can resolve.
 func (s *BulletinService) ForgetStation(ctx context.Context, stationID int64) {
-	for _, key := range []string{bulletinAlertKey(stationID), formatAlertKey(stationID), shortageAlertKey(stationID)} {
+	for _, key := range []string{bulletinAlertKey(stationID), formatAlertKey(stationID), shortageAlertKey(stationID), voiceAlertKey(stationID),
+		breakingAlertKey(stationID)} {
 		s.alerts.Resolve(ctx, key, fmt.Sprintf("Station %d deleted", stationID), "")
 	}
 }
@@ -453,12 +471,26 @@ func (s *BulletinService) GetLatest(
 }
 
 func (s *BulletinService) selectStories(
-	ctx context.Context, stationID int64, limit int, dir string,
+	ctx context.Context, station *models.Station, limit int, dir string,
 ) ([]repository.BulletinStoryData, error) {
-	stories, err := s.storyRepo.GetStoriesForBulletin(ctx, stationID, time.Now(), limit)
+	stationID, now := station.ID, time.Now()
+	var stories []repository.BulletinStoryData
+	var notes voiceNotes
+	var err error
+	if station.MixesVoices() {
+		stories, err = s.storyRepo.GetStoriesForBulletin(ctx, stationID, now, limit)
+	} else {
+		stories, notes, err = s.selectOneVoice(ctx, stationID, now, limit)
+	}
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 	}
+	s.raiseOrResolve(ctx, voiceAlertKey(stationID), notes.overruled,
+		fmt.Sprintf("Station %d bulletin not read by its rostered voice", stationID),
+		fmt.Sprintf("Station %d no longer needs a substitute for its rostered voice", stationID))
+	s.raiseOrResolve(ctx, breakingAlertKey(stationID), notes.skipped,
+		fmt.Sprintf("Station %d bulletin leaves out breaking stories its voice did not record", stationID),
+		fmt.Sprintf("Station %d no longer leaves out breaking stories for missing recordings", stationID))
 
 	stories, err = s.filterStoriesWithMissingAudio(stories, stationID, dir)
 	if err != nil {
@@ -487,6 +519,78 @@ func (s *BulletinService) selectStories(
 	}
 
 	return stories, nil
+}
+
+// voiceNotes explain, for the station's alerts, how a one-voice bulletin
+// differs from what the roster and the breaking stories ask; empty when it
+// does not.
+type voiceNotes struct {
+	overruled string // the rostered voice does not read
+	skipped   string // breaking stories the reading voice did not record
+}
+
+// selectOneVoice selects the stories of a bulletin read by the voice
+// pickReader picks, with notes for the station's alerts.
+func (s *BulletinService) selectOneVoice(
+	ctx context.Context, stationID int64, now time.Time, limit int,
+) ([]repository.BulletinStoryData, voiceNotes, error) {
+	var notes voiceNotes
+	counts, err := s.storyRepo.RecordingCounts(ctx, stationID, now)
+	if err != nil {
+		return nil, notes, err
+	}
+	roster, err := s.stationRepo.Roster(ctx, stationID)
+	if err != nil {
+		return nil, notes, err
+	}
+	reader, rostered := pickReader(counts, roster, now.Weekday(), limit)
+	if rostered != 0 && reader != rostered {
+		notes.overruled = fmt.Sprintf("Voice %d reads today's bulletins of station %d according to the roster, but recorded %d of the scheduled stories for %d story blocks. Voice %d, with %d, reads the bulletin instead. Record the stories with the rostered voice to put it on air.",
+			rostered, stationID, counts[rostered], limit, reader, counts[reader])
+	}
+	skipped, err := s.storyRepo.BreakingNotRecordedBy(ctx, stationID, reader, now)
+	if err != nil {
+		return nil, notes, err
+	}
+	if len(skipped) > 0 {
+		notes.skipped = fmt.Sprintf("Voice %d reads the bulletins of station %d but did not record breaking stories %v, so the bulletin leaves them out. Record them with that voice to put them on air.",
+			reader, stationID, skipped)
+	}
+	stories, err := s.storyRepo.GetStoriesForVoice(ctx, stationID, reader, now, limit)
+	return stories, notes, err
+}
+
+// raiseOrResolve logs and raises the station alert key with details, or
+// resolves it when details is empty.
+func (s *BulletinService) raiseOrResolve(ctx context.Context, key, details, summary, recovered string) {
+	if details == "" {
+		s.alerts.Resolve(ctx, key, recovered, "")
+		return
+	}
+	logger.Warn(summary, "alert", key, "details", details)
+	s.alerts.Alert(ctx, notify.Event{Key: key, Summary: summary, Details: details})
+}
+
+// pickReader returns the voice that reads a bulletin on weekday, and the
+// roster's voice for it or 0. The rostered voice reads when it recorded
+// enough stories, by counts, to fill limit story blocks, or no fewer than
+// any other voice. Otherwise the voice with the most recordings reads, the
+// lowest ID on a tie.
+func pickReader(counts map[int64]int, roster []models.RosterEntry, weekday time.Weekday, limit int) (reader, rostered int64) {
+	for voiceID, n := range counts {
+		if n > counts[reader] || n == counts[reader] && voiceID < reader {
+			reader = voiceID
+		}
+	}
+	for _, entry := range roster {
+		if entry.Weekday == int(weekday) {
+			rostered = entry.VoiceID
+		}
+	}
+	if rostered != 0 && counts[rostered] >= min(limit, counts[reader]) {
+		reader = rostered
+	}
+	return reader, rostered
 }
 
 // filterStoriesWithMissingAudio pins each story's recording in dir and skips

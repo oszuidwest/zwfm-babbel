@@ -271,6 +271,8 @@ func registerStationRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 	protected.DELETE("/stations/:id", perm(auth.ResourceStations, auth.ActionWrite), h.DeleteStation)
 	protected.GET("/stations/:id/format", perm(auth.ResourceStations, auth.ActionRead), h.GetStationFormat)
 	protected.PUT("/stations/:id/format", perm(auth.ResourceStations, auth.ActionWrite), h.SetStationFormat)
+	protected.GET("/stations/:id/voice-roster", perm(auth.ResourceStations, auth.ActionRead), h.GetStationRoster)
+	protected.PUT("/stations/:id/voice-roster", perm(auth.ResourceStations, auth.ActionWrite), h.SetStationRoster)
 }
 
 func registerVoiceRoutes(protected *gin.RouterGroup, deps *routerDeps) {
@@ -297,6 +299,10 @@ func registerStoryRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 		})
 	})
 	protected.POST("/stories/:id/audio", perm(auth.ResourceStories, auth.ActionWrite), extendUploadReadDeadline, h.UploadStoryAudio)
+	protected.GET("/stories/:id/recordings", perm(auth.ResourceStories, auth.ActionRead), h.ListStoryRecordings)
+	protected.POST("/stories/:id/recordings/:voice_id", perm(auth.ResourceStories, auth.ActionWrite), extendUploadReadDeadline, h.UploadStoryRecording)
+	protected.GET("/stories/:id/recordings/:voice_id/audio", perm(auth.ResourceStories, auth.ActionRead), h.ServeStoryRecording)
+	protected.DELETE("/stories/:id/recordings/:voice_id", perm(auth.ResourceStories, auth.ActionWrite), h.DeleteStoryRecording)
 	protected.POST("/stories/:id/tts", perm(auth.ResourceStories, auth.ActionWrite), h.GenerateStoryTTS)
 	protected.POST("/stories", perm(auth.ResourceStories, auth.ActionWrite), h.CreateStory)
 	protected.PUT("/stories/:id", perm(auth.ResourceStories, auth.ActionWrite), h.UpdateStory)

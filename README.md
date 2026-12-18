@@ -99,6 +99,17 @@ Scenario: 13 stories that are not breaking news, 4 stories for each bulletin, on
 
 All 13 stories air 3 or 4 times in 12 bulletins (48 slots). The `RAND()` function makes different combinations.
 
+## Several Newsreaders
+
+A station can have more than one human newsreader. Each newsreader is a voice, and a user can be linked to the voice they read with (`voice_id` on the user, also returned by `GET /sessions/current`). The story audio is the recording of the story's own voice, as before. Other voices can record the story too: `POST /stories/{id}/recordings/{voice_id}` stores a recording per voice, and `GET /stories/{id}/recordings` lists the story audio and those recordings. A take of the story's own voice, or the first take of a story without audio, becomes the story audio in that voice, as an upload with `voice_id` does. Babbel decides this when it publishes the take, with the story locked, so every take lands with the voice in the path. Story audio in a voice replaces that voice's separate recording. `GET /stories?filter[needs_recording_by]={voice_id}` keeps the stories a voice has not recorded yet; with the status and date filters it lists a newsreader's work for a recording session.
+
+The station setting `mix_voices` decides how a bulletin uses those recordings:
+
+- **`true` (the default)** - Selection works exactly as described in [Story Selection](#story-selection), and every story plays the story audio, in its own voice. A bulletin can mix voices.
+- **`false`** - Every bulletin is read by one voice. Babbel takes the voice of the weekday in the station's voice roster when it recorded enough of the scheduled stories to fill the story blocks, or no fewer than any other voice. Otherwise the voice linked to the station with the most recordings reads, and Babbel logs it and raises the `bulletin_voice:<id>` alert. Without a roster entry for the day, that voice reads without an alert. Babbel then selects only the stories the reading voice recorded, with the usual priorities, and plays the voice's station-voice assets. A breaking story the voice did not record is left out, and Babbel logs it and raises the `bulletin_breaking:<id>` alert with the story IDs.
+
+`GET` and `PUT /stations/{id}/voice-roster` read and replace the roster, one voice per weekday. A roster voice must be linked to the station, and its station-voice cannot be deleted while the roster names it.
+
 ## Bulletin File Cleanup
 
 Each bulletin WAV file uses approximately 15 MB. A background service deletes the old files automatically. The same retention period applies to finished job records. Bulletin records stay as an audit trail.
@@ -108,6 +119,7 @@ Each bulletin WAV file uses approximately 15 MB. A background service deletes th
 - The service removes the files that have no database record.
 - The service removes abandoned audio conversions older than 24 hours directly in `./audio/processed`: `*.processing` directories, and `*.processing.wav` files left by earlier releases. It never follows symlinks and logs each removal.
 - The service removes regular files older than 24 hours from `./audio/temp` (upload and TTS inputs). It never follows symlinks or enters directories, and it refuses to sweep a temporary directory that is also the processed or output directory.
+- The service removes recording files (`recording_*` in `./audio/processed`) older than 24 hours that no story recording references, such as replaced and deleted recordings.
 - Set the retention period with `BABBEL_BULLETIN_RETENTION` (default: `336h` = 14 days). The value must be greater than zero.
 
 ## Bulletin Structure
@@ -334,6 +346,8 @@ Babbel sends alerts for these conditions only. Zabbix, `/health` and the alert l
 | `database` | The database ping that Babbel does every minute fails. | Thresholded | The next ping that succeeds. |
 | `bulletin:station:<id>` | A bulletin for the station cannot be made: a database or audio step fails or times out, a required asset is missing (`bulletin.missing_asset`) or the format does not fit its audio (`bulletin.invalid_timing`). Or the radio automation endpoint cannot find or read the bulletin file it serves. | Immediate | The next bulletin that is stored or served to the radio automation. |
 | `bulletin_format:<id>` | The station has no format, so generation fails with `bulletin.no_format`. | Immediate | The next bulletin that is stored. |
+| `bulletin_voice:<id>` | The station keeps each bulletin to one voice, and the voice of the day's roster recorded too few stories, so another voice reads. | Immediate | The next bulletin the rostered voice reads, a day without a roster entry, or the station mixing voices again. |
+| `bulletin_breaking:<id>` | The station keeps each bulletin to one voice, and the bulletin leaves out breaking stories the reading voice did not record. | Immediate | The next bulletin that leaves out no breaking story: the voice recorded them, they stopped being breaking or scheduled, or the station mixes voices again. |
 | `bulletin_shortage:<id>` | The station has fewer playable stories than story blocks, for example "2 playable stories for 3 story blocks". | Immediate | The next selection that fills every story block. |
 | `tts` | ElevenLabs fails, rate limits or cannot be reached. | Thresholded | The next TTS generation that succeeds. |
 | `tts:credentials` | ElevenLabs rejects the credentials. | Immediate | The next TTS generation that succeeds. |
@@ -393,7 +407,7 @@ Every minute Babbel sends one JSON snapshot to the trapper item `babbel.status`.
 | Item key | Value |
 |---|---|
 | `babbel.status` | the snapshot |
-| `babbel.station.eligible[<id>]` | stories a bulletin generated now could choose from |
+| `babbel.station.eligible[<id>]` | stories a bulletin generated now could choose from; for a station with `mix_voices` off, the most stories one of its voices recorded |
 | `babbel.station.last_bulletin_age[<id>]` | seconds since the latest bulletin, `-1` when there is none |
 | `babbel.alert["<key>"]` | `1` while the alert condition is active, `0` after its recovery |
 
@@ -434,11 +448,15 @@ DELETE /api/v1/sessions/current      # Logout
 GET    /api/v1/stations              # List stations
 POST   /api/v1/stations              # Create station
 PUT    /api/v1/stations/{id}         # Update station
+GET    /api/v1/stations/{id}/voice-roster   # Voice per weekday
+PUT    /api/v1/stations/{id}/voice-roster   # Replace the voice roster
 
 # Story Management
 GET    /api/v1/stories               # List stories (with filters)
 POST   /api/v1/stories               # Create story
 GET    /api/v1/stories/{id}/audio    # Download story audio
+GET    /api/v1/stories/{id}/recordings              # List the recordings per voice
+POST   /api/v1/stories/{id}/recordings/{voice_id}   # Upload a voice's recording
 POST   /api/v1/stories/{id}/tts     # Generate audio via ElevenLabs TTS
 
 # Settings

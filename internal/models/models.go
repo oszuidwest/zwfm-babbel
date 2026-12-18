@@ -16,7 +16,11 @@ type Station struct {
 	Name string `gorm:"size:255;not null;uniqueIndex" json:"name"`
 	// Format is the bulletin format, nil until staff set one; the format
 	// routes read and write it.
-	Format    *Format   `gorm:"serializer:json" json:"-"`
+	Format *Format `gorm:"serializer:json" json:"-"`
+	// MixVoices lets a bulletin play each story in its own voice; false
+	// keeps each bulletin to one voice. A pointer, so a station created
+	// without it gets the database default, true.
+	MixVoices *bool     `gorm:"not null;default:true" json:"mix_voices"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
@@ -111,12 +115,14 @@ func (sv *StationVoice) AfterFind(_ *gorm.DB) error {
 
 // User represents a system user with authentication credentials and role-based permissions.
 type User struct {
-	ID                  int64              `gorm:"primaryKey;autoIncrement" json:"id"`
-	Username            string             `gorm:"size:255;not null;uniqueIndex" json:"username"`
-	FullName            string             `gorm:"size:255;not null" json:"full_name"`
-	PasswordHash        string             `gorm:"size:255" json:"-"`
-	Email               *string            `gorm:"size:255;uniqueIndex" json:"email"`
-	Role                UserRole           `gorm:"size:20;not null;default:'viewer';index" json:"role"`
+	ID           int64    `gorm:"primaryKey;autoIncrement" json:"id"`
+	Username     string   `gorm:"size:255;not null;uniqueIndex" json:"username"`
+	FullName     string   `gorm:"size:255;not null" json:"full_name"`
+	PasswordHash string   `gorm:"size:255" json:"-"`
+	Email        *string  `gorm:"size:255;uniqueIndex" json:"email"`
+	Role         UserRole `gorm:"size:20;not null;default:'viewer';index" json:"role"`
+	// VoiceID is the voice the user reads with, if they are a newsreader.
+	VoiceID             *int64             `json:"voice_id"`
 	SuspendedAt         *time.Time         `json:"suspended_at,omitempty"`
 	DeletedAt           gorm.DeletedAt     `gorm:"index" json:"deleted_at"`
 	LastLoginAt         *time.Time         `json:"last_login_at"`
@@ -210,4 +216,36 @@ type BulletinStory struct {
 
 	Bulletin *Bulletin `gorm:"foreignKey:BulletinID" json:"-"`
 	Story    *Story    `gorm:"foreignKey:StoryID" json:"-"`
+}
+
+// StoryRecording is a story's recording by a voice other than the story's
+// own voice, whose recording is the story audio.
+type StoryRecording struct {
+	StoryID         int64 `gorm:"primaryKey"`
+	VoiceID         int64 `gorm:"primaryKey"`
+	AudioFile       string
+	DurationSeconds float64
+}
+
+// Recording is one voice's recording of a story as the API lists it.
+type Recording struct {
+	VoiceID   int64  `json:"voice_id"`
+	VoiceName string `json:"voice_name"`
+	// IsStoryVoice marks the story audio, the recording of the story's voice.
+	IsStoryVoice    bool     `json:"is_story_voice"`
+	DurationSeconds *float64 `json:"duration_seconds"`
+	AudioURL        string   `json:"audio_url"`
+}
+
+// MixesVoices reports whether a bulletin of the station may mix voices.
+func (s *Station) MixesVoices() bool {
+	return s.MixVoices == nil || *s.MixVoices
+}
+
+// RosterEntry names the voice that reads a station's bulletins on a weekday,
+// 0 being Sunday.
+type RosterEntry struct {
+	Weekday   int    `json:"weekday"`
+	VoiceID   int64  `json:"voice_id"`
+	VoiceName string `json:"voice_name"`
 }

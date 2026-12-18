@@ -440,3 +440,15 @@ func bindArgs(values []string, bind func(string) any) []any {
 	}
 	return args
 }
+
+func TestNeedsRecordingByRejectsNonPositiveIDs(t *testing.T) {
+	repo := NewStoryRepository(dryRunDB(t))
+	for _, value := range []string{"0", "-1"} {
+		_, err := repo.List(t.Context(), &ListQuery{Filters: []FilterCondition{
+			{Field: needsRecordingByField, Operator: FilterEquals, Values: []string{value}},
+		}})
+		if invalid, ok := errors.AsType[*InvalidFilterError](err); !ok || invalid.Code != "out_of_range" {
+			t.Errorf("needs_recording_by=%s returned %v, want out_of_range", value, err)
+		}
+	}
+}

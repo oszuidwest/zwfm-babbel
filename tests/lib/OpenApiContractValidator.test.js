@@ -494,6 +494,7 @@ describe('openapi.yaml contract invariants', () => {
   const AUDIO_DOWNLOAD_PATHS = [
     '/public/stations/{id}/bulletin.wav',
     '/api/v1/stories/{id}/audio',
+    '/api/v1/stories/{id}/recordings/{voice_id}/audio',
     '/api/v1/bulletins/{id}/audio',
     '/api/v1/stations/{id}/assets/{slot}/audio',
     '/api/v1/station-voices/{id}/assets/{slot}/audio'
@@ -509,7 +510,8 @@ describe('openapi.yaml contract invariants', () => {
     ['get', '/api/v1/voices', ['id', 'name', 'elevenlabs_voice_id', 'created_at', 'updated_at']],
     ['get', '/api/v1/stories', [
       'id', 'title', 'text', 'voice_id', 'audio_url', 'has_audio', 'status', 'start_date', 'end_date',
-      'duration_seconds', 'weekdays', 'is_breaking', 'external_id', 'created_at', 'updated_at', 'deleted_at'
+      'duration_seconds', 'weekdays', 'is_breaking', 'external_id', 'created_at', 'updated_at', 'deleted_at',
+      'needs_recording_by'
     ]],
     ['get', '/api/v1/users', ['id', 'username', 'full_name', 'email', 'role', 'created_at', 'updated_at']],
     ['get', '/api/v1/bulletins', BULLETIN_FILTER_FIELDS],
@@ -519,7 +521,7 @@ describe('openapi.yaml contract invariants', () => {
   ];
 
   const REQUIRED_SCHEMA_FIELDS = {
-    Station: ['id', 'name', 'created_at', 'updated_at'],
+    Station: ['id', 'name', 'mix_voices', 'created_at', 'updated_at'],
     Voice: ['id', 'name', 'created_at', 'updated_at'],
     Story: [
       'id', 'title', 'text', 'voice_id', 'audio_file', 'audio_url', 'duration_seconds',
@@ -527,7 +529,7 @@ describe('openapi.yaml contract invariants', () => {
       'created_at', 'updated_at', 'deleted_at'
     ],
     User: [
-      'id', 'username', 'full_name', 'email', 'role', 'last_login_at',
+      'id', 'username', 'full_name', 'email', 'role', 'voice_id', 'last_login_at',
       'login_count', 'deleted_at', 'created_at', 'updated_at'
     ],
     StationVoice: ['id', 'station_id', 'voice_id', 'created_at', 'updated_at'],

@@ -12,6 +12,7 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
+	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/datatypes"
 )
@@ -93,6 +94,7 @@ type CreateUserRequest struct {
 	Email    string
 	Password string
 	Role     string
+	VoiceID  *int64
 	Metadata *datatypes.JSONMap
 }
 
@@ -106,6 +108,8 @@ type UpdateUserRequest struct {
 	Role      *string
 	Metadata  *datatypes.JSONMap
 	Suspended *bool
+	// VoiceID links the user to a voice; null unlinks.
+	VoiceID utils.Optional[int64]
 }
 
 // Create validates the password policy and email availability before storing
@@ -139,11 +143,15 @@ func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (*model
 		Email:        emailValue,
 		PasswordHash: hashedPassword,
 		Role:         req.Role,
+		VoiceID:      req.VoiceID,
 		Metadata:     req.Metadata,
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrDuplicateKey) {
 			return nil, apperrors.DuplicateWithCause("User", "username", req.Username, err)
+		}
+		if errors.Is(err, repository.ErrForeignKeyViolation) {
+			return nil, unknownReference("voice_id", *req.VoiceID, err)
 		}
 		return nil, apperrors.TranslateRepoError("User", apperrors.OpCreate, err)
 	}
@@ -195,6 +203,20 @@ func (s *UserService) applyPasswordUpdate(updates *repository.UserUpdate, passwo
 	return nil
 }
 
+// applyVoiceUpdate links the user to a voice, or unlinks them for null. The
+// foreign key checks that the voice exists.
+func applyVoiceUpdate(updates *repository.UserUpdate, voiceID utils.Optional[int64]) error {
+	switch {
+	case voiceID.IsClearing():
+		updates.ClearVoiceID = true
+	case voiceID.Set && *voiceID.Value < 1:
+		return apperrors.Invalid("voice_id", apperrors.CodeOutOfRange, "must be at least 1")
+	case voiceID.Set:
+		updates.VoiceID = voiceID.Value
+	}
+	return nil
+}
+
 // hashPassword returns the bcrypt hash stored for password.
 func hashPassword(password string) (string, error) {
 	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -222,6 +244,10 @@ func (s *UserService) Update(ctx context.Context, id int64, req *UpdateUserReque
 		return nil, err
 	}
 
+	if err := applyVoiceUpdate(updates, req.VoiceID); err != nil {
+		return nil, err
+	}
+
 	if req.Suspended != nil {
 		if *req.Suspended {
 			now := time.Now()
@@ -238,6 +264,9 @@ func (s *UserService) Update(ctx context.Context, id int64, req *UpdateUserReque
 		if err := s.repo.Update(txCtx, id, updates); err != nil {
 			if req.Username != nil && errors.Is(err, repository.ErrDuplicateKey) {
 				return apperrors.DuplicateWithCause("User", "username", *req.Username, err)
+			}
+			if updates.VoiceID != nil && errors.Is(err, repository.ErrForeignKeyViolation) {
+				return unknownReference("voice_id", *updates.VoiceID, err)
 			}
 			return apperrors.TranslateRepoErrorWithID("User", id, apperrors.OpUpdate, err)
 		}
