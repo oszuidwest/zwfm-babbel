@@ -167,8 +167,9 @@ func isNotFound(err error) bool {
 	return ok
 }
 
-// needs_recording_by lists the current draft and active stories a voice has
-// recorded neither as the story audio nor as a recording of its own.
+// needs_recording_by keeps the stories a voice has recorded neither as the
+// story audio nor as a recording of its own; with the status and date
+// filters a recording session uses, the current draft and active ones.
 func TestNeedsRecordingByFilter(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := newAudioIntegrationService(t, db)
@@ -211,8 +212,12 @@ func TestNeedsRecordingByFilter(t *testing.T) {
 	}
 	needs := func(voiceID int64) []string {
 		t.Helper()
-		result, err := service.List(ctx, &repository.ListQuery{Limit: 100, Trashed: "with", Filters: []repository.FilterCondition{
+		today := time.Now().Format(time.DateOnly)
+		result, err := service.List(ctx, &repository.ListQuery{Limit: 100, Filters: []repository.FilterCondition{
 			{Field: "id", Operator: repository.FilterIn, Values: ids},
+			{Field: "status", Operator: repository.FilterIn, Values: []string{"draft", "active"}},
+			{Field: "start_date", Operator: repository.FilterLessOrEq, Values: []string{today}},
+			{Field: "end_date", Operator: repository.FilterGreaterOrEq, Values: []string{today}},
 			{Field: "needs_recording_by", Operator: repository.FilterEquals, Values: []string{strconv.FormatInt(voiceID, 10)}},
 		}})
 		if err != nil {
