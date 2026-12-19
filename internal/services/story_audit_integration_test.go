@@ -509,11 +509,7 @@ func TestStoryService_AudioReturnsItsOwnRevision(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	repo := repository.NewStoryRepository(db)
 	story := createAudioIntegrationStory(t, db, nil)
-	before, err := repo.GetByID(t.Context(), story.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := before.Revision
+	start := story.Revision
 	other := make(chan error, 1)
 	service := newAudioIntegrationService(t, db)
 	service.storyRepo = probingStoryRepository{StoryRepository: repo, probe: func() {
