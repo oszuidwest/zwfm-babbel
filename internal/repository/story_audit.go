@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
@@ -11,16 +12,23 @@ import (
 )
 
 // withAudit runs write in a transaction with the story row locked and records
-// the before/after difference as one story audit event. Writes that change
-// nothing are not recorded, except audio and TTS writes. Both reads are locking
-// reads, so a transaction with an older snapshot compares current values too.
-func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, write func(context.Context, *storyAuditRow) error) error {
-	return r.inTx(ctx, func(ctx context.Context) error {
+// the before/after difference as one story audit event, which raises the
+// story's revision. Writes that change nothing are not recorded, except audio
+// and TTS writes. Both reads are locking reads, so a transaction with an older
+// snapshot compares current values too. A non-nil ifMatch lists the entity
+// tags of which the story must have one for write to run; otherwise it
+// returns ErrModified. It returns the revision the write left, read under the
+// row lock, so a later write cannot show through.
+func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, ifMatch []string, write func(context.Context, *storyAuditRow) error) (revision int64, err error) {
+	err = r.inTx(ctx, func(ctx context.Context) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		locking := clause.Locking{Strength: clause.LockingStrengthUpdate}
 		before, err := readStoryAuditRow(db.Clauses(locking), id)
 		if err != nil {
 			return err
+		}
+		if ifMatch != nil && !slices.Contains(ifMatch, models.StoryETag(before.Revision)) {
+			return ErrModified
 		}
 		if err := write(ctx, before); err != nil {
 			return err
@@ -29,6 +37,7 @@ func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models
 		if err != nil {
 			return err
 		}
+		revision = after.Revision
 		changes, err := auditChanges(before.values(), after.values())
 		if err != nil {
 			return err
@@ -41,10 +50,15 @@ func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models
 			}
 			changes = datatypes.JSON("{}")
 		}
+		if err := db.Table("stories").Where("id = ?", id).Update("revision", gorm.Expr("revision + 1")).Error; err != nil {
+			return ParseDBError(err)
+		}
+		revision++
 		return insertAuditEvents(ctx, []models.AuditEvent{{
 			UserID: actorUserID, EntityType: models.AuditEntityStory, EntityID: id, Action: action, Changes: changes,
 		}})
 	})
+	return revision, err
 }
 
 func (r *StoryRepository) inTx(ctx context.Context, fn func(context.Context) error) error {
@@ -66,6 +80,7 @@ type storyAuditRow struct {
 	IsBreaking      bool
 	Metadata        *datatypes.JSONMap
 	DeletedAt       *time.Time
+	Revision        int64
 }
 
 func readStoryAuditRow(db *gorm.DB, id int64) (*storyAuditRow, error) {

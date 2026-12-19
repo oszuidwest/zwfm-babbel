@@ -56,6 +56,9 @@ func TranslateRepoError(resource string, op Operation, err error) error {
 	case errors.Is(err, repository.ErrNotFound):
 		return NotFoundWithCause(resource, err)
 
+	case errors.Is(err, repository.ErrModified):
+		return &ModifiedError{Resource: resource, cause: err}
+
 	case errors.Is(err, repository.ErrDuplicateKey):
 		return DuplicateWithCause(resource, "", "", err)
 

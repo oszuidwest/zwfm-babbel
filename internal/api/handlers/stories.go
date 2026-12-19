@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"fmt"
+	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
@@ -40,7 +42,53 @@ func (h *Handlers) GetStory(c *gin.Context) {
 		return
 	}
 
+	storyResponse(c, story)
+}
+
+// storyResponse sends story with its ETag, which a later write can send back
+// in If-Match.
+func storyResponse(c *gin.Context, story *models.Story) {
+	c.Header("ETag", models.StoryETag(story.Revision))
 	utils.Success(c, story)
+}
+
+// storyAudioCreated answers new story audio with the revision it gave the
+// story, as the ETag and in the body, since the answer carries no story.
+func storyAudioCreated(c *gin.Context, revision int64, message string) {
+	c.Header("ETag", models.StoryETag(revision))
+	c.JSON(http.StatusCreated, StoryAudioResponse{Message: message, Revision: revision})
+}
+
+// storyIfMatch reads the If-Match entity tags of a story write. Nil means no
+// condition: no header, or "*", which any existing story matches. A header
+// without tags, such as an empty one, or with an unquoted tag gets a 422, so
+// a client never writes unconditionally by mistake.
+func storyIfMatch(c *gin.Context) ([]string, bool) {
+	values := c.Request.Header.Values("If-Match")
+	header := strings.TrimSpace(strings.Join(values, ","))
+	if len(values) == 0 || header == "*" {
+		return nil, true
+	}
+	var tags []string
+	for tag := range strings.SplitSeq(header, ",") {
+		if tag = strings.TrimSpace(tag); tag == "" {
+			continue
+		}
+		opaque, open := strings.CutPrefix(strings.TrimPrefix(tag, "W/"), `"`)
+		opaque, closed := strings.CutSuffix(opaque, `"`)
+		if !open || !closed || strings.Contains(opaque, `"`) {
+			tags = nil
+			break
+		}
+		tags = append(tags, tag)
+	}
+	if tags == nil {
+		utils.ProblemValidationError(c, "The request contains invalid data", apperrors.FieldError{
+			Field: "If-Match", Code: apperrors.CodeInvalidFormat, Message: `must be "*" or a list of entity tags such as "3"`,
+		})
+		return nil, false
+	}
+	return tags, true
 }
 
 // CreateStory accepts a JSON story payload and persists a scheduled story.
@@ -92,6 +140,10 @@ func (h *Handlers) UpdateStory(c *gin.Context) {
 	if !ok {
 		return
 	}
+	ifMatch, ok := storyIfMatch(c)
+	if !ok {
+		return
+	}
 
 	var req utils.StoryUpdateRequest
 	if !utils.BindJSON(c, &req) {
@@ -102,16 +154,16 @@ func (h *Handlers) UpdateStory(c *gin.Context) {
 		return
 	}
 
-	updated, err := h.storySvc.Update(c.Request.Context(), id, toStoryUpdateServiceRequest(req, actorUserID(c)))
+	updated, err := h.storySvc.Update(c.Request.Context(), id, toStoryUpdateServiceRequest(req, actorUserID(c), ifMatch))
 	if err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
 
-	utils.Success(c, updated)
+	storyResponse(c, updated)
 }
 
-func toStoryUpdateServiceRequest(req utils.StoryUpdateRequest, actorUserID *int64) *services.UpdateStoryRequest {
+func toStoryUpdateServiceRequest(req utils.StoryUpdateRequest, actorUserID *int64, ifMatch []string) *services.UpdateStoryRequest {
 	var weekdays *models.Weekdays
 	if req.Weekdays != nil {
 		w := models.Weekdays(*req.Weekdays) // #nosec G115 - binding limits weekdays to 0-127
@@ -120,6 +172,7 @@ func toStoryUpdateServiceRequest(req utils.StoryUpdateRequest, actorUserID *int6
 
 	return &services.UpdateStoryRequest{
 		ActorUserID: actorUserID,
+		IfMatch:     ifMatch,
 		Title:       req.Title,
 		Text:        req.Text,
 		VoiceID:     req.VoiceID,
@@ -138,8 +191,12 @@ func (h *Handlers) DeleteStory(c *gin.Context) {
 	if !ok {
 		return
 	}
+	ifMatch, ok := storyIfMatch(c)
+	if !ok {
+		return
+	}
 
-	if err := h.storySvc.SoftDelete(c.Request.Context(), id, actorUserID(c)); err != nil {
+	if err := h.storySvc.SoftDelete(c.Request.Context(), id, actorUserID(c), ifMatch); err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
@@ -152,6 +209,10 @@ func (h *Handlers) DeleteStory(c *gin.Context) {
 // and accepts no other fields.
 func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 	id, ok := utils.IDParam(c)
+	if !ok {
+		return
+	}
+	ifMatch, ok := storyIfMatch(c)
 	if !ok {
 		return
 	}
@@ -185,19 +246,19 @@ func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 			Message: "Story fields other than status require deleted_at \"\" (restore); use PUT to update a story",
 		})
 	case req.DeletedAt == nil:
-		updated, err := h.storySvc.Update(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c)))
+		updated, err := h.storySvc.Update(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c), ifMatch))
 		if err != nil {
 			handleServiceError(c, err, "Story")
 			return
 		}
-		utils.Success(c, updated)
+		storyResponse(c, updated)
 	case *req.DeletedAt == "":
-		restored, err := h.storySvc.Restore(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c)), req.DeleteEventID.Value)
+		restored, err := h.storySvc.Restore(c.Request.Context(), id, toStoryUpdateServiceRequest(fields, actorUserID(c), nil), req.DeleteEventID.Value, ifMatch)
 		if err != nil {
 			handleServiceError(c, err, "Story")
 			return
 		}
-		utils.Success(c, restored)
+		storyResponse(c, restored)
 	case fields != utils.StoryUpdateRequest{}:
 		utils.ProblemValidationError(c, "The request contains invalid data", apperrors.FieldError{
 			Field:   apperrors.FieldRequest,
@@ -205,7 +266,7 @@ func (h *Handlers) UpdateStoryStatus(c *gin.Context) {
 			Message: "A soft delete cannot be combined with other fields",
 		})
 	default:
-		if err := h.storySvc.SoftDelete(c.Request.Context(), id, actorUserID(c)); err != nil {
+		if err := h.storySvc.SoftDelete(c.Request.Context(), id, actorUserID(c), ifMatch); err != nil {
 			handleServiceError(c, err, "Story")
 			return
 		}
@@ -258,12 +319,13 @@ func (h *Handlers) GenerateStoryTTS(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.storySvc.GenerateTTS(c.Request.Context(), id, force, voiceID, actorUserID(c)); err != nil {
+	revision, err := h.storySvc.GenerateTTS(c.Request.Context(), id, force, voiceID, actorUserID(c))
+	if err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
 
-	utils.CreatedWithMessage(c, "TTS audio generated successfully")
+	storyAudioCreated(c, revision, "TTS audio generated successfully")
 }
 
 // optionalVoiceID reads the voice_id query parameter that sets the voice with new audio.

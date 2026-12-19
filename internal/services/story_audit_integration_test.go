@@ -46,7 +46,7 @@ type interleavingRepository struct {
 	during func()
 }
 
-func (r *interleavingRepository) UpdateAudio(ctx context.Context, id int64, u repository.StoryAudioUpdate) error {
+func (r *interleavingRepository) UpdateAudio(ctx context.Context, id int64, u repository.StoryAudioUpdate) (int64, error) {
 	if during := r.during; during != nil {
 		r.during = nil
 		during()
@@ -74,11 +74,11 @@ func TestStoryService_ConcurrentAudioRequestsPublishOwnFiles(t *testing.T) {
 			otherInput := audioFixture(t, service, tt.source)
 
 			repo.during = func() {
-				if err := service.ProcessAudio(t.Context(), story.ID, otherInput, nil, nil); !errors.Is(err, tt.wantErr) {
+				if _, err := service.ProcessAudio(t.Context(), story.ID, otherInput, nil, nil); !errors.Is(err, tt.wantErr) {
 					t.Fatalf("other request = %v, want %v", err, tt.wantErr)
 				}
 			}
-			if err := service.ProcessAudio(t.Context(), story.ID, firstInput, nil, nil); err != nil {
+			if _, err := service.ProcessAudio(t.Context(), story.ID, firstInput, nil, nil); err != nil {
 				t.Fatalf("first request = %v, want success", err)
 			}
 
@@ -130,12 +130,12 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 			service.pronunciationInjector = NewPronunciationInjector(&fakePronunciationRuleLister{})
 			upload := audioFixture(t, service, "sine=frequency=880:duration=2")
 			repo.during = func() {
-				if err := service.ProcessAudio(t.Context(), story.ID, upload, &uploaded.ID, nil); err != nil {
+				if _, err := service.ProcessAudio(t.Context(), story.ID, upload, &uploaded.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
 
-			err = service.GenerateTTS(t.Context(), story.ID, tt.force, nil, nil)
+			_, err = service.GenerateTTS(t.Context(), story.ID, tt.force, nil, nil)
 
 			if tt.wantCode != "" {
 				assertConflict(t, err, tt.wantCode)
@@ -180,8 +180,12 @@ func TestGenerateTTSAuditAndFailedPublication(t *testing.T) {
 	service.ttsSettingsSvc = &fakeTTSSettingsGetter{settings: &models.TTSSettings{}}
 	service.pronunciationInjector = NewPronunciationInjector(&fakePronunciationRuleLister{})
 	actor := int64(307)
-	if err := service.GenerateTTS(t.Context(), story.ID, false, &given.ID, &actor); err != nil {
+	revision, err := service.GenerateTTS(t.Context(), story.ID, false, &given.ID, &actor)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if stored, err := service.storyRepo.GetByID(t.Context(), story.ID); err != nil || revision != stored.Revision {
+		t.Fatalf("GenerateTTS() revision = %d, want the stored one (%+v, %v)", revision, stored, err)
 	}
 	var events []models.AuditEvent
 	if err := db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Find(&events).Error; err != nil {
@@ -198,7 +202,7 @@ func TestGenerateTTSAuditAndFailedPublication(t *testing.T) {
 	sentinel := errors.New("audit unavailable")
 	testutil.RejectAuditWrites(t, db, func() error { return sentinel })
 	speechGenerator.data = speech("sine=frequency=880:duration=2")
-	if err := service.GenerateTTS(t.Context(), story.ID, true, &voice.ID, &actor); !errors.Is(err, sentinel) {
+	if _, err := service.GenerateTTS(t.Context(), story.ID, true, &voice.ID, &actor); !errors.Is(err, sentinel) {
 		t.Fatalf("failed TTS = %v", err)
 	}
 	// The filename never changes, so only the contents show a premature publish.
@@ -215,7 +219,7 @@ func TestStoryAudioNotPublishedWhenAuditFails(t *testing.T) {
 	upload := audioFixture(t, service, "sine=frequency=440:duration=1")
 	// The repeated upload changes no column but still replaces what listeners hear.
 	for range 2 {
-		if err := service.ProcessAudio(t.Context(), story.ID, upload, nil, &actor); err != nil {
+		if _, err := service.ProcessAudio(t.Context(), story.ID, upload, nil, &actor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -235,7 +239,7 @@ func TestStoryAudioNotPublishedWhenAuditFails(t *testing.T) {
 
 	sentinel := errors.New("audit unavailable")
 	testutil.RejectAuditWrites(t, db, func() error { return sentinel })
-	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=880:duration=2"), nil, &actor); !errors.Is(err, sentinel) {
+	if _, err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=880:duration=2"), nil, &actor); !errors.Is(err, sentinel) {
 		t.Fatalf("ProcessAudio = %v, want audit error", err)
 	}
 	if after := audioStateOf(t, service, db, story.ID); !reflect.DeepEqual(after, published) {
@@ -253,7 +257,7 @@ func TestStoryAudioRenameFailureRollsBack(t *testing.T) {
 	}
 	before := audioStateOf(t, service, db, story.ID)
 
-	err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=880:duration=2"), nil, nil)
+	_, err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=880:duration=2"), nil, nil)
 	_, isDatabaseErr := errors.AsType[*apperrors.DatabaseError](err)
 	if audioErr, ok := errors.AsType[*apperrors.AudioError](err); !ok || audioErr.Operation != "finalize" || isDatabaseErr {
 		t.Fatalf("ProcessAudio = %v, want only a finalize audio error", err)
@@ -267,10 +271,10 @@ func TestStoryAudioForMissingOrDeletedStoryKeepsPublishedFile(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	service := newAudioIntegrationService(t, db)
 	deleted := createAudioIntegrationStory(t, db, nil)
-	if err := service.ProcessAudio(t.Context(), deleted.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil); err != nil {
+	if _, err := service.ProcessAudio(t.Context(), deleted.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.NewStoryRepository(db).SoftDelete(t.Context(), deleted.ID, nil); err != nil {
+	if err := repository.NewStoryRepository(db).SoftDelete(t.Context(), deleted.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// A file can outlive its story row.
@@ -295,7 +299,7 @@ func TestStoryAudioForMissingOrDeletedStoryKeepsPublishedFile(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			before := audioStateOf(t, service, db, tt.id)
-			if err := service.ProcessAudio(t.Context(), tt.id, replacement, nil, nil); !tt.wantErr(err) {
+			if _, err := service.ProcessAudio(t.Context(), tt.id, replacement, nil, nil); !tt.wantErr(err) {
 				t.Fatalf("ProcessAudio = %v", err)
 			}
 			if after := audioStateOf(t, service, db, tt.id); !reflect.DeepEqual(after, before) {
@@ -329,7 +333,7 @@ func TestStoryAudioPublishedInsideTransaction(t *testing.T) {
 			}
 		},
 	}
-	if err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), voiceID, nil); err != nil {
+	if _, err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), voiceID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !probed {
@@ -350,7 +354,7 @@ func TestStoryAudioCommitsAfterRequestCancel(t *testing.T) {
 	defer cancel()
 	service.txManager = cancelAfterPublish{TxManager: service.txManager, t: t, finalPath: finalPath, cancel: cancel}
 
-	if err := service.ProcessAudio(ctx, story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil); err != nil {
+	if _, err := service.ProcessAudio(ctx, story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil); err != nil {
 		t.Fatalf("ProcessAudio = %v, want success after the request was cancelled", err)
 	}
 	if ctx.Err() == nil {
@@ -496,5 +500,37 @@ func TestTTSSettingsUpdateAuditFailure(t *testing.T) {
 	if err := update(); !errors.As(err, &notInitialized) ||
 		notInitialized.Resource != "audit_events" || notInitialized.Hint != apperrors.MissingTableHint {
 		t.Fatalf("missing audit table = %#v", err)
+	}
+}
+
+// New audio returns the revision it made, read under its row lock, even when
+// another write waits to land right after it.
+func TestStoryService_AudioReturnsItsOwnRevision(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	repo := repository.NewStoryRepository(db)
+	story := createAudioIntegrationStory(t, db, nil)
+	start := story.Revision
+	other := make(chan error, 1)
+	service := newAudioIntegrationService(t, db)
+	service.storyRepo = probingStoryRepository{StoryRepository: repo, probe: func() {
+		go func() {
+			title := "Other edit"
+			other <- repo.Update(context.Background(), story.ID, &repository.StoryUpdate{Title: &title})
+		}()
+		time.Sleep(200 * time.Millisecond) // The other write reaches the row lock.
+	}}
+
+	revision, err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-other; err != nil {
+		t.Fatal(err)
+	}
+	if revision != start+1 {
+		t.Fatalf("returned revision = %d, want %d, the one the audio made", revision, start+1)
+	}
+	if stored, err := repo.GetByID(t.Context(), story.ID); err != nil || stored.Revision != start+2 {
+		t.Fatalf("stored story = %+v (%v), want revision %d after the other write", stored, err, start+2)
 	}
 }

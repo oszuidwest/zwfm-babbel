@@ -54,7 +54,7 @@ func TestStoryAuditLifecycle(t *testing.T) {
 	assertAuditChange(t, updated, "start_date", time.Time(story.StartDate).Format("2006-01-02"), start.Format("2006-01-02"))
 	assertAuditChange(t, updated, "end_date", time.Time(story.EndDate).Format("2006-01-02"), end.Format("2006-01-02"))
 
-	if err := repo.SoftDelete(t.Context(), story.ID, &actor); err != nil {
+	if err := repo.SoftDelete(t.Context(), story.ID, &actor, nil); err != nil {
 		t.Fatal(err)
 	}
 	deleteEvent := lastStoryAuditEvent(t, db, story.ID, 3, models.AuditActionDelete)
@@ -63,13 +63,13 @@ func TestStoryAuditLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertAuditChange(t, deleteEvent, "deleted_at", nil, deleted.DeletedAt.Time)
-	if err := repo.Restore(t.Context(), story.ID, &actor, nil); err != nil {
+	if err := repo.Restore(t.Context(), story.ID, &actor, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	restored := lastStoryAuditEvent(t, db, story.ID, 4, models.AuditActionRestore)
 	assertAuditChange(t, restored, "deleted_at", deleted.DeletedAt.Time, nil)
 
-	if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		ActorUserID: &actor, Action: models.AuditActionAudio, AudioFile: "new.wav", DurationSeconds: 1.236,
 	}); err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestStoryAuditLifecycle(t *testing.T) {
 	assertAuditChange(t, uploaded, "audio_file", "", "new.wav")
 	assertAuditChange(t, uploaded, "duration_seconds", nil, 1.24)
 
-	if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		ActorUserID: &actor, Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 2,
 	}); err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestStoryAuditLifecycle(t *testing.T) {
 	lastStoryAuditEvent(t, db, story.ID, 6, models.AuditActionTTS)
 
 	// Regenerating overwrites the same file; it is history even when no column changes.
-	if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		ActorUserID: &actor, Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 2,
 	}); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestStoryAuditRollback(t *testing.T) {
 	id := createIntegrationStory(t, db)
 	sentinel := errors.New("rollback")
 	err := NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
-		if err := repo.SoftDelete(ctx, id, new(int64(307))); err != nil {
+		if err := repo.SoftDelete(ctx, id, new(int64(307)), nil); err != nil {
 			return err
 		}
 		return sentinel
@@ -162,7 +162,7 @@ func TestStoryAuditRollback(t *testing.T) {
 	}
 
 	testutil.RejectAuditWrites(t, db, func() error { return sentinel })
-	if err := repo.SoftDelete(t.Context(), id, nil); !errors.Is(err, sentinel) {
+	if err := repo.SoftDelete(t.Context(), id, nil, nil); !errors.Is(err, sentinel) {
 		t.Fatalf("audit failure = %v", err)
 	}
 	if _, err := repo.GetByID(t.Context(), id); err != nil {

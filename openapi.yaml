@@ -14,6 +14,27 @@ info:
     - Station and station-voice audio: Use the named asset endpoints `POST /stations/{id}/assets/{slot}` and `POST /station-voices/{id}/assets/{slot}`
     - Metadata: Returned as a JSON object
 
+    ## Concurrent story edits
+
+    Every story has a `revision`, a number that rises with each recorded
+    change: an update, a delete or restore, new audio and the expiry at the
+    end date. `GET /stories/{id}` and the 200 responses of `PUT` and `PATCH
+    /stories/{id}` send it as the `ETag` header, quoted: revision 7 is
+    `"7"`. A list response carries `revision` in each story. The 201
+    responses of `POST /stories/{id}/audio` and `POST /stories/{id}/tts`
+    send the revision the new audio made, as `ETag` and as `revision` in
+    the body. Use it for your next write only when it is one above the
+    revision you held: a larger step means another write landed since your
+    read, so read the story again first.
+
+    To save a change without overwriting one made since you read the story,
+    send that ETag in `If-Match` with `PUT`, `PATCH` or `DELETE
+    /stories/{id}`. When the story has another revision, the write fails
+    with 412 `story.modified` and changes nothing; read the story again and
+    decide. The check runs under the row lock of the write. Without
+    `If-Match`, or with `If-Match: *`, a write applies whatever happened
+    since, as before.
+
     ## Validation errors
 
     Errors are RFC 9457 Problem Details (`application/problem+json`). The
@@ -37,6 +58,8 @@ info:
       that is not ready for TTS, or the last admin. The `code` member names
       the conflict and `hint` suggests a fix. There is no `errors[]`.
     - **404 Not Found**: only the resource in the URL path does not exist.
+    - **412 Precondition Failed**: the story changed since the version in
+      `If-Match` (`story.modified`). There is no `errors[]`.
     - **408 Request Timeout**: an upload did not complete within the time
       limit.
     - **413 Payload Too Large**: the body is above the limit (1 MB for JSON
@@ -1453,6 +1476,7 @@ paths:
                         created_at: "2024-01-20T10:00:00Z"
                         updated_at: "2024-01-20T10:00:00Z"
                         deleted_at: null
+                        revision: 3
                     total: 1
                     limit: 20
                     offset: 0
@@ -1568,6 +1592,8 @@ paths:
       description: |
         Upload audio file for a story. Accepts WAV, MP3, M4A, AAC, OGG, FLAC, and Opus files.
         Audio duration is automatically calculated and stored.
+        New audio raises the story's `revision`, so its ETag changes even when
+        the duration stays the same.
 
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
@@ -1602,12 +1628,16 @@ paths:
       responses:
         '201':
           description: Audio uploaded successfully
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
+                $ref: '#/components/schemas/StoryAudioResponse'
               example:
                 message: "Audio uploaded successfully"
+                revision: 8
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -1680,12 +1710,16 @@ paths:
       responses:
         '201':
           description: TTS audio generated successfully
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
+                $ref: '#/components/schemas/StoryAudioResponse'
               example:
                 message: "TTS audio generated successfully"
+                revision: 8
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1898,6 +1932,9 @@ paths:
       responses:
         '200':
           description: Story details
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
           content:
             application/json:
               schema:
@@ -1920,10 +1957,13 @@ paths:
         Audio file must be uploaded separately via POST /stories/{id}/audio.
         A body that sets no field fails with 422 (`request`, `empty_update`);
         a `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
+        With `If-Match`, the update fails with 412 (`story.modified`) when the
+        story changed since that ETag.
       tags:
         - Stories
       parameters:
         - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/storyIfMatch'
       requestBody:
         required: true
         content:
@@ -1942,6 +1982,9 @@ paths:
       responses:
         '200':
           description: Story updated
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
           content:
             application/json:
               schema:
@@ -1954,6 +1997,8 @@ paths:
           $ref: '#/components/responses/Conflict'
         '410':
           $ref: '#/components/responses/StoryDeleted'
+        '412':
+          $ref: '#/components/responses/StoryModified'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '413':
@@ -1974,13 +2019,18 @@ paths:
         The story no longer appears in default listings. List it with
         `trashed=only` or `trashed=with`.
         Story data and audio files are preserved for potential restoration.
+        With `If-Match`, the delete fails with 412 (`story.modified`) when the
+        story changed since that ETag.
       tags:
         - Stories
       parameters:
         - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/storyIfMatch'
       responses:
         '204':
           description: Story soft deleted successfully, including an already deleted story
+        '412':
+          $ref: '#/components/responses/StoryModified'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '404':
@@ -2025,10 +2075,17 @@ paths:
         with another field, fails with 422 (`request`, `unsupported`). An
         unknown status fails with 422 (`status`, `invalid_choice`); other
         field errors match `PUT /stories/{id}`.
+
+        `If-Match` applies to every form: the status change, the soft delete
+        and the restore, where it names the revision of the deleted story,
+        as `GET /stories?trashed=only` lists it. When the story changed
+        since that ETag, the request fails with 412 (`story.modified`) and
+        nothing changes.
       tags:
         - Stories
       parameters:
         - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/storyIfMatch'
       requestBody:
         required: true
         content:
@@ -2087,6 +2144,9 @@ paths:
       responses:
         '200':
           description: Story state updated successfully (status change or restore). Returns the updated story.
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
           content:
             application/json:
               schema:
@@ -2101,6 +2161,8 @@ paths:
           $ref: '#/components/responses/Conflict'
         '410':
           $ref: '#/components/responses/StoryDeleted'
+        '412':
+          $ref: '#/components/responses/StoryModified'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '413':
@@ -3475,6 +3537,12 @@ components:
         The endpoint returns 404 if not configured (disabled by default).
 
   headers:
+    StoryETag:
+      description: The story's `revision` in double quotes, for `If-Match` on a later write.
+      required: true
+      schema:
+        type: string
+        example: '"7"'
     Location:
       description: URI reference for the newly created resource
       required: true
@@ -3509,6 +3577,21 @@ components:
         minimum: 0
 
   parameters:
+    storyIfMatch:
+      name: If-Match
+      in: header
+      required: false
+      schema:
+        type: string
+      description: |
+        The `ETag` of the story as the client read it, such as `"7"`. The
+        write runs only while the story still has that revision; otherwise
+        it fails with 412 (`story.modified`) and changes nothing. A list of
+        tags matches any of them. A weak tag (`W/"7"`) never matches. `*`, like
+        no header, sets no condition. A value that is not `*` or a
+        comma-separated list of quoted tags, an empty one included, fails
+        with 422 (`If-Match`, `invalid_format`).
+      example: '"7"'
     id:
       name: id
       in: path
@@ -4212,6 +4295,21 @@ components:
         message:
           type: string
 
+    StoryAudioResponse:
+      type: object
+      description: Confirmation of new story audio, with the story's revision after it
+      required:
+        - message
+        - revision
+      properties:
+        message:
+          type: string
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The revision the new audio gave the story; the `ETag` header quotes it. Only when it is one above the revision the client held did no other write land in between.
+
     IDMessageResponse:
       type: object
       description: Identifier and confirmation message returned when a resource is created
@@ -4640,6 +4738,7 @@ components:
         - created_at
         - updated_at
         - deleted_at
+        - revision
       properties:
         id:
           type: integer
@@ -4710,6 +4809,11 @@ components:
           type: [string, 'null']
           format: date-time
           description: Timestamp when the story was soft-deleted
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Rises with every recorded change. The story's `ETag` is this number in double quotes.
 
     StoryCreate:
       type: object
@@ -5317,6 +5421,7 @@ components:
               `fields`, `filter[status]` or `filter[status][not]`; see
               "Error labels" under "List queries"
             - `id` for the path parameter
+            - `If-Match` for that request header
             - the multipart field name of an uploaded file
             - `request` for the body as a whole
             - `query` for a query string that cannot be decoded
@@ -5726,6 +5831,26 @@ components:
                 status: 403
                 detail: "You do not have permission to perform this action"
                 instance: "/api/v1/users"
+    StoryModified:
+      description: The story changed since the version in `If-Match`. Nothing was written.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ProblemDetails'
+              - type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+                    const: story.modified
+          example:
+            type: "https://babbel.api/problems/story.modified"
+            title: "Precondition Failed"
+            status: 412
+            detail: "Story has changed since the version in If-Match"
+            code: "story.modified"
+            hint: "Read the story again and send its current ETag in If-Match"
     StoryDeleted:
       description: Story is soft-deleted. Restore it with PATCH {"deleted_at":""}, optionally with the fields to update.
       content:

@@ -153,7 +153,7 @@ func TestStoryService_GenerateTTSAppliesPronunciationBeforePrefix(t *testing.T) 
 	)
 
 	ctx := context.WithValue(context.Background(), generateTTSTestContextKey{}, "preserved")
-	err := service.GenerateTTS(ctx, 99, false, nil, nil)
+	_, err := service.GenerateTTS(ctx, 99, false, nil, nil)
 	if !errors.Is(err, stopErr) {
 		t.Fatalf("GenerateTTS() error = %v, want wrapped stop error", err)
 	}
@@ -187,7 +187,7 @@ func TestStoryService_GenerateTTSValidatesComposedTextBeforeTTS(t *testing.T) {
 		ttsSvc,
 	)
 
-	err := service.GenerateTTS(context.Background(), 99, false, nil, nil)
+	_, err := service.GenerateTTS(context.Background(), 99, false, nil, nil)
 	assertConflict(t, err, "story.tts_text_too_long")
 	if ttsSvc.calls != 0 {
 		t.Fatalf("GenerateSpeech calls = %d, want 0", ttsSvc.calls)
@@ -201,7 +201,7 @@ func TestStoryService_GenerateTTSReportsUnreachableElevenLabsAsUpstream(t *testi
 	alerts := &capturingAlerter{}
 	service.alerts = alerts
 
-	err := service.GenerateTTS(t.Context(), 99, false, nil, nil)
+	_, err := service.GenerateTTS(t.Context(), 99, false, nil, nil)
 	assertUpstreamError(t, err, http.StatusBadGateway)
 	if !errors.Is(err, transportErr) {
 		t.Fatalf("error = %v, want the transport error as cause", err)
@@ -316,7 +316,7 @@ func TestTranslateTTSError(t *testing.T) {
 			// The handler logs each translated failure, so GenerateTTS logs nothing.
 			service := newGenerateTTSTestService(storyForTTSTest("News"), &models.TTSSettings{}, nil, &fakeSpeechGenerator{err: tt.err})
 			logs := testutil.CaptureLogs(t, slog.LevelInfo)
-			got := service.GenerateTTS(t.Context(), 99, true, nil, nil)
+			_, got := service.GenerateTTS(t.Context(), 99, true, nil, nil)
 			if logs.Len() != 0 {
 				t.Fatalf("logs = %s, want none", logs)
 			}
