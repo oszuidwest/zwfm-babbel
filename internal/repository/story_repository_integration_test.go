@@ -469,10 +469,10 @@ func TestStoryRepositoryIntegration_RevisionCountsRecordedChanges(t *testing.T) 
 	checkAudio := func(want int64, u StoryAudioUpdate) {
 		t.Helper()
 		revision, err := repo.UpdateAudio(t.Context(), id, u)
+		checkRevision(want, err)
 		if revision != want {
 			t.Fatalf("UpdateAudio() = %d, want %d", revision, want)
 		}
-		checkRevision(want, err)
 	}
 
 	active := string(models.StoryStatusActive)
