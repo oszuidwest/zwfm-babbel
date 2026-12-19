@@ -29,10 +29,10 @@ func (r probingStoryRepository) Restore(ctx context.Context, id int64, actorUser
 	return err
 }
 
-func (r probingStoryRepository) UpdateAudio(ctx context.Context, id int64, u repository.StoryAudioUpdate) error {
-	err := r.StoryRepository.UpdateAudio(ctx, id, u)
+func (r probingStoryRepository) UpdateAudio(ctx context.Context, id int64, u repository.StoryAudioUpdate) (int64, error) {
+	revision, err := r.StoryRepository.UpdateAudio(ctx, id, u)
 	r.probe()
-	return err
+	return revision, err
 }
 
 func TestStoryService_RestoreAppliesUpdateAtomically(t *testing.T) {
@@ -170,7 +170,7 @@ func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, mo
 			}
 		}
 	})
-	if err := repo.UpdateAudio(t.Context(), story.ID, repository.StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, repository.StoryAudioUpdate{
 		Action: models.AuditActionAudio, AudioFile: "restore.wav", DurationSeconds: 10,
 	}); err != nil {
 		t.Fatal(err)

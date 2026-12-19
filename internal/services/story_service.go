@@ -50,8 +50,7 @@ type storyRepository interface {
 	Exists(context.Context, int64) (bool, error)
 	SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error
 	Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error
-	UpdateAudio(context.Context, int64, repository.StoryAudioUpdate) error
-	Revision(context.Context, int64) (int64, error)
+	UpdateAudio(context.Context, int64, repository.StoryAudioUpdate) (int64, error)
 	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.Story], error)
 }
 
@@ -385,7 +384,7 @@ func rejectedUpload(field string, err error) error {
 // u.Action in the story's history. Cancelling ctx stops the conversion;
 // publication then ignores cancellation and is bounded by audioPublishTimeout.
 // With u.KeepExisting, audio that arrived during processing stays and the new
-// file is dropped. It returns the story's revision after the write.
+// file is dropped.
 func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath string, u repository.StoryAudioUpdate) (int64, error) {
 	finalPath := utils.StoryPath(s.config, storyID)
 	convertedPath, cleanup, err := utils.ProcessingPath(finalPath, fmt.Sprintf("story_%d", storyID))
@@ -412,12 +411,8 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 	var revision int64
 	err = s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
 		u.AudioFile, u.DurationSeconds = utils.StoryFilename(storyID), duration
-		if err := s.storyRepo.UpdateAudio(txCtx, storyID, u); err != nil {
-			return err
-		}
-		// Read under the row lock, so it is this write's revision, not a later one's.
 		var err error
-		if revision, err = s.storyRepo.Revision(txCtx, storyID); err != nil {
+		if revision, err = s.storyRepo.UpdateAudio(txCtx, storyID, u); err != nil {
 			return err
 		}
 		if err := os.Rename(convertedPath, finalPath); err != nil {

@@ -142,7 +142,7 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 	if len(updateMap) == 0 {
 		return nil
 	}
-	return r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, u.IfMatch, func(ctx context.Context, before *storyAuditRow) error {
+	_, err := r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, u.IfMatch, func(ctx context.Context, before *storyAuditRow) error {
 		// Compare calendar days, as stored, whatever the time and zone of a date.
 		day := func(d *models.Date) string { return time.Time(*d).Format(time.DateOnly) }
 		start, end := day(cmp.Or(u.StartDate, &before.StartDate)), day(cmp.Or(u.EndDate, &before.EndDate))
@@ -155,22 +155,24 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 		}
 		return r.UpdateByID(ctx, id, updateMap)
 	})
+	return err
 }
 
 // SoftDelete marks a story as deleted without removing it from the database.
 func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error {
-	return r.withAudit(ctx, id, models.AuditActionDelete, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {
+	_, err := r.withAudit(ctx, id, models.AuditActionDelete, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {
 		if before.DeletedAt != nil {
 			return nil
 		}
 		return r.Delete(ctx, id)
 	})
+	return err
 }
 
 // Restore clears the deleted_at timestamp. With deleteEventID, a deleted story
 // is restored only when that delete audit event is its current deletion.
 func (r *StoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error {
-	return r.withAudit(ctx, id, models.AuditActionRestore, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {
+	_, err := r.withAudit(ctx, id, models.AuditActionRestore, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {
 		db := DBFromContext(ctx, r.db)
 		if deleteEventID != nil && before.DeletedAt != nil {
 			if err := r.checkCurrentDeletion(ctx, id, *deleteEventID); err != nil {
@@ -188,6 +190,7 @@ func (r *StoryRepository) Restore(ctx context.Context, id int64, actorUserID, de
 		}
 		return nil
 	})
+	return err
 }
 
 // checkCurrentDeletion checks the latest delete event for a deleted, locked story.
@@ -208,16 +211,6 @@ func (r *StoryRepository) checkCurrentDeletion(ctx context.Context, id, eventID 
 	return nil
 }
 
-// Revision returns the revision of story id. In the transaction of a write,
-// whose row lock is still held, it is the revision that write left.
-func (r *StoryRepository) Revision(ctx context.Context, id int64) (int64, error) {
-	var story models.Story
-	if err := DBFromContext(ctx, r.db).WithContext(ctx).Select("revision").Take(&story, id).Error; err != nil {
-		return 0, ParseDBError(err)
-	}
-	return story.Revision, nil
-}
-
 // StoryAudioUpdate describes newly processed story audio. Action records
 // whether it was uploaded or generated.
 type StoryAudioUpdate struct {
@@ -232,10 +225,11 @@ type StoryAudioUpdate struct {
 	VoiceID *int64
 }
 
-// UpdateAudio updates the row and records the audit event atomically. Inside
-// a caller's transaction the row stays locked until that transaction commits,
-// so the caller can publish the file before commit in row-lock order.
-func (r *StoryRepository) UpdateAudio(ctx context.Context, id int64, u StoryAudioUpdate) error {
+// UpdateAudio updates the row and records the audit event atomically, and
+// returns the revision it left. Inside a caller's transaction the row stays
+// locked until that transaction commits, so the caller can publish the file
+// before commit in row-lock order.
+func (r *StoryRepository) UpdateAudio(ctx context.Context, id int64, u StoryAudioUpdate) (int64, error) {
 	return r.withAudit(ctx, id, u.Action, u.ActorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
 		if u.KeepExisting && before.hasAudio() {
 			return ErrStoryHasAudio

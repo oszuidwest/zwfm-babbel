@@ -29,7 +29,7 @@ func TestStoryRepositoryIntegration_AudioWriteAfterDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		Action: models.AuditActionAudio, AudioFile: "original.wav", DurationSeconds: 12,
 	}); err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestStoryRepositoryIntegration_AudioWriteAfterDeletion(t *testing.T) {
 	if err := repo.SoftDelete(t.Context(), story.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	err = repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	_, err = repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		Action: models.AuditActionAudio, AudioFile: "replacement.wav", DurationSeconds: 20,
 	})
 	deleted, ok := errors.AsType[*StoryDeletedError](err)
@@ -54,7 +54,7 @@ func TestStoryRepositoryIntegration_AudioWriteAfterDeletion(t *testing.T) {
 	if path, err := NewAudioRepository(db).GetFilePath(t.Context(), "stories", story.ID); err != nil || path != "original.wav" {
 		t.Fatalf("deleted story audio lookup = %q, %v; want retained original audio", path, err)
 	}
-	if err := repo.UpdateAudio(t.Context(), math.MaxInt64, StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), math.MaxInt64, StoryAudioUpdate{
 		Action: models.AuditActionAudio, AudioFile: "replacement.wav", DurationSeconds: 20,
 	}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("UpdateAudio missing = %v, want ErrNotFound", err)
@@ -87,7 +87,7 @@ func TestStoryRepositoryIntegration_KeepExistingWaitsForRowLock(t *testing.T) {
 	upload := make(chan error, 1)
 	go func() {
 		upload <- NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
-			err := repo.UpdateAudio(ctx, story.ID, StoryAudioUpdate{
+			_, err := repo.UpdateAudio(ctx, story.ID, StoryAudioUpdate{
 				Action: models.AuditActionAudio, AudioFile: "upload.wav", DurationSeconds: 2,
 			})
 			close(locked)
@@ -97,7 +97,7 @@ func TestStoryRepositoryIntegration_KeepExistingWaitsForRowLock(t *testing.T) {
 	}()
 	<-locked
 
-	err = repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	_, err = repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 1, KeepExisting: true,
 	})
 	if !errors.Is(err, ErrStoryHasAudio) {
@@ -134,14 +134,15 @@ func TestStoryRepositoryIntegration_KeepExistingIgnoresEarlierSnapshot(t *testin
 		if _, err := repo.GetByID(ctx, story.ID); err != nil { // Starts the snapshot.
 			return err
 		}
-		if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{ // Commits outside the transaction.
+		if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{ // Commits outside the transaction.
 			Action: models.AuditActionAudio, AudioFile: "upload.wav", DurationSeconds: 2,
 		}); err != nil {
 			return err
 		}
-		return repo.UpdateAudio(ctx, story.ID, StoryAudioUpdate{
+		_, err := repo.UpdateAudio(ctx, story.ID, StoryAudioUpdate{
 			Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 1, KeepExisting: true,
 		})
+		return err
 	})
 	if !errors.Is(err, ErrStoryHasAudio) {
 		t.Fatalf("transaction = %v, want ErrStoryHasAudio", err)
@@ -182,7 +183,7 @@ func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		Action: models.AuditActionAudio, AudioFile: "calendar.wav", DurationSeconds: 10,
 	}); err != nil {
 		t.Fatal(err)
@@ -464,15 +465,24 @@ func TestStoryRepositoryIntegration_RevisionCountsRecordedChanges(t *testing.T) 
 			t.Fatalf("revision = %d, want %d", saved.Revision, want)
 		}
 	}
+	// checkAudio also requires UpdateAudio to return the revision it left.
+	checkAudio := func(want int64, u StoryAudioUpdate) {
+		t.Helper()
+		revision, err := repo.UpdateAudio(t.Context(), id, u)
+		if revision != want {
+			t.Fatalf("UpdateAudio() = %d, want %d", revision, want)
+		}
+		checkRevision(want, err)
+	}
 
 	active := string(models.StoryStatusActive)
 	checkRevision(2, repo.Update(t.Context(), id, &StoryUpdate{Status: &active, StartDate: &yesterday, EndDate: &yesterday}))
 	checkRevision(2, repo.Update(t.Context(), id, &StoryUpdate{Status: &active}))
 	audio := StoryAudioUpdate{Action: models.AuditActionAudio, AudioFile: "story.wav", DurationSeconds: 2}
-	checkRevision(3, repo.UpdateAudio(t.Context(), id, audio))
-	checkRevision(4, repo.UpdateAudio(t.Context(), id, audio))
+	checkAudio(3, audio)
+	checkAudio(4, audio)
 	audio.Action = models.AuditActionTTS
-	checkRevision(5, repo.UpdateAudio(t.Context(), id, audio))
+	checkAudio(5, audio)
 	_, err := repo.ExpireStoriesPastEndDate(t.Context())
 	checkRevision(6, err)
 }
