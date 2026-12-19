@@ -19,6 +19,12 @@ type HealthResponse struct {
 	Alerts int `json:"alerts"`
 }
 
+// StoryAudioResponse answers new story audio with the story's revision after it.
+type StoryAudioResponse struct {
+	Message  string `json:"message"`
+	Revision int64  `json:"revision"`
+}
+
 // CurrentSessionResponse augments the authenticated user with server-derived permissions.
 type CurrentSessionResponse struct {
 	*models.User

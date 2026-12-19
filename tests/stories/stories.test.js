@@ -668,6 +668,19 @@ describe('Stories', () => {
       }
     });
 
+    test('when uploading audio, then the answer carries the revision it made as ETag and in the body', async () => {
+      const result = await createStoryWithDeps('AudioRevision', 'Revision after upload', 'RevisionVoice');
+      const before = await global.api.apiCall('GET', `/stories/${result.id}`);
+
+      const upload = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, testAudio, 'audio');
+
+      expect(upload.status).toBe(201);
+      expect(upload.data.revision).toBe(before.data.revision + 1);
+      expect(upload.headers.etag).toBe(`"${upload.data.revision}"`);
+      const after = await global.api.apiCall('GET', `/stories/${result.id}`);
+      expect(after.headers.etag).toBe(upload.headers.etag);
+    });
+
     test('when fetching story, then audio fields present', async () => {
       const result = await createStoryWithDeps('AudioFields', 'Check fields', 'FieldsVoice');
 
