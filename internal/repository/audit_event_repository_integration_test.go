@@ -69,7 +69,7 @@ func TestStoryAuditLifecycle(t *testing.T) {
 	restored := lastStoryAuditEvent(t, db, story.ID, 4, models.AuditActionRestore)
 	assertAuditChange(t, restored, "deleted_at", deleted.DeletedAt.Time, nil)
 
-	if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		ActorUserID: &actor, Action: models.AuditActionAudio, AudioFile: "new.wav", DurationSeconds: 1.236,
 	}); err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestStoryAuditLifecycle(t *testing.T) {
 	assertAuditChange(t, uploaded, "audio_file", "", "new.wav")
 	assertAuditChange(t, uploaded, "duration_seconds", nil, 1.24)
 
-	if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		ActorUserID: &actor, Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 2,
 	}); err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestStoryAuditLifecycle(t *testing.T) {
 	lastStoryAuditEvent(t, db, story.ID, 6, models.AuditActionTTS)
 
 	// Regenerating overwrites the same file; it is history even when no column changes.
-	if err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
 		ActorUserID: &actor, Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 2,
 	}); err != nil {
 		t.Fatal(err)

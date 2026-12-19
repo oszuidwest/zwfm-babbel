@@ -46,7 +46,7 @@ type interleavingRepository struct {
 	during func()
 }
 
-func (r *interleavingRepository) UpdateAudio(ctx context.Context, id int64, u repository.StoryAudioUpdate) error {
+func (r *interleavingRepository) UpdateAudio(ctx context.Context, id int64, u repository.StoryAudioUpdate) (int64, error) {
 	if during := r.during; during != nil {
 		r.during = nil
 		during()
@@ -184,8 +184,8 @@ func TestGenerateTTSAuditAndFailedPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored, err := service.storyRepo.Revision(t.Context(), story.ID); err != nil || revision != stored {
-		t.Fatalf("GenerateTTS() revision = %d, want the stored %d (%v)", revision, stored, err)
+	if stored, err := service.storyRepo.GetByID(t.Context(), story.ID); err != nil || revision != stored.Revision {
+		t.Fatalf("GenerateTTS() revision = %d, want the stored one (%+v, %v)", revision, stored, err)
 	}
 	var events []models.AuditEvent
 	if err := db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Find(&events).Error; err != nil {
@@ -509,10 +509,11 @@ func TestStoryService_AudioReturnsItsOwnRevision(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	repo := repository.NewStoryRepository(db)
 	story := createAudioIntegrationStory(t, db, nil)
-	start, err := repo.Revision(t.Context(), story.ID)
+	before, err := repo.GetByID(t.Context(), story.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	start := before.Revision
 	other := make(chan error, 1)
 	service := newAudioIntegrationService(t, db)
 	service.storyRepo = probingStoryRepository{StoryRepository: repo, probe: func() {
@@ -533,7 +534,7 @@ func TestStoryService_AudioReturnsItsOwnRevision(t *testing.T) {
 	if revision != start+1 {
 		t.Fatalf("returned revision = %d, want %d, the one the audio made", revision, start+1)
 	}
-	if stored, err := repo.Revision(t.Context(), story.ID); err != nil || stored != start+2 {
-		t.Fatalf("stored revision = %d (%v), want %d after the other write", stored, err, start+2)
+	if stored, err := repo.GetByID(t.Context(), story.ID); err != nil || stored.Revision != start+2 {
+		t.Fatalf("stored story = %+v (%v), want revision %d after the other write", stored, err, start+2)
 	}
 }

@@ -171,11 +171,7 @@ func (m failingTxManager) WithTransaction(ctx context.Context, fn func(context.C
 // acceptingAudioRepository accepts every audio update.
 type acceptingAudioRepository struct{ storyRepository }
 
-func (acceptingAudioRepository) UpdateAudio(context.Context, int64, repository.StoryAudioUpdate) error {
-	return nil
-}
-
-func (acceptingAudioRepository) Revision(context.Context, int64) (int64, error) {
+func (acceptingAudioRepository) UpdateAudio(context.Context, int64, repository.StoryAudioUpdate) (int64, error) {
 	return 2, nil
 }
 

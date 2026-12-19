@@ -1590,8 +1590,8 @@ paths:
       description: |
         Upload audio file for a story. Accepts WAV, MP3, M4A, AAC, OGG, FLAC, and Opus files.
         Audio duration is automatically calculated and stored.
-        New audio raises the story's `revision`, also when the duration stays
-        the same. The response carries the new revision as `ETag` and `revision`.
+        New audio raises the story's `revision`, so its ETag changes even when
+        the duration stays the same.
 
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
