@@ -23,7 +23,9 @@ info:
     `"7"`. A list response carries `revision` in each story. The 201
     responses of `POST /stories/{id}/audio` and `POST /stories/{id}/tts`
     send the revision the new audio made, as `ETag` and as `revision` in
-    the body, so the client can go on with its next write.
+    the body. Use it for your next write only when it is one above the
+    revision you held: a larger step means another write landed since your
+    read, so read the story again first.
 
     To save a change without overwriting one made since you read the story,
     send that ETag in `If-Match` with `PUT`, `PATCH` or `DELETE
@@ -4306,7 +4308,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: The revision the new audio gave the story; the `ETag` header quotes it.
+          description: The revision the new audio gave the story; the `ETag` header quotes it. Only when it is one above the revision the client held did no other write land in between.
 
     IDMessageResponse:
       type: object
