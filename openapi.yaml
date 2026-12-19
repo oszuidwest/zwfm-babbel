@@ -20,7 +20,10 @@ info:
     change: an update, a delete or restore, new audio and the expiry at the
     end date. `GET /stories/{id}` and the 200 responses of `PUT` and `PATCH
     /stories/{id}` send it as the `ETag` header, quoted: revision 7 is
-    `"7"`. A list response carries `revision` in each story.
+    `"7"`. A list response carries `revision` in each story. The 201
+    responses of `POST /stories/{id}/audio` and `POST /stories/{id}/tts`
+    send the revision the new audio made, as `ETag` and as `revision` in
+    the body, so the client can go on with its next write.
 
     To save a change without overwriting one made since you read the story,
     send that ETag in `If-Match` with `PUT`, `PATCH` or `DELETE
@@ -1587,8 +1590,8 @@ paths:
       description: |
         Upload audio file for a story. Accepts WAV, MP3, M4A, AAC, OGG, FLAC, and Opus files.
         Audio duration is automatically calculated and stored.
-        New audio raises the story's `revision`, so its ETag changes even when
-        the duration stays the same.
+        New audio raises the story's `revision`, also when the duration stays
+        the same. The response carries the new revision as `ETag` and `revision`.
 
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
@@ -1623,12 +1626,16 @@ paths:
       responses:
         '201':
           description: Audio uploaded successfully
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
+                $ref: '#/components/schemas/StoryAudioResponse'
               example:
                 message: "Audio uploaded successfully"
+                revision: 8
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -1701,12 +1708,16 @@ paths:
       responses:
         '201':
           description: TTS audio generated successfully
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
+                $ref: '#/components/schemas/StoryAudioResponse'
               example:
                 message: "TTS audio generated successfully"
+                revision: 8
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -4281,6 +4292,21 @@ components:
       properties:
         message:
           type: string
+
+    StoryAudioResponse:
+      type: object
+      description: Confirmation of new story audio, with the story's revision after it
+      required:
+        - message
+        - revision
+      properties:
+        message:
+          type: string
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The revision the new audio gave the story; the `ETag` header quotes it.
 
     IDMessageResponse:
       type: object

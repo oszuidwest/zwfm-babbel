@@ -40,10 +40,12 @@ func TestStoryService_RejectsSilenceAndKeepsExistingAudio(t *testing.T) {
 		run  func(ctx context.Context, s *StoryService, storyID int64) error
 	}{
 		{"upload", func(ctx context.Context, s *StoryService, storyID int64) error {
-			return s.ProcessAudio(ctx, storyID, inputPath, nil, nil)
+			_, err := s.ProcessAudio(ctx, storyID, inputPath, nil, nil)
+			return err
 		}},
 		{"forced TTS", func(ctx context.Context, s *StoryService, storyID int64) error {
-			return s.GenerateTTS(ctx, storyID, true, nil, nil)
+			_, err := s.GenerateTTS(ctx, storyID, true, nil, nil)
+			return err
 		}},
 	}
 	for _, tt := range tests {
@@ -107,7 +109,7 @@ func TestStoryService_RejectsUndecodableUploadAndKeepsExistingAudio(t *testing.T
 		t.Fatal(err)
 	}
 
-	err := service.ProcessAudio(t.Context(), storyID, inputPath, nil, nil)
+	_, err := service.ProcessAudio(t.Context(), storyID, inputPath, nil, nil)
 	invalid, ok := errors.AsType[*apperrors.ValidationError](err)
 	if !ok || len(invalid.Errors) != 1 || invalid.Errors[0].Field != "audio" ||
 		invalid.Errors[0].Code != apperrors.CodeUndecodable {
@@ -173,6 +175,10 @@ func (acceptingAudioRepository) UpdateAudio(context.Context, int64, repository.S
 	return nil
 }
 
+func (acceptingAudioRepository) Revision(context.Context, int64) (int64, error) {
+	return 2, nil
+}
+
 func TestStoryService_CheckAudioUpload(t *testing.T) {
 	t.Parallel()
 	story := &models.Story{VoiceID: new(int64(1))}
@@ -206,7 +212,7 @@ func TestStoryService_PublishAudioReportsTransactionFailuresAsDatabaseErrors(t *
 			service.txManager = failingTxManager{beginFails: tt.beginFails, err: cause}
 			const storyID = 99
 
-			err := service.ProcessAudio(t.Context(), storyID, input, nil, nil)
+			_, err := service.ProcessAudio(t.Context(), storyID, input, nil, nil)
 			dbErr, ok := errors.AsType[*apperrors.DatabaseError](err)
 			if !ok || dbErr.Resource != "Story" || dbErr.Operation != apperrors.OpUpdate.String() || !errors.Is(err, cause) {
 				t.Fatalf("ProcessAudio = %v, want a Story update database error caused by %v", err, cause)
@@ -247,7 +253,7 @@ func TestStoryService_PublishAudioTimeoutAfterRenameReportsLiveFile(t *testing.T
 	const storyID = 99
 	finalPath := utils.StoryPath(service.config, storyID)
 
-	if err := service.ProcessAudio(t.Context(), storyID, input, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := service.ProcessAudio(t.Context(), storyID, input, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("ProcessAudio = %v, want a deadline error", err)
 	}
 	for line := range bytes.Lines(logs.Bytes()) {
@@ -307,7 +313,7 @@ func TestStoryService_PublishAudioCommitsAfterRequestCancel(t *testing.T) {
 	service.txManager = cancelAfterPublish{TxManager: contextTxManager{}, t: t,
 		finalPath: utils.StoryPath(service.config, storyID), cancel: cancel}
 
-	if err := service.ProcessAudio(ctx, storyID, lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=440:duration=1"), nil, nil); err != nil {
+	if _, err := service.ProcessAudio(ctx, storyID, lavfiFixture(t, service.config.Audio.FFmpegPath, "sine=frequency=440:duration=1"), nil, nil); err != nil {
 		t.Fatalf("ProcessAudio = %v, want success after the request was cancelled", err)
 	}
 	if ctx.Err() == nil {
@@ -326,7 +332,8 @@ func TestStoryService_PublishAudioConversionStopsOnRequestCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, ok := errors.AsType[*apperrors.AudioError](service.ProcessAudio(ctx, storyID, input, nil, nil)); !ok {
+	_, err := service.ProcessAudio(ctx, storyID, input, nil, nil)
+	if _, ok := errors.AsType[*apperrors.AudioError](err); !ok {
 		t.Fatal("ProcessAudio after cancellation did not fail with an audio error")
 	}
 	if _, err := os.Stat(utils.StoryPath(service.config, storyID)); !os.IsNotExist(err) {
@@ -362,7 +369,7 @@ func TestGenerateTTS_UndecodableOutputIsUpstreamFailure(t *testing.T) {
 	if err := os.WriteFile(path, existing, 0600); err != nil {
 		t.Fatal(err)
 	}
-	err := service.GenerateTTS(t.Context(), story.ID, true, nil, nil)
+	_, err := service.GenerateTTS(t.Context(), story.ID, true, nil, nil)
 	assertUpstreamError(t, err, http.StatusBadGateway)
 	// The handler logs the cause, so it must carry ffprobe's diagnostic.
 	upstream, _ := errors.AsType[*apperrors.UpstreamError](err)

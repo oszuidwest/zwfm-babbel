@@ -208,6 +208,16 @@ func (r *StoryRepository) checkCurrentDeletion(ctx context.Context, id, eventID 
 	return nil
 }
 
+// Revision returns the revision of story id. In the transaction of a write,
+// whose row lock is still held, it is the revision that write left.
+func (r *StoryRepository) Revision(ctx context.Context, id int64) (int64, error) {
+	var story models.Story
+	if err := DBFromContext(ctx, r.db).WithContext(ctx).Select("revision").Take(&story, id).Error; err != nil {
+		return 0, ParseDBError(err)
+	}
+	return story.Revision, nil
+}
+
 // StoryAudioUpdate describes newly processed story audio. Action records
 // whether it was uploaded or generated.
 type StoryAudioUpdate struct {

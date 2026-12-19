@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -49,6 +50,13 @@ func (h *Handlers) GetStory(c *gin.Context) {
 func storyResponse(c *gin.Context, story *models.Story) {
 	c.Header("ETag", models.StoryETag(story.Revision))
 	utils.Success(c, story)
+}
+
+// storyAudioCreated answers new story audio with the revision it gave the
+// story, as the ETag and in the body, since the answer carries no story.
+func storyAudioCreated(c *gin.Context, revision int64, message string) {
+	c.Header("ETag", models.StoryETag(revision))
+	c.JSON(http.StatusCreated, StoryAudioResponse{Message: message, Revision: revision})
 }
 
 // storyIfMatch reads the If-Match entity tags of a story write. Nil means no
@@ -311,12 +319,13 @@ func (h *Handlers) GenerateStoryTTS(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.storySvc.GenerateTTS(c.Request.Context(), id, force, voiceID, actorUserID(c)); err != nil {
+	revision, err := h.storySvc.GenerateTTS(c.Request.Context(), id, force, voiceID, actorUserID(c))
+	if err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
 
-	utils.CreatedWithMessage(c, "TTS audio generated successfully")
+	storyAudioCreated(c, revision, "TTS audio generated successfully")
 }
 
 // optionalVoiceID reads the voice_id query parameter that sets the voice with new audio.
