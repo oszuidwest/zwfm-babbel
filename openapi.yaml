@@ -20,10 +20,10 @@ info:
     change: an update, a delete or restore, new audio and the expiry at the
     end date. `GET /stories/{id}` and the 200 responses of `PUT` and `PATCH
     /stories/{id}` send it as the `ETag` header, quoted: revision 7 is
-    `"7"`. A list response carries `revision` in each story. The 201
-    responses of `POST /stories/{id}/audio` and `POST /stories/{id}/tts`
-    send the revision the new audio made, as `ETag` and as `revision` in
-    the body. Use it for your next write only when it is one above the
+    `"7"`. A list response carries `revision` in each story, unless
+    `fields` leaves it out. The 201 responses of `POST /stories/{id}/audio`
+    and `POST /stories/{id}/tts` send the revision the new audio made, as
+    `ETag` and as `revision` in the body. Use it for your next write only when it is one above the
     revision you held: a larger step means another write landed since your
     read, so read the story again first.
 
