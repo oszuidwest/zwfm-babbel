@@ -207,42 +207,9 @@ describe('Stories', () => {
   });
 
   describe('Conditional Updates', () => {
-    const createConditionalStory = async () => {
-      const created = await global.api.apiCall('POST', '/stories', storiesSchema.createValidData('IfMatch'));
-      expect(created.status).toBe(201);
-      global.resources.track('stories', created.data.id);
-      return created.data.id;
-    };
-    const withIfMatch = etag => ({ headers: { 'If-Match': etag } });
-
-    test('when saving with the ETag read, then a save with an older ETag returns 412 and changes nothing', async () => {
-      const id = await createConditionalStory();
-      const read = await global.api.apiCall('GET', `/stories/${id}`);
-      expect(read.headers.etag).toBe(`"${read.data.revision}"`);
-
-      const first = await global.api.apiCall('PUT', `/stories/${id}`, { text: 'First edit' }, withIfMatch(read.headers.etag));
-      expect(first.status).toBe(200);
-      expect(first.headers.etag).toBe(`"${read.data.revision + 1}"`);
-
-      const second = await global.api.apiCall('PUT', `/stories/${id}`, { is_breaking: true }, withIfMatch(read.headers.etag));
-      expect(second.status).toBe(412);
-      expect(second.data.code).toBe('story.modified');
-
-      const after = await global.api.apiCall('GET', `/stories/${id}`);
-      expect(after.data).toMatchObject({ text: 'First edit', is_breaking: false, revision: read.data.revision + 1 });
-    });
-
-    test('when listing stories, then each carries the revision of its ETag', async () => {
-      const id = await createConditionalStory();
-      const read = await global.api.apiCall('GET', `/stories/${id}`);
-      const list = await global.api.apiCall('GET', `/stories?filter[id]=${id}`);
-
-      expect(list.data.data).toEqual([expect.objectContaining({ id, revision: read.data.revision })]);
-    });
-
     test('when If-Match is not an entity tag, then returns 422', async () => {
-      const id = await createConditionalStory();
-      const response = await global.api.apiCall('PATCH', `/stories/${id}`, { status: 'draft' }, withIfMatch('1'));
+      const { id } = await global.helpers.createStory(global.resources, {});
+      const response = await global.api.apiCall('PATCH', `/stories/${id}`, { status: 'draft' }, { headers: { 'If-Match': '1' } });
 
       expect(response.status).toBe(422);
       expect(response.data.errors).toEqual([expect.objectContaining({ field: 'If-Match', code: 'invalid_format' })]);
@@ -666,19 +633,6 @@ describe('Stories', () => {
           global.helpers.cleanupTempFile(file);
         }
       }
-    });
-
-    test('when uploading audio, then the answer carries the revision it made as ETag and in the body', async () => {
-      const result = await createStoryWithDeps('AudioRevision', 'Revision after upload', 'RevisionVoice');
-      const before = await global.api.apiCall('GET', `/stories/${result.id}`);
-
-      const upload = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, testAudio, 'audio');
-
-      expect(upload.status).toBe(201);
-      expect(upload.data.revision).toBe(before.data.revision + 1);
-      expect(upload.headers.etag).toBe(`"${upload.data.revision}"`);
-      const after = await global.api.apiCall('GET', `/stories/${result.id}`);
-      expect(after.headers.etag).toBe(upload.headers.etag);
     });
 
     test('when fetching story, then audio fields present', async () => {

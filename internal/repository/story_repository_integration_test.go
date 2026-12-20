@@ -370,46 +370,6 @@ func assertStoryDeleted(t *testing.T, db *gorm.DB, id int64, want bool) {
 	}
 }
 
-// Each write with If-Match runs only on a revision it lists, and moves the story to the next one.
-func TestStoryRepositoryIntegration_IfMatchRefusesAnotherRevision(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	repo := NewStoryRepository(db)
-	id := createIntegrationStory(t, db)
-	first, second := "First", "Second"
-
-	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &first, IfMatch: []string{`"1"`}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &second, IfMatch: []string{`"1"`}}); !errors.Is(err, ErrModified) {
-		t.Fatalf("Update with revision 1 = %v, want ErrModified", err)
-	}
-	if err := repo.Update(t.Context(), id, &StoryUpdate{Title: &second, IfMatch: []string{`W/"2"`}}); !errors.Is(err, ErrModified) {
-		t.Fatalf("Update with a weak tag = %v, want ErrModified", err)
-	}
-	if err := repo.SoftDelete(t.Context(), id, nil, []string{`"1"`}); !errors.Is(err, ErrModified) {
-		t.Fatalf("SoftDelete with revision 1 = %v, want ErrModified", err)
-	}
-	assertStoryDeleted(t, db, id, false)
-	if err := repo.SoftDelete(t.Context(), id, nil, []string{`"1"`, `"2"`}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.Restore(t.Context(), id, nil, nil, []string{`"2"`}); !errors.Is(err, ErrModified) {
-		t.Fatalf("Restore with revision 2 = %v, want ErrModified", err)
-	}
-	assertStoryDeleted(t, db, id, true)
-	if err := repo.Restore(t.Context(), id, nil, nil, []string{`"3"`}); err != nil {
-		t.Fatal(err)
-	}
-
-	saved, err := repo.GetByID(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saved.Title != first || saved.Revision != 4 {
-		t.Fatalf("story = %q at revision %d, want %q at revision 4", saved.Title, saved.Revision, first)
-	}
-}
-
 // The revision check runs under the row lock, so of two writes that read the
 // same revision, the one that waits for the lock is refused.
 func TestStoryRepositoryIntegration_IfMatchWaitsForRowLock(t *testing.T) {

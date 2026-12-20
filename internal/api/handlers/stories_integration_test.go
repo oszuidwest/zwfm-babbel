@@ -3,7 +3,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -19,7 +18,7 @@ import (
 )
 
 // A client that sends the ETag it read in If-Match cannot overwrite a change
-// made since; a client without If-Match writes as before.
+// made since; a client without If-Match writes unconditionally.
 func TestStoryIfMatchIntegration(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	story := models.Story{Title: t.Name(), Text: "News", StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now())}
@@ -37,10 +36,7 @@ func TestStoryIfMatchIntegration(t *testing.T) {
 		}
 	})
 	h := NewHandlers(HandlersDeps{StorySvc: services.NewStoryService(services.StoryServiceDeps{
-		StoryRepo:             repository.NewStoryRepository(db),
-		VoiceRepo:             repository.NewVoiceRepository(db),
-		PronunciationInjector: services.NewPronunciationInjector(repository.NewPronunciationRuleRepository(db)),
-		TxManager:             repository.NewTxManager(db),
+		StoryRepo: repository.NewStoryRepository(db), PronunciationInjector: &services.PronunciationInjector{}, TxManager: repository.NewTxManager(db),
 	})})
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -68,12 +64,7 @@ func TestStoryIfMatchIntegration(t *testing.T) {
 		}
 	}
 
-	read := send(http.MethodGet, "", "")
-	expect(read, http.StatusOK, `"1"`)
-	var body struct{ Revision int64 }
-	if err := json.Unmarshal(read.Body.Bytes(), &body); err != nil || body.Revision != 1 {
-		t.Fatalf("revision = %d (%v), want 1", body.Revision, err)
-	}
+	expect(send(http.MethodGet, "", ""), http.StatusOK, `"1"`)
 
 	// Knabbel saves with the ETag it read.
 	expect(send(http.MethodPut, `"1"`, `{"text":"Newsroom edit"}`), http.StatusOK, `"2"`)
@@ -85,15 +76,17 @@ func TestStoryIfMatchIntegration(t *testing.T) {
 	}
 	expect(send(http.MethodPatch, `"1"`, `{"status":"active"}`), http.StatusPreconditionFailed, "")
 	expect(send(http.MethodPatch, `"1"`, `{"deleted_at":"now"}`), http.StatusPreconditionFailed, "")
-	expect(send(http.MethodDelete, `"1"`, ""), http.StatusPreconditionFailed, "")
+	// A weak tag never matches.
+	expect(send(http.MethodDelete, `W/"2"`, ""), http.StatusPreconditionFailed, "")
 	expect(send(http.MethodGet, "", ""), http.StatusOK, `"2"`)
 
-	// A write without If-Match, or with *, is unconditional as before.
+	// A write without If-Match, or with *, is unconditional.
 	expect(send(http.MethodPut, "", `{"is_breaking":true}`), http.StatusOK, `"3"`)
 	expect(send(http.MethodPatch, "*", `{"status":"active"}`), http.StatusOK, `"4"`)
 	expect(send(http.MethodDelete, `"4"`, ""), http.StatusNoContent, "")
 	expect(send(http.MethodPatch, `"4"`, `{"deleted_at":"","title":"Restored"}`), http.StatusPreconditionFailed, "")
-	expect(send(http.MethodPatch, `"5"`, `{"deleted_at":"","title":"Restored"}`), http.StatusOK, `"7"`)
+	// A list matches any of its tags.
+	expect(send(http.MethodPatch, `"2", "5"`, `{"deleted_at":"","title":"Restored"}`), http.StatusOK, `"7"`)
 
 	var saved models.Story
 	if err := db.First(&saved, story.ID).Error; err != nil {

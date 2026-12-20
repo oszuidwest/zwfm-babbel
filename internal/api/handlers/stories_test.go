@@ -79,8 +79,7 @@ func TestStoryIfMatch(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/stories/1", nil)
+			c, _ := newProblemContext(t)
 			for _, header := range tt.headers {
 				c.Request.Header.Add("If-Match", header)
 			}
@@ -98,9 +97,7 @@ func TestStoryIfMatchRejectsMalformedHeader(t *testing.T) {
 	for _, header := range []string{``, ` , `, `"`, `"3", 4`, `3`, `"3`, `"3"x`, `"x"y"`, `*, "3"`, `w/"3"`} {
 		t.Run(header, func(t *testing.T) {
 			t.Parallel()
-			recorder := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(recorder)
-			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/stories/1", nil)
+			c, recorder := newProblemContext(t)
 			c.Request.Header.Set("If-Match", header)
 
 			if _, ok := storyIfMatch(c); ok || recorder.Code != http.StatusUnprocessableEntity {

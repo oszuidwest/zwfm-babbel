@@ -32,8 +32,7 @@ info:
     /stories/{id}`. When the story has another revision, the write fails
     with 412 `story.modified` and changes nothing; read the story again and
     decide. The check runs under the row lock of the write. Without
-    `If-Match`, or with `If-Match: *`, a write applies whatever happened
-    since, as before.
+    `If-Match`, or with `If-Match: *`, a write is unconditional.
 
     ## Validation errors
 
