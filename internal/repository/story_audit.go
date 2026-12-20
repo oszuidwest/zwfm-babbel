@@ -17,8 +17,7 @@ import (
 // and TTS writes. Both reads are locking reads, so a transaction with an older
 // snapshot compares current values too. A non-nil ifMatch lists the entity
 // tags of which the story must have one for write to run; otherwise it
-// returns ErrModified. It returns the revision the write left, read under the
-// row lock, so a later write cannot show through.
+// returns ErrModified. It returns the revision a recorded write made.
 func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, ifMatch []string, write func(context.Context, *storyAuditRow) error) (revision int64, err error) {
 	err = r.inTx(ctx, func(ctx context.Context) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
@@ -37,7 +36,6 @@ func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models
 		if err != nil {
 			return err
 		}
-		revision = after.Revision
 		changes, err := auditChanges(before.values(), after.values())
 		if err != nil {
 			return err
@@ -53,7 +51,7 @@ func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models
 		if err := db.Table("stories").Where("id = ?", id).Update("revision", gorm.Expr("revision + 1")).Error; err != nil {
 			return ParseDBError(err)
 		}
-		revision++
+		revision = before.Revision + 1
 		return insertAuditEvents(ctx, []models.AuditEvent{{
 			UserID: actorUserID, EntityType: models.AuditEntityStory, EntityID: id, Action: action, Changes: changes,
 		}})
