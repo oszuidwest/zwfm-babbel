@@ -503,28 +503,37 @@ func TestTTSSettingsUpdateAuditFailure(t *testing.T) {
 	}
 }
 
-// New audio returns the revision it made, read under its row lock, even when
-// another write waits to land right after it.
+// afterStoryCommit runs another edit after the real commit, before control
+// returns to the service that published the audio.
+type afterStoryCommit struct {
+	repository.TxManager
+	edit func()
+}
+
+func (m afterStoryCommit) WithTransaction(ctx context.Context, fn func(context.Context) error) error {
+	if err := m.TxManager.WithTransaction(ctx, fn); err != nil {
+		return err
+	}
+	m.edit()
+	return nil
+}
+
+// New audio returns the revision it made even when another edit commits
+// before the service returns.
 func TestStoryService_AudioReturnsItsOwnRevision(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	repo := repository.NewStoryRepository(db)
 	story := createAudioIntegrationStory(t, db, nil)
 	start := story.Revision
-	other := make(chan error, 1)
 	service := newAudioIntegrationService(t, db)
-	service.storyRepo = probingStoryRepository{StoryRepository: repo, probe: func() {
-		go func() {
-			title := "Other edit"
-			other <- repo.Update(context.Background(), story.ID, &repository.StoryUpdate{Title: &title})
-		}()
-		time.Sleep(200 * time.Millisecond) // The other write reaches the row lock.
+	service.txManager = afterStoryCommit{TxManager: service.txManager, edit: func() {
+		if err := repo.Update(t.Context(), story.ID, &repository.StoryUpdate{Title: new("Other edit")}); err != nil {
+			t.Fatalf("concurrent edit: %v", err)
+		}
 	}}
 
 	revision, err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), nil, nil)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := <-other; err != nil {
 		t.Fatal(err)
 	}
 	if revision != start+1 {
