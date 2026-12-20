@@ -46,7 +46,7 @@ type storyRepository interface {
 	Create(context.Context, *repository.StoryCreateData) (*models.Story, error)
 	GetByID(context.Context, int64) (*models.Story, error)
 	GetByIDForWrite(context.Context, int64) (*models.Story, error)
-	Update(context.Context, int64, *repository.StoryUpdate) error
+	UpdateAndRead(context.Context, int64, *repository.StoryUpdate) (*models.Story, error)
 	Exists(context.Context, int64) (bool, error)
 	SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error
 	Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error
@@ -209,7 +209,8 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 		IsBreaking:  req.IsBreaking,
 	}
 
-	if err := s.storyRepo.Update(ctx, id, updates); err != nil {
+	story, err := s.storyRepo.UpdateAndRead(ctx, id, updates)
+	if err != nil {
 		if errors.Is(err, repository.ErrStoryHasAudio) {
 			return nil, apperrors.Conflict("story.voice_locked", "Story audio was made in its current voice",
 				"Upload new audio with voice_id, or regenerate TTS with voice_id and ?force=true")
@@ -223,8 +224,7 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 		}
 		return nil, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpUpdate, err)
 	}
-
-	return s.GetByID(ctx, id)
+	return story, nil
 }
 
 func dateOrderError(field string) error {

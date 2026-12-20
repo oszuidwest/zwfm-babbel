@@ -158,6 +158,21 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 	return err
 }
 
+// UpdateAndRead applies Update and reads the story in the same transaction,
+// so the story it returns has the revision of this write, not of a later one.
+func (r *StoryRepository) UpdateAndRead(ctx context.Context, id int64, u *StoryUpdate) (*models.Story, error) {
+	var story *models.Story
+	err := r.inTx(ctx, func(ctx context.Context) error {
+		if err := r.Update(ctx, id, u); err != nil {
+			return err
+		}
+		var err error
+		story, err = r.GetByID(ctx, id)
+		return err
+	})
+	return story, err
+}
+
 // SoftDelete marks a story as deleted without removing it from the database.
 func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error {
 	_, err := r.withAudit(ctx, id, models.AuditActionDelete, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {

@@ -213,3 +213,27 @@ func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
 		t.Fatalf("story after refused update = %+v, %v; want it unchanged", saved, err)
 	}
 }
+
+// An update reads its answer before it commits, so the revision in the answer
+// is its own and never that of a write landing right after it.
+func TestStoryService_UpdateAnswersWithItsOwnRevision(t *testing.T) {
+	db, outside := testutil.OpenIntegrationDB(t), testutil.OpenIntegrationDB(t)
+	story := createAudioIntegrationStory(t, db, nil)
+	if err := db.Callback().Query().Before("gorm:query").Register("test:committed_revision", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*models.Story); !ok {
+			return
+		}
+		var committed int64
+		if err := outside.Table("stories").Select("revision").Where("id = ?", story.ID).Scan(&committed).Error; err != nil || committed != story.Revision {
+			t.Errorf("revision outside the update before its answer = %d (%v), want %d", committed, err, story.Revision)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := &StoryService{storyRepo: repository.NewStoryRepository(db), txManager: repository.NewTxManager(db)}
+
+	saved, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: new("Own edit")})
+	if err != nil || saved.Revision != story.Revision+1 {
+		t.Fatalf("Update() = revision %v, %v; want %d", saved, err, story.Revision+1)
+	}
+}
