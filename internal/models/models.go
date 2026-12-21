@@ -45,11 +45,19 @@ type Story struct {
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 	DeletedAt   gorm.DeletedAt `gorm:"index" json:"deleted_at"`
+	// Revision rises with every recorded change; see StoryETag.
+	Revision int64 `gorm:"not null;default:1" json:"revision"`
 
 	Voice *Voice `gorm:"foreignKey:VoiceID" json:"-"`
 
 	VoiceName string `gorm:"-" json:"voice_name,omitempty"`
 	AudioURL  string `gorm:"-" json:"audio_url"`
+}
+
+// StoryETag is the entity tag of a story at revision: the number in double
+// quotes. If-Match compares it as a string, so a weak tag never matches.
+func StoryETag(revision int64) string {
+	return fmt.Sprintf(`"%d"`, revision)
 }
 
 // AfterFind populates computed fields from preloaded relations and normalizes text.

@@ -23,16 +23,16 @@ type probingStoryRepository struct {
 	probe func()
 }
 
-func (r probingStoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64) error {
-	err := r.StoryRepository.Restore(ctx, id, actorUserID, deleteEventID)
+func (r probingStoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error {
+	err := r.StoryRepository.Restore(ctx, id, actorUserID, deleteEventID, ifMatch)
 	r.probe()
 	return err
 }
 
-func (r probingStoryRepository) UpdateAudio(ctx context.Context, id int64, u repository.StoryAudioUpdate) error {
-	err := r.StoryRepository.UpdateAudio(ctx, id, u)
+func (r probingStoryRepository) UpdateAudio(ctx context.Context, id int64, u repository.StoryAudioUpdate) (int64, error) {
+	revision, err := r.StoryRepository.UpdateAudio(ctx, id, u)
 	r.probe()
-	return err
+	return revision, err
 }
 
 func TestStoryService_RestoreAppliesUpdateAtomically(t *testing.T) {
@@ -63,7 +63,7 @@ func TestStoryService_RestoreAppliesUpdateAtomically(t *testing.T) {
 	}
 
 	actor := int64(307)
-	restored, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{ActorUserID: &actor, StartDate: &start, EndDate: &start}, nil)
+	restored, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{ActorUserID: &actor, StartDate: &start, EndDate: &start}, nil, nil)
 	if err != nil {
 		t.Fatalf("Restore() error = %v", err)
 	}
@@ -114,7 +114,7 @@ func TestStoryService_RestoreRollsBackWhenUpdateFails(t *testing.T) {
 
 	// The end date lies before the start date, so the update fails after the restore ran.
 	start, end := "2030-01-02", "2030-01-01"
-	_, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{StartDate: &start, EndDate: &end}, nil)
+	_, err := service.Restore(t.Context(), story.ID, &UpdateStoryRequest{StartDate: &start, EndDate: &end}, nil, nil)
 	if invalid, ok := errors.AsType[*apperrors.ValidationError](err); !ok || invalid.Errors[0].Code != apperrors.CodeDateOrder {
 		t.Fatalf("Restore() error = %v, want date_order validation error", err)
 	}
@@ -170,7 +170,7 @@ func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, mo
 			}
 		}
 	})
-	if err := repo.UpdateAudio(t.Context(), story.ID, repository.StoryAudioUpdate{
+	if _, err := repo.UpdateAudio(t.Context(), story.ID, repository.StoryAudioUpdate{
 		Action: models.AuditActionAudio, AudioFile: "restore.wav", DurationSeconds: 10,
 	}); err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, mo
 	if selected, err := repo.GetStoriesForBulletin(t.Context(), station.ID, today, 5); err != nil || !containsStory(selected, story.ID) {
 		t.Fatalf("precondition: live story not selectable today (err %v)", err)
 	}
-	if err := repo.SoftDelete(t.Context(), story.ID, nil); err != nil {
+	if err := repo.SoftDelete(t.Context(), story.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return station, *story
@@ -211,5 +211,29 @@ func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
 	saved, err := service.GetByID(t.Context(), story.ID)
 	if err != nil || *saved.VoiceID != b.ID || saved.Title != story.Title {
 		t.Fatalf("story after refused update = %+v, %v; want it unchanged", saved, err)
+	}
+}
+
+// An update reads its answer before it commits, so the revision in the answer
+// is its own and never that of a write landing right after it.
+func TestStoryService_UpdateAnswersWithItsOwnRevision(t *testing.T) {
+	db, outside := testutil.OpenIntegrationDB(t), testutil.OpenIntegrationDB(t)
+	story := createAudioIntegrationStory(t, db, nil)
+	if err := db.Callback().Query().Before("gorm:query").Register("test:committed_revision", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*models.Story); !ok {
+			return
+		}
+		var committed int64
+		if err := outside.Table("stories").Select("revision").Where("id = ?", story.ID).Scan(&committed).Error; err != nil || committed != story.Revision {
+			t.Errorf("revision outside the update before its answer = %d (%v), want %d", committed, err, story.Revision)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := &StoryService{storyRepo: repository.NewStoryRepository(db), txManager: repository.NewTxManager(db)}
+
+	saved, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: new("Own edit")})
+	if err != nil || saved.Revision != story.Revision+1 {
+		t.Fatalf("Update() = revision %v, %v; want %d", saved, err, story.Revision+1)
 	}
 }

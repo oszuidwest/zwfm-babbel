@@ -173,6 +173,21 @@ func ConflictWithCause(code, message, hint string, cause error) *ConflictError {
 	return &ConflictError{Code: code, Message: message, Hint: hint, cause: cause}
 }
 
+// ModifiedError reports a conditional write whose If-Match names no current
+// revision of the resource: it changed since the client read it.
+type ModifiedError struct {
+	Resource string
+	cause    error
+}
+
+// Error describes the changed resource for problem details.
+func (e *ModifiedError) Error() string {
+	return fmt.Sprintf("%s has changed since the version in If-Match", e.Resource)
+}
+
+// Unwrap exposes the captured repository cause for errors.Is/As.
+func (e *ModifiedError) Unwrap() error { return e.cause }
+
 // NotInitializedError indicates a required singleton resource is not initialized.
 type NotInitializedError struct {
 	Resource string

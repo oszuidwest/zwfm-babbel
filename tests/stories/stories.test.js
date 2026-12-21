@@ -206,6 +206,16 @@ describe('Stories', () => {
     });
   });
 
+  describe('Conditional Updates', () => {
+    test('when If-Match is not an entity tag, then returns 422', async () => {
+      const { id } = await global.helpers.createStory(global.resources, {});
+      const response = await global.api.apiCall('PATCH', `/stories/${id}`, { status: 'draft' }, { headers: { 'If-Match': '1' } });
+
+      expect(response.status).toBe(422);
+      expect(response.data.errors).toEqual([expect.objectContaining({ field: 'If-Match', code: 'invalid_format' })]);
+    });
+  });
+
   describe('Story Soft Delete', () => {
     test.each([
       ['PUT title', 'PUT', '', { title: 'Changed' }],

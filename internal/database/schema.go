@@ -74,6 +74,10 @@ var migrations = []migration{
 		`ALTER TABLE voices ADD UNIQUE KEY uq_voices_name (name)`,
 		// The bulletin format per station, null until staff set one.
 		`ALTER TABLE stations ADD COLUMN format JSON NULL`,
+		// A counter that every recorded story change raises, so If-Match can
+		// refuse a write based on an older read. It is in migration 4, before
+		// the gated migration 5, because the story routes need it at once.
+		`ALTER TABLE stories ADD COLUMN revision INT UNSIGNED NOT NULL DEFAULT 1`,
 	}},
 	dropOldStationVoiceColumns,
 }

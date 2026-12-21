@@ -46,11 +46,11 @@ type storyRepository interface {
 	Create(context.Context, *repository.StoryCreateData) (*models.Story, error)
 	GetByID(context.Context, int64) (*models.Story, error)
 	GetByIDForWrite(context.Context, int64) (*models.Story, error)
-	Update(context.Context, int64, *repository.StoryUpdate) error
+	UpdateAndRead(context.Context, int64, *repository.StoryUpdate) (*models.Story, error)
 	Exists(context.Context, int64) (bool, error)
-	SoftDelete(context.Context, int64, *int64) error
-	Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64) error
-	UpdateAudio(context.Context, int64, repository.StoryAudioUpdate) error
+	SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error
+	Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error
+	UpdateAudio(context.Context, int64, repository.StoryAudioUpdate) (int64, error)
 	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.Story], error)
 }
 
@@ -117,6 +117,8 @@ type CreateStoryRequest struct {
 // Dates use YYYY-MM-DD in the server's local timezone.
 type UpdateStoryRequest struct {
 	ActorUserID *int64
+	// IfMatch, if not nil, lists the entity tags of which the story must have one.
+	IfMatch []string
 
 	Title      *string
 	Text       *string
@@ -195,6 +197,7 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 
 	updates := &repository.StoryUpdate{
 		ActorUserID: req.ActorUserID,
+		IfMatch:     req.IfMatch,
 		Title:       req.Title,
 		Text:        req.Text,
 		VoiceID:     req.VoiceID,
@@ -206,7 +209,8 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 		IsBreaking:  req.IsBreaking,
 	}
 
-	if err := s.storyRepo.Update(ctx, id, updates); err != nil {
+	story, err := s.storyRepo.UpdateAndRead(ctx, id, updates)
+	if err != nil {
 		if errors.Is(err, repository.ErrStoryHasAudio) {
 			return nil, apperrors.Conflict("story.voice_locked", "Story audio was made in its current voice",
 				"Upload new audio with voice_id, or regenerate TTS with voice_id and ?force=true")
@@ -220,8 +224,7 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 		}
 		return nil, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpUpdate, err)
 	}
-
-	return s.GetByID(ctx, id)
+	return story, nil
 }
 
 func dateOrderError(field string) error {
@@ -313,8 +316,8 @@ func (s *StoryService) Exists(ctx context.Context, id int64) (bool, error) {
 }
 
 // SoftDelete hides a story without removing its row.
-func (s *StoryService) SoftDelete(ctx context.Context, id int64, actorUserID *int64) error {
-	err := s.storyRepo.SoftDelete(ctx, id, actorUserID)
+func (s *StoryService) SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error {
+	err := s.storyRepo.SoftDelete(ctx, id, actorUserID, ifMatch)
 	if err != nil {
 		return apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpDelete, err)
 	}
@@ -325,10 +328,11 @@ func (s *StoryService) SoftDelete(ctx context.Context, id int64, actorUserID *in
 // Restore restores and updates a story atomically, including its audit events.
 // update must be non-nil; an empty update only restores. For a deleted story, a
 // deleteEventID that is not its current deletion is a story.delete_event_mismatch conflict.
-func (s *StoryService) Restore(ctx context.Context, id int64, update *UpdateStoryRequest, deleteEventID *int64) (*models.Story, error) {
+// ifMatch applies to the story before the restore, not to the update after it.
+func (s *StoryService) Restore(ctx context.Context, id int64, update *UpdateStoryRequest, deleteEventID *int64, ifMatch []string) (*models.Story, error) {
 	var story *models.Story
 	err := inTransaction(ctx, s.txManager, "Story", apperrors.OpUpdate, func(txCtx context.Context) error {
-		if err := s.storyRepo.Restore(txCtx, id, update.ActorUserID, deleteEventID); err != nil {
+		if err := s.storyRepo.Restore(txCtx, id, update.ActorUserID, deleteEventID, ifMatch); err != nil {
 			if errors.Is(err, repository.ErrDeleteEventMismatch) {
 				return apperrors.ConflictWithCause("story.delete_event_mismatch",
 					fmt.Sprintf("Delete event %d is not the current deletion of story %d", *deleteEventID, id),
@@ -348,16 +352,17 @@ func (s *StoryService) Restore(ctx context.Context, id int64, update *UpdateStor
 }
 
 // ProcessAudio converts uploaded audio and atomically replaces the published
-// file, and the story's voice with a given voiceID.
-func (s *StoryService) ProcessAudio(ctx context.Context, storyID int64, tempPath string, voiceID, actorUserID *int64) error {
-	err := s.publishAudio(ctx, storyID, tempPath, repository.StoryAudioUpdate{
+// file, and the story's voice with a given voiceID. It returns the story's
+// revision after the write.
+func (s *StoryService) ProcessAudio(ctx context.Context, storyID int64, tempPath string, voiceID, actorUserID *int64) (int64, error) {
+	revision, err := s.publishAudio(ctx, storyID, tempPath, repository.StoryAudioUpdate{
 		ActorUserID: actorUserID, Action: models.AuditActionAudio, VoiceID: voiceID,
 	})
 	// The AudioError message omits its cause, which has ffprobe's message.
 	if rejected := rejectedUpload("audio", errors.Unwrap(err)); rejected != nil {
-		return rejected
+		return 0, rejected
 	}
-	return err
+	return revision, err
 }
 
 // rejectedUpload returns the client error in field for an upload that err
@@ -380,17 +385,17 @@ func rejectedUpload(field string, err error) error {
 // publication then ignores cancellation and is bounded by audioPublishTimeout.
 // With u.KeepExisting, audio that arrived during processing stays and the new
 // file is dropped.
-func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath string, u repository.StoryAudioUpdate) error {
+func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath string, u repository.StoryAudioUpdate) (int64, error) {
 	finalPath := utils.StoryPath(s.config, storyID)
 	convertedPath, cleanup, err := utils.ProcessingPath(finalPath, fmt.Sprintf("story_%d", storyID))
 	if err != nil {
-		return apperrors.Audio("Story", "convert", err)
+		return 0, apperrors.Audio("Story", "convert", err)
 	}
 	defer cleanup()
 
 	duration, err := s.audioSvc.ConvertStoryToWAV(ctx, tempPath, convertedPath)
 	if err != nil {
-		return apperrors.Audio("Story", "convert", err)
+		return 0, apperrors.Audio("Story", "convert", err)
 	}
 
 	// Publish in the transaction, after the row and audit writes; their failure
@@ -403,9 +408,11 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
 	defer cancel()
 	published := false
+	var revision int64
 	err = s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
 		u.AudioFile, u.DurationSeconds = utils.StoryFilename(storyID), duration
-		if err := s.storyRepo.UpdateAudio(txCtx, storyID, u); err != nil {
+		var err error
+		if revision, err = s.storyRepo.UpdateAudio(txCtx, storyID, u); err != nil {
 			return err
 		}
 		if err := os.Rename(convertedPath, finalPath); err != nil {
@@ -418,10 +425,10 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 		// A failed rename is already an audio error. Anything else came from
 		// the transaction: begin, the row and audit writes, or commit.
 		if audioErr, ok := errors.AsType[*apperrors.AudioError](err); ok {
-			return audioErr
+			return 0, audioErr
 		}
 		if errors.Is(err, repository.ErrStoryHasAudio) {
-			return errStoryAudioExists
+			return 0, errStoryAudioExists
 		}
 		if published {
 			err = fmt.Errorf("story %d audio published to %s but commit failed: %w", storyID, finalPath, err)
@@ -429,10 +436,10 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 			logger.Error("Story audio is live but its database record may be missing",
 				"story_id", storyID, "path", finalPath, "error", err)
 		}
-		return apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpUpdate, err)
+		return 0, apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpUpdate, err)
 	}
 	logger.Info("Processed audio for story", "story_id", storyID, "filename", finalPath, "duration_s", duration)
-	return nil
+	return revision, nil
 }
 
 // List retrieves stories with filtering, sorting, and pagination.
@@ -449,29 +456,30 @@ func (s *StoryService) List(
 
 // GenerateTTS creates story audio through the configured text-to-speech service.
 // Existing audio is preserved unless force is true. A given voiceID speaks it.
-func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force bool, voiceID, actorUserID *int64) error {
+// It returns the story's revision after the write.
+func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force bool, voiceID, actorUserID *int64) (int64, error) {
 	story, err := s.prepareAudio(ctx, storyID, voiceID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	if err := validateStoryTTSPrerequisites(story, force); err != nil {
-		return err
+		return 0, err
 	}
 
 	settings, err := s.ttsSettingsSvc.Get(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	processedText, err := s.pronunciationInjector.Apply(ctx, story.Text)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	finalText := composeTTSText(processedText, settings.TTSStylePrefix)
 	if err := validateTTSTextLength(finalText); err != nil {
-		return err
+		return 0, err
 	}
 	options := ttsOptionsFromSettings(settings)
 
@@ -483,12 +491,12 @@ func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force boo
 	)
 	if err != nil {
 		s.alertTTSError(ctx, storyID, err)
-		return translateTTSError(err)
+		return 0, translateTTSError(err)
 	}
 
 	tempPath, err := utils.WriteTempFile(s.config.Audio.TempPath, bytes.NewReader(audioData), fmt.Sprintf("tts_story_%d_*.opus", storyID))
 	if err != nil {
-		return apperrors.Audio("Story", "tts_write_temp", err)
+		return 0, apperrors.Audio("Story", "tts_write_temp", err)
 	}
 	defer func() {
 		if err := os.Remove(tempPath); err != nil && !os.IsNotExist(err) {
@@ -496,29 +504,30 @@ func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force boo
 		}
 	}()
 
-	if err := s.publishAudio(ctx, storyID, tempPath, repository.StoryAudioUpdate{
+	revision, err := s.publishAudio(ctx, storyID, tempPath, repository.StoryAudioUpdate{
 		ActorUserID: actorUserID, Action: models.AuditActionTTS, KeepExisting: !force, VoiceID: story.VoiceID,
-	}); err != nil {
+	})
+	if err != nil {
 		if errors.Is(err, audio.ErrUndecodable) {
 			// AudioError omits its cause from Error(); retain ffprobe's message
 			// for both the handler's log and the operational alert.
 			cause := errors.Unwrap(err)
 			s.alertTTSError(ctx, storyID, cause)
-			return apperrors.Upstream("TTS", "ElevenLabs", http.StatusBadGateway,
+			return 0, apperrors.Upstream("TTS", "ElevenLabs", http.StatusBadGateway,
 				"ElevenLabs returned audio that could not be decoded; try again", cause)
 		}
 		if silent, ok := errors.AsType[*audio.SilentError](err); ok {
 			// The cause carries the loudness for the handler's Warn log.
 			s.alertTTSError(ctx, storyID, silent)
-			return apperrors.Upstream("TTS", "ElevenLabs", http.StatusBadGateway,
+			return 0, apperrors.Upstream("TTS", "ElevenLabs", http.StatusBadGateway,
 				"ElevenLabs returned silent audio; try again", silent)
 		}
-		return err
+		return 0, err
 	}
 	for _, key := range []string{ttsAlertKey, ttsCredentialsAlertKey} {
 		s.alerts.Resolve(ctx, key, "ElevenLabs TTS recovered", "TTS generation succeeded again.")
 	}
-	return nil
+	return revision, nil
 }
 
 // The ElevenLabs alerts: rejected credentials have their own key, so they

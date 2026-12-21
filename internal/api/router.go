@@ -447,8 +447,9 @@ func corsMiddleware(cfg *config.Config) gin.HandlerFunc {
 			header.Set("Access-Control-Allow-Credentials", "true")
 			header.Set("Access-Control-Allow-Headers",
 				"Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, "+
-					"Authorization, accept, origin, Cache-Control, X-Requested-With")
+					"Authorization, accept, origin, Cache-Control, X-Requested-With, If-Match")
 			header.Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE, PATCH")
+			header.Set("Access-Control-Expose-Headers", "ETag")
 		}
 
 		if c.Request.Method == http.MethodOptions {
