@@ -19,28 +19,17 @@ import (
 type joinedReadFixture struct {
 	tx      *gorm.DB
 	queries *atomic.Int64
-	name    string
 	voice   models.Voice
 	stories []models.Story
 }
 
 func newJoinedReadFixture(t *testing.T) joinedReadFixture {
 	t.Helper()
-	db := testutil.OpenIntegrationDB(t)
-	f := joinedReadFixture{queries: new(atomic.Int64), name: fmt.Sprintf("joined-reads-%d", time.Now().UnixNano())}
-	if err := db.Callback().Query().Before("gorm:query").Register("test:count_story_reads", func(*gorm.DB) {
+	tx := testutil.OpenIntegrationTx(t)
+	f := joinedReadFixture{tx: tx, queries: new(atomic.Int64), voice: createIntegrationVoice(t, tx)}
+	if err := tx.Callback().Query().Before("gorm:query").Register("test:count_story_reads", func(*gorm.DB) {
 		f.queries.Add(1)
 	}); err != nil {
-		t.Fatal(err)
-	}
-	f.tx = db.Begin()
-	if f.tx.Error != nil {
-		t.Fatal(f.tx.Error)
-	}
-	t.Cleanup(func() { f.tx.Rollback() })
-
-	f.voice = models.Voice{Name: f.name}
-	if err := f.tx.Create(&f.voice).Error; err != nil {
 		t.Fatal(err)
 	}
 	date := models.Date(time.Now())
@@ -74,11 +63,11 @@ func TestStoryReadsIntegration_GetByIDJoinsVoice(t *testing.T) {
 
 func TestStoryReadsIntegration_BulletinStoriesInOrder(t *testing.T) {
 	f := newJoinedReadFixture(t)
-	station := models.Station{Name: f.name}
+	station := models.Station{Name: t.Name()}
 	if err := f.tx.Create(&station).Error; err != nil {
 		t.Fatal(err)
 	}
-	bulletin := models.Bulletin{StationID: station.ID, Filename: f.name + ".wav"}
+	bulletin := models.Bulletin{StationID: station.ID, Filename: t.Name() + ".wav"}
 	if err := f.tx.Create(&bulletin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -129,11 +118,8 @@ func assertJoinedStory(t *testing.T, story *models.Story, id int64, hasVoice boo
 // scope each statement adds.
 func TestStoryReadsIntegration_ConcurrentListOutsideTransaction(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
-	name := fmt.Sprintf("concurrent-list-%d", time.Now().UnixNano())
-	voice := models.Voice{Name: name}
-	if err := db.Create(&voice).Error; err != nil {
-		t.Fatal(err)
-	}
+	name := t.Name()
+	voice := createIntegrationVoice(t, db)
 	date := models.Date(time.Now())
 	stories := []models.Story{
 		{Title: name + " a", VoiceID: &voice.ID, StartDate: date, EndDate: date},
@@ -146,9 +132,6 @@ func TestStoryReadsIntegration_ConcurrentListOutsideTransaction(t *testing.T) {
 	t.Cleanup(func() {
 		if err := db.Unscoped().Delete(&stories).Error; err != nil {
 			t.Errorf("delete stories: %v", err)
-		}
-		if err := db.Delete(&voice).Error; err != nil {
-			t.Errorf("delete voice: %v", err)
 		}
 	})
 	if err := db.Delete(&stories[2]).Error; err != nil {

@@ -102,15 +102,15 @@ func TestNonListQueryValuesAreValidated(t *testing.T) {
 }
 
 // Audio downloads ignore query keys, so a cache-busting key reaches the lookup.
-func TestServeAudioIgnoresQueryKeys(t *testing.T) {
+func TestGetStoryAudioIgnoresQueryKeys(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/stories/1/audio/2?v=1", nil)
-	c.Params = gin.Params{{Key: "id", Value: "1"}}
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/stories/1/audio/2?v=1&voice_id=x", nil)
+	c.Params = gin.Params{{Key: "id", Value: "1"}, {Key: "voice_id", Value: "2"}}
 
-	(&Handlers{audioRepo: audioPathRepository{err: repository.ErrNotFound}}).ServeAudio(c, AudioConfig{TableName: "stories"})
+	(&Handlers{audioRepo: audioPathRepository{err: repository.ErrNotFound}}).GetStoryAudio(c)
 
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404 from the lookup; body=%s", recorder.Code, recorder.Body.String())

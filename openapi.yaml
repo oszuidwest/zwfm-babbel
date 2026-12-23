@@ -69,8 +69,8 @@ info:
     - `field` names the rejected value. For the body it is a path with JSON
       names, a dot for members and `[n]` for array indices: `title`,
       `rules[0].ipa`. For a query parameter it is the key as sent: `limit`,
-      `sort`, `filter[status][not]`. The path parameter is `id`. An uploaded
-      file uses its multipart field name. `request` means the body as a
+      `sort`, `filter[status][not]`. A path parameter uses its name, such as
+      `id`. An uploaded file uses its multipart field name. `request` means the body as a
       whole; `query` means a query string that cannot be decoded.
     - `code` is one of `required`, `blank`, `too_short`, `too_long`,
       `out_of_range`, `invalid_format`, `invalid_choice`, `invalid_type`,
@@ -5472,7 +5472,7 @@ components:
             - a query parameter key exactly as sent, such as `limit`, `sort`,
               `fields`, `filter[status]` or `filter[status][not]`; see
               "Error labels" under "List queries"
-            - `id` for the path parameter
+            - the name of a path parameter, such as `id`, `voice_id` or `slot`
             - `If-Match` for that request header
             - the multipart field name of an uploaded file
             - `request` for the body as a whole
@@ -6143,8 +6143,8 @@ components:
     UnprocessableEntity:
       description: |
         The request is well-formed, but the API rejects one or more values.
-        `errors[]` names each rejected body field, query parameter, path `id`
-        or uploaded file, or `query` for a query string that cannot be decoded.
+        `errors[]` names each rejected body field, query parameter, path
+        parameter or uploaded file, or `query` for a query string that cannot be decoded.
       content:
         application/problem+json:
           schema:
