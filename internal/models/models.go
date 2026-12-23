@@ -24,18 +24,17 @@ type Station struct {
 	Bulletins     []Bulletin     `gorm:"foreignKey:StationID" json:"-"`
 }
 
-// Story represents a news story with scheduling and audio.
+// Story represents a news story with scheduling and its recordings.
 type Story struct {
-	ID              int64       `gorm:"primaryKey;autoIncrement" json:"id"`
-	Title           string      `gorm:"size:500;not null" json:"title"`
-	Text            string      `gorm:"type:text" json:"text"`
-	VoiceID         *int64      `gorm:"index" json:"voice_id"`
-	AudioFile       string      `gorm:"size:500" json:"audio_file"`
-	DurationSeconds *float64    `json:"duration_seconds"`
-	Status          StoryStatus `gorm:"size:20;not null;default:'draft';index" json:"status"`
-	StartDate       Date        `gorm:"not null;index" json:"start_date"`
-	EndDate         Date        `gorm:"not null;index" json:"end_date"`
-	Weekdays        Weekdays    `gorm:"not null;default:127;index" json:"weekdays"`
+	ID    int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	Title string `gorm:"size:500;not null" json:"title"`
+	Text  string `gorm:"type:text" json:"text"`
+	// VoiceID is the voice of new audio that names none.
+	VoiceID   *int64      `gorm:"index" json:"voice_id"`
+	Status    StoryStatus `gorm:"size:20;not null;default:'draft';index" json:"status"`
+	StartDate Date        `gorm:"not null;index" json:"start_date"`
+	EndDate   Date        `gorm:"not null;index" json:"end_date"`
+	Weekdays  Weekdays    `gorm:"not null;default:127;index" json:"weekdays"`
 	// IsBreaking takes priority over fair rotation.
 	IsBreaking bool               `gorm:"not null;default:false;index" json:"is_breaking"`
 	Metadata   *datatypes.JSONMap `gorm:"type:json" json:"metadata,omitempty"`
@@ -48,10 +47,32 @@ type Story struct {
 	// Revision rises with every recorded change; see StoryETag.
 	Revision int64 `gorm:"not null;default:1" json:"revision"`
 
-	Voice *Voice `gorm:"foreignKey:VoiceID" json:"-"`
+	Voice      *Voice           `gorm:"foreignKey:VoiceID" json:"-"`
+	Recordings []StoryRecording `gorm:"foreignKey:StoryID" json:"recordings"`
 
 	VoiceName string `gorm:"-" json:"voice_name,omitempty"`
+}
+
+// StoryRecording is the recording of a story by one voice.
+type StoryRecording struct {
+	StoryID         int64    `gorm:"primaryKey" json:"-"`
+	VoiceID         int64    `gorm:"primaryKey" json:"voice_id"`
+	AudioFile       string   `gorm:"size:500;not null" json:"-"`
+	DurationSeconds *float64 `json:"duration_seconds"`
+
+	Voice *Voice `gorm:"foreignKey:VoiceID" json:"-"`
+
+	VoiceName string `gorm:"-" json:"voice_name"`
 	AudioURL  string `gorm:"-" json:"audio_url"`
+}
+
+// AfterFind populates computed fields from preloaded relations.
+func (r *StoryRecording) AfterFind(_ *gorm.DB) error {
+	if r.Voice != nil {
+		r.VoiceName = r.Voice.Name
+	}
+	r.AudioURL = fmt.Sprintf("/stories/%d/audio?voice_id=%d", r.StoryID, r.VoiceID)
+	return nil
 }
 
 // StoryETag is the entity tag of a story at revision: the number in double
@@ -70,9 +91,6 @@ func (s *Story) AfterFind(_ *gorm.DB) error {
 	if s.Voice != nil {
 		s.VoiceName = s.Voice.Name
 	}
-
-	// Always generate an audio URL; the endpoint may return 404 if no file exists.
-	s.AudioURL = fmt.Sprintf("/stories/%d/audio", s.ID)
 
 	return nil
 }

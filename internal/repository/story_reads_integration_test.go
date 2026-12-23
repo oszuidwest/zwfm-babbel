@@ -64,8 +64,8 @@ func TestStoryReadsIntegration_GetByIDJoinsVoice(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if count := f.queries.Load(); count != 1 {
-				t.Fatalf("GetByID queries = %d, want 1", count)
+			if count := f.queries.Load(); count != 2 { // The story with its voice, and its recordings.
+				t.Fatalf("GetByID queries = %d, want 2", count)
 			}
 			assertJoinedStory(t, got, story.ID, i == 0, f.voice)
 		})
@@ -119,8 +119,8 @@ func assertJoinedStory(t *testing.T, story *models.Story, id int64, hasVoice boo
 	} else if story.Voice != nil || story.VoiceName != "" {
 		t.Fatalf("voice = %+v, voice_name = %q, want no voice", story.Voice, story.VoiceName)
 	}
-	if story.ID != id || story.Title != wantTitle || story.Text != wantText || story.AudioURL != fmt.Sprintf("/stories/%d/audio", id) {
-		t.Fatalf("story = %+v, want decoded text and computed audio URL for %d", story, id)
+	if story.ID != id || story.Title != wantTitle || story.Text != wantText {
+		t.Fatalf("story = %+v, want decoded text for %d", story, id)
 	}
 }
 

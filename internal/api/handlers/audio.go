@@ -26,11 +26,13 @@ type AudioConfig struct {
 	// processed-audio directory. These match the directories the audio
 	// pipeline writes to.
 	FromOutput bool
+	// VoiceID is the voice of a story's recording.
+	VoiceID int64
 }
 
-// ServeAudio streams a stored WAV file for the route ID. It ignores query
-// keys: the frontend adds a cache-busting v=<timestamp> after replacing the
-// audio, and no key could change which file is served.
+// ServeAudio streams a stored WAV file for the route ID. It ignores unknown
+// query keys: the frontend adds a cache-busting v=<timestamp> after replacing
+// the audio.
 // Missing database records and missing files are both reported as 404 so
 // callers do not need to distinguish metadata from storage state.
 func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
@@ -39,7 +41,7 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 		return
 	}
 
-	filePath, err := h.audioRepo.GetFilePath(c.Request.Context(), config.TableName, id)
+	filePath, err := h.audioRepo.GetFilePath(c.Request.Context(), config.TableName, id, config.VoiceID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			utils.ProblemNotFound(c, "Audio file")
@@ -125,6 +127,47 @@ func (w *rangeProblemWriter) Write(p []byte) (int, error) {
 		return len(p), nil // ServeContent's plain-text error body.
 	}
 	return w.ResponseWriter.Write(p)
+}
+
+// recordingVoiceID reads the required voice_id query parameter that names a
+// recording of a story.
+func recordingVoiceID(c *gin.Context) (int64, bool) {
+	voiceID, ok := optionalVoiceID(c)
+	if !ok {
+		return 0, false
+	}
+	if voiceID == nil {
+		utils.ProblemQueryValidation(c, "Invalid query parameter",
+			apperrors.FieldError{Field: "voice_id", Code: apperrors.CodeRequired, Message: "is required"})
+		return 0, false
+	}
+	return *voiceID, true
+}
+
+// GetStoryAudio serves the recording of a story by the voice in voice_id.
+func (h *Handlers) GetStoryAudio(c *gin.Context) {
+	voiceID, ok := recordingVoiceID(c)
+	if !ok {
+		return
+	}
+	h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story", VoiceID: voiceID})
+}
+
+// DeleteStoryAudio removes the recording of a story by the voice in voice_id.
+func (h *Handlers) DeleteStoryAudio(c *gin.Context) {
+	id, ok := utils.IDParam(c)
+	if !ok {
+		return
+	}
+	voiceID, ok := recordingVoiceID(c)
+	if !ok {
+		return
+	}
+	if err := h.storySvc.DeleteRecording(c.Request.Context(), id, voiceID, actorUserID(c)); err != nil {
+		handleServiceError(c, err, "Recording")
+		return
+	}
+	utils.NoContent(c)
 }
 
 // UploadStoryAudio validates and converts an uploaded story file.

@@ -37,7 +37,8 @@ func TestApplyFilterCondition_Rejects(t *testing.T) {
 		{name: "null requires boolean", cond: FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"maybe"}}},
 		{name: "has audio requires boolean", cond: FilterCondition{Field: "has_audio", Operator: FilterEquals, Values: []string{"yes"}}},
 		{name: "integer like", cond: FilterCondition{Field: "id", Operator: FilterLike, Values: []string{"1"}}},
-		{name: "number like", cond: FilterCondition{Field: "duration_seconds", Operator: FilterLike, Values: []string{"1"}}},
+		{name: "recording voice in", cond: FilterCondition{Field: "recorded_by", Operator: FilterIn, Values: []string{"1"}}},
+		{name: "recording voice not a number", cond: FilterCondition{Field: "recorded_by", Operator: FilterEquals, Values: []string{"x"}}},
 		{name: "date like", cond: FilterCondition{Field: "start_date", Operator: FilterLike, Values: []string{"2024-01-01"}}},
 		{name: "datetime like", cond: FilterCondition{Field: "created_at", Operator: FilterLike, Values: []string{"2024-01-01"}}},
 		{name: "string range", cond: FilterCondition{Field: "title", Operator: FilterGreaterThan, Values: []string{"news"}}},
@@ -84,11 +85,12 @@ func TestApplyFilterCondition_SQL(t *testing.T) {
 		{FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"true"}}, "voice_id IS NULL", nil},
 		{FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"false"}}, "voice_id IS NOT NULL", nil},
 		{FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"0"}}, "voice_id IS NOT NULL", nil},
-		// NULL and "" both mean absent.
-		{FilterCondition{Field: "has_audio", Operator: FilterEquals, Values: []string{"true"}}, "(COALESCE(audio_file, '') != '') = ?", []any{true}},
-		{FilterCondition{Field: "has_audio", Operator: FilterEquals, Values: []string{"false"}}, "(COALESCE(audio_file, '') != '') = ?", []any{false}},
-		{FilterCondition{Field: "has_audio", Operator: FilterNotEquals, Values: []string{"true"}}, "(COALESCE(audio_file, '') != '') != ?", []any{true}},
-		{FilterCondition{Field: "has_audio", Operator: FilterNotEquals, Values: []string{"false"}}, "(COALESCE(audio_file, '') != '') != ?", []any{false}},
+		{FilterCondition{Field: "has_audio", Operator: FilterEquals, Values: []string{"true"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) = ?", []any{true}},
+		{FilterCondition{Field: "has_audio", Operator: FilterEquals, Values: []string{"false"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) = ?", []any{false}},
+		{FilterCondition{Field: "has_audio", Operator: FilterNotEquals, Values: []string{"true"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) != ?", []any{true}},
+		{FilterCondition{Field: "has_audio", Operator: FilterNotEquals, Values: []string{"false"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) != ?", []any{false}},
+		{FilterCondition{Field: "recorded_by", Operator: FilterEquals, Values: []string{"3"}}, "? IN (SELECT r.voice_id FROM story_recordings r WHERE r.story_id = stories.id)", []any{"3"}},
+		{FilterCondition{Field: "recorded_by", Operator: FilterNotEquals, Values: []string{"3"}}, "? NOT IN (SELECT r.voice_id FROM story_recordings r WHERE r.story_id = stories.id)", []any{"3"}},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.cond.Operator), func(t *testing.T) {
@@ -137,7 +139,7 @@ func TestApplySorting_SQL(t *testing.T) {
 
 func TestApplySorting_RejectsInvalidKeys(t *testing.T) {
 	t.Parallel()
-	for _, field := range []string{"unknown", "has_audio"} {
+	for _, field := range []string{"unknown", "has_audio", "recorded_by"} {
 		for _, sort := range [][]SortField{
 			{{Field: field, Direction: SortAsc}},
 			{{Field: "title", Direction: SortDesc}, {Field: field, Direction: SortAsc}},
@@ -397,15 +399,15 @@ func TestParseDateTime(t *testing.T) {
 
 func TestFieldMappingsAreWellFormed(t *testing.T) {
 	t.Parallel()
-	known := []filterType{filterString, filterInteger, filterNumber, filterDate, filterDateTime, filterBoolean, filterBitmask, filterEnum, filterPresence}
+	known := []filterType{filterString, filterInteger, filterNumber, filterDate, filterDateTime, filterBoolean, filterBitmask, filterEnum, filterPresence, filterMember}
 	// Keys are table names: qualified columns must use their own table.
 	mappings := map[string]FieldMapping{
 		"bulletins": bulletinFieldMapping, "stations": stationFieldMapping, "station_voices": stationVoiceFieldMapping,
 		"stories": storyFieldMapping, "users": userFieldMapping, "voices": voiceFieldMapping, "audit_events": auditEventFieldMapping,
 	}
 	exceptions := map[string]string{
-		"stories.audio_url": "audio_file",
-		"stories.has_audio": "(COALESCE(audio_file, '') != '')",
+		"stories.has_audio":   "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id)",
+		"stories.recorded_by": "(SELECT r.voice_id FROM story_recordings r WHERE r.story_id = stories.id)",
 	}
 	for name, mapping := range mappings {
 		for field, f := range mapping {

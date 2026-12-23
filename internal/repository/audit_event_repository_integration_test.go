@@ -69,31 +69,36 @@ func TestStoryAuditLifecycle(t *testing.T) {
 	restored := lastStoryAuditEvent(t, db, story.ID, 4, models.AuditActionRestore)
 	assertAuditChange(t, restored, "deleted_at", deleted.DeletedAt.Time, nil)
 
-	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
-		ActorUserID: &actor, Action: models.AuditActionAudio, AudioFile: "new.wav", DurationSeconds: 1.236,
+	voice := createIntegrationVoice(t, db)
+	if _, err := repo.SaveRecording(t.Context(), story.ID, RecordingUpdate{
+		ActorUserID: &actor, Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "new.wav", DurationSeconds: 1.236,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	uploaded := lastStoryAuditEvent(t, db, story.ID, 5, models.AuditActionAudio)
-	assertAuditChange(t, uploaded, "audio_file", "", "new.wav")
-	assertAuditChange(t, uploaded, "duration_seconds", nil, 1.24)
+	assertAuditChange(t, uploaded, "recordings", nil, map[int64]float64{voice.ID: 1.24})
 
-	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
-		ActorUserID: &actor, Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 2,
+	if _, err := repo.SaveRecording(t.Context(), story.ID, RecordingUpdate{
+		ActorUserID: &actor, Action: models.AuditActionTTS, VoiceID: voice.ID, AudioFile: "tts.wav", DurationSeconds: 2,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	lastStoryAuditEvent(t, db, story.ID, 6, models.AuditActionTTS)
 
 	// Regenerating overwrites the same file; it is history even when no column changes.
-	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
-		ActorUserID: &actor, Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 2,
+	if _, err := repo.SaveRecording(t.Context(), story.ID, RecordingUpdate{
+		ActorUserID: &actor, Action: models.AuditActionTTS, VoiceID: voice.ID, AudioFile: "tts.wav", DurationSeconds: 2,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if regenerated := lastStoryAuditEvent(t, db, story.ID, 7, models.AuditActionTTS); string(regenerated.Changes) != "{}" {
 		t.Fatalf("repeated TTS changes = %s", regenerated.Changes)
 	}
+	if _, err := repo.DeleteRecording(t.Context(), story.ID, voice.ID, &actor); err != nil {
+		t.Fatal(err)
+	}
+	removed := lastStoryAuditEvent(t, db, story.ID, 8, models.AuditActionAudio)
+	assertAuditChange(t, removed, "recordings", map[int64]float64{voice.ID: 2}, nil)
 	for _, event := range storyAuditEvents(t, db, story.ID) {
 		if event.UserID == nil || *event.UserID != actor || event.OccurredAt.IsZero() {
 			t.Fatalf("actor/time = %+v", event)

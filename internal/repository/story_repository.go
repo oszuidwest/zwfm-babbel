@@ -96,9 +96,22 @@ func (r *StoryRepository) Create(ctx context.Context, data *StoryCreateData) (*m
 	return story, nil
 }
 
-// GetByID loads a story with its associated voice.
+// GetByID loads a story with its associated voice and its recordings.
 func (r *StoryRepository) GetByID(ctx context.Context, id int64) (*models.Story, error) {
-	return r.GetByIDWithJoins(ctx, id, "Voice")
+	var story models.Story
+	db := DBFromContext(ctx, r.db).WithContext(ctx)
+	if err := preloadRecordings(db).Joins("Voice").First(&story, id).Error; err != nil {
+		return nil, ParseDBError(err)
+	}
+	return &story, nil
+}
+
+// preloadRecordings loads the recordings of stories by voice ID, with the
+// names of their voices.
+func preloadRecordings(db *gorm.DB) *gorm.DB {
+	return db.Preload("Recordings", func(db *gorm.DB) *gorm.DB {
+		return db.Joins("Voice").Order("story_recordings.voice_id")
+	})
 }
 
 // GetByIDForWrite loads a story with its voice before a write, distinguishing deleted rows.
@@ -133,10 +146,9 @@ func (r *StoryRepository) classifyWriteError(ctx context.Context, id int64, err 
 	return err
 }
 
-// Update applies non-nil story fields. Changing the voice of a story with audio
-// returns ErrStoryHasAudio, because that audio was made in the old voice. A
-// date that puts the end before the start, with the other date as stored under
-// the row lock, returns ErrStoryDateOrder.
+// Update applies non-nil story fields. A date that puts the end before the
+// start, with the other date as stored under the row lock, returns
+// ErrStoryDateOrder.
 func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) error {
 	updateMap := BuildUpdateMap(u)
 	if len(updateMap) == 0 {
@@ -149,9 +161,6 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 		// A deleted story fails below with its deletion time.
 		if (u.StartDate != nil || u.EndDate != nil) && before.DeletedAt == nil && end < start {
 			return ErrStoryDateOrder
-		}
-		if u.VoiceID != nil && before.VoiceID != nil && *before.VoiceID != *u.VoiceID && before.hasAudio() {
-			return ErrStoryHasAudio
 		}
 		return r.UpdateByID(ctx, id, updateMap)
 	})
@@ -226,35 +235,56 @@ func (r *StoryRepository) checkCurrentDeletion(ctx context.Context, id, eventID 
 	return nil
 }
 
-// StoryAudioUpdate describes newly processed story audio. Action records
+// RecordingUpdate describes a newly processed recording. Action records
 // whether it was uploaded or generated.
-type StoryAudioUpdate struct {
+type RecordingUpdate struct {
 	ActorUserID *int64
 	Action      models.AuditAction
 
+	VoiceID         int64
 	AudioFile       string
 	DurationSeconds float64
-	// KeepExisting returns ErrStoryHasAudio if the story already has audio.
+	// KeepExisting returns ErrDuplicateKey if the voice already has a
+	// recording of the story.
 	KeepExisting bool
-	// VoiceID, if set, is the voice heard in the audio and becomes the story's voice.
-	VoiceID *int64
 }
 
-// UpdateAudio updates the row and records the audit event atomically, and
-// returns the revision it left. Inside a caller's transaction the row stays
-// locked until that transaction commits, so the caller can publish the file
-// before commit in row-lock order.
-func (r *StoryRepository) UpdateAudio(ctx context.Context, id int64, u StoryAudioUpdate) (int64, error) {
+// SaveRecording stores the recording of story id by a voice, replacing that
+// voice's previous one, and records the audit event atomically. It returns
+// the revision it left. Inside a caller's transaction the story stays locked
+// until that transaction commits, so the caller can publish the file before
+// commit in row-lock order.
+func (r *StoryRepository) SaveRecording(ctx context.Context, id int64, u RecordingUpdate) (int64, error) {
 	return r.withAudit(ctx, id, u.Action, u.ActorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
-		if u.KeepExisting && before.hasAudio() {
-			return ErrStoryHasAudio
+		if before.DeletedAt != nil {
+			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
 		}
-		return r.UpdateByID(ctx, id, map[string]any{
-			"audio_file":       u.AudioFile,
-			"duration_seconds": u.DurationSeconds,
-			"voice_id":         cmp.Or(u.VoiceID, before.VoiceID),
-		})
+		db := DBFromContext(ctx, r.db).WithContext(ctx)
+		if !u.KeepExisting {
+			db = db.Clauses(clause.OnConflict{UpdateAll: true})
+		}
+		return ParseDBError(db.Create(&models.StoryRecording{
+			StoryID: id, VoiceID: u.VoiceID, AudioFile: u.AudioFile, DurationSeconds: &u.DurationSeconds,
+		}).Error)
 	})
+}
+
+// DeleteRecording removes the recording of story id by voiceID and records
+// the audit event atomically, with the story locked as in SaveRecording. It
+// returns the audio file, or ErrNotFound.
+func (r *StoryRepository) DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) (string, error) {
+	var recording models.StoryRecording
+	_, err := r.withAudit(ctx, id, models.AuditActionAudio, actorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
+		if before.DeletedAt != nil {
+			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
+		}
+		db := DBFromContext(ctx, r.db).WithContext(ctx)
+		if err := db.Take(&recording, "story_id = ? AND voice_id = ?", id, voiceID).Error; err != nil {
+			return ParseDBError(err)
+		}
+		return ParseDBError(db.Delete(&recording).Error)
+	})
+	return recording.AudioFile, err
 }
 
 // ExpireStoriesPastEndDate marks active stories whose end_date has passed as
@@ -302,22 +332,21 @@ func (r *StoryRepository) ExpireStoriesPastEndDate(ctx context.Context) (int64, 
 }
 
 var storyFieldMapping = FieldMapping{
-	"id":               {Column: "id", Type: filterInteger},
-	"title":            {Column: "title", Type: filterString},
-	"text":             {Column: "text", Type: filterString},
-	"voice_id":         {Column: "voice_id", Type: filterInteger, Nullable: true},
-	"audio_url":        {Column: "audio_file", Type: filterString},
-	"has_audio":        {Column: "(COALESCE(audio_file, '') != '')", Type: filterPresence},
-	"status":           {Column: "status", Type: filterEnum, Enum: []string{string(models.StoryStatusDraft), string(models.StoryStatusActive), string(models.StoryStatusExpired)}},
-	"start_date":       {Column: "start_date", Type: filterDate},
-	"end_date":         {Column: "end_date", Type: filterDate},
-	"duration_seconds": {Column: "duration_seconds", Type: filterNumber, Nullable: true},
-	"weekdays":         {Column: "weekdays", Type: filterBitmask},
-	"is_breaking":      {Column: "is_breaking", Type: filterBoolean},
-	"external_id":      {Column: "external_id", Type: filterString, Nullable: true},
-	"created_at":       {Column: "created_at", Type: filterDateTime},
-	"updated_at":       {Column: "updated_at", Type: filterDateTime},
-	"deleted_at":       {Column: "deleted_at", Type: filterDateTime, Nullable: true},
+	"id":          {Column: "id", Type: filterInteger},
+	"title":       {Column: "title", Type: filterString},
+	"text":        {Column: "text", Type: filterString},
+	"voice_id":    {Column: "voice_id", Type: filterInteger, Nullable: true},
+	"has_audio":   {Column: "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id)", Type: filterPresence},
+	"recorded_by": {Column: "(SELECT r.voice_id FROM story_recordings r WHERE r.story_id = stories.id)", Type: filterMember},
+	"status":      {Column: "status", Type: filterEnum, Enum: []string{string(models.StoryStatusDraft), string(models.StoryStatusActive), string(models.StoryStatusExpired)}},
+	"start_date":  {Column: "start_date", Type: filterDate},
+	"end_date":    {Column: "end_date", Type: filterDate},
+	"weekdays":    {Column: "weekdays", Type: filterBitmask},
+	"is_breaking": {Column: "is_breaking", Type: filterBoolean},
+	"external_id": {Column: "external_id", Type: filterString, Nullable: true},
+	"created_at":  {Column: "created_at", Type: filterDateTime},
+	"updated_at":  {Column: "updated_at", Type: filterDateTime},
+	"deleted_at":  {Column: "deleted_at", Type: filterDateTime, Nullable: true},
 }
 
 var storySearchFields = []string{"title", "text"}
@@ -325,53 +354,52 @@ var storySearchFields = []string{"title", "text"}
 // List retrieves stories with filtering, sorting, and pagination.
 // query.Trashed controls inclusion of soft-deleted stories.
 func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResult[models.Story], error) {
-	db := r.db.WithContext(ctx).Model(&models.Story{}).Preload("Voice")
+	db := preloadRecordings(r.db.WithContext(ctx).Model(&models.Story{})).Preload("Voice")
 	db = ApplySoftDeleteFilter(db, query.Trashed)
 
 	return ApplyListQuery[models.Story](db, query, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}})
 }
 
-// BulletinStoryData contains a story selected for a bulletin and the
-// station-voice of its voice. Generation sets Path to the pinned recording.
+// BulletinStoryData contains the recording of a story by a voice and the
+// station-voice of that voice. Generation sets Path to the pinned recording.
 type BulletinStoryData struct {
 	ID             int64
 	IsBreaking     bool
-	VoiceID        int64
 	StationVoiceID int64
 	AudioFile      string
-	Path           string `gorm:"-"`
+	// LastUsedToday is when the station last played the story, by any voice,
+	// or nil if it did not today.
+	LastUsedToday *time.Time
+	Path          string `gorm:"-"`
 }
 
-// bulletinEligible narrows a stories query to what a bulletin on date may
-// play: active stories with audio, inside their date range and scheduled for
-// date's weekday. The caller joins station_voices as sv for the station or
-// stations it needs; a voice linked to the station is the last rule.
-func bulletinEligible(db *gorm.DB, date time.Time) *gorm.DB {
+// bulletinRecordings selects what a bulletin on date may play: active
+// stories, inside their date range and scheduled for date's weekday, once
+// per recording (r) and station whose station-voice (sv) reads it.
+func bulletinRecordings(db *gorm.DB, date time.Time) *gorm.DB {
 	// time.Weekday is always in range [0,6], safe to convert to uint8.
 	weekdayBit := 1 << uint8(date.Weekday()) // #nosec G115
 
 	// A date string avoids timezone conversion in MySQL DATE comparisons.
 	dateStr := date.Format(time.DateOnly)
 
-	return db.
+	return db.Model(&models.Story{}).
+		Joins("JOIN story_recordings r ON r.story_id = stories.id").
+		Joins("JOIN station_voices sv ON sv.voice_id = r.voice_id").
 		Where("stories.status = ?", models.StoryStatusActive).
-		Where("stories.audio_file != ''").
 		Where("stories.start_date <= ?", dateStr).
 		Where("stories.end_date >= ?", dateStr).
 		Where("stories.weekdays & ? > 0", weekdayBit)
 }
 
-// GetStoriesForBulletin selects up to limit stories with the station-voices
-// of their voices.
-// Eligible stories are active, have audio and a voice linked to the station,
-// and are scheduled for date and its weekday.
+// GetRecordingsForBulletin returns every recording a bulletin of the station
+// on date may play, by story priority. A story recorded by several voices of
+// the station is in it once per voice.
 //
 // Breaking stories take priority, then unused stories, then least recently used.
 // Breaking and unused stories prefer newer start dates; remaining ties are random.
 // Usage is tracked per station from midnight in date's location.
-//
-// Breaking stories count toward limit. The caller determines playback order.
-func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID int64, date time.Time, limit int) ([]BulletinStoryData, error) {
+func (r *StoryRepository) GetRecordingsForBulletin(ctx context.Context, stationID int64, date time.Time) ([]BulletinStoryData, error) {
 	var stories []BulletinStoryData
 
 	todayLocal := startOfDay(date)
@@ -386,12 +414,11 @@ func (r *StoryRepository) GetStoriesForBulletin(ctx context.Context, stationID i
 		  AND b.created_at >= ?
 	)`
 
-	err := bulletinEligible(r.db.WithContext(ctx).Model(&models.Story{}), date).
-		Select("stories.id, stories.is_breaking, stories.voice_id, stories.audio_file, "+
+	err := bulletinRecordings(r.db.WithContext(ctx), date).
+		Select("stories.id, stories.is_breaking, r.audio_file, "+
 			"sv.id AS station_voice_id, "+lastUsedSubquery+" as last_used_today", stationID, todayLocal).
-		Joins("JOIN station_voices sv ON sv.station_id = ? AND sv.voice_id = stories.voice_id", stationID).
+		Where("sv.station_id = ?", stationID).
 		Order("stories.is_breaking DESC, CASE WHEN stories.is_breaking = 1 THEN stories.start_date END DESC, last_used_today IS NULL DESC, CASE WHEN last_used_today IS NULL THEN stories.start_date END DESC, last_used_today ASC, RAND()").
-		Limit(limit).
 		Find(&stories).Error
 
 	if err != nil {

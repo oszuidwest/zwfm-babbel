@@ -290,12 +290,8 @@ func registerStoryRoutes(protected *gin.RouterGroup, deps *routerDeps) {
 
 	protected.GET("/stories", perm(auth.ResourceStories, auth.ActionRead), h.ListStories)
 	protected.GET("/stories/:id", perm(auth.ResourceStories, auth.ActionRead), h.GetStory)
-	protected.GET("/stories/:id/audio", perm(auth.ResourceStories, auth.ActionRead), func(c *gin.Context) {
-		h.ServeAudio(c, handlers.AudioConfig{
-			TableName:  "stories",
-			FilePrefix: "story",
-		})
-	})
+	protected.GET("/stories/:id/audio", perm(auth.ResourceStories, auth.ActionRead), h.GetStoryAudio)
+	protected.DELETE("/stories/:id/audio", perm(auth.ResourceStories, auth.ActionWrite), h.DeleteStoryAudio)
 	protected.POST("/stories/:id/audio", perm(auth.ResourceStories, auth.ActionWrite), extendUploadReadDeadline, h.UploadStoryAudio)
 	protected.POST("/stories/:id/tts", perm(auth.ResourceStories, auth.ActionWrite), h.GenerateStoryTTS)
 	protected.POST("/stories", perm(auth.ResourceStories, auth.ActionWrite), h.CreateStory)

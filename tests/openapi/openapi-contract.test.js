@@ -33,6 +33,7 @@ describe('OpenAPI Contract', () => {
   );
 
   function createScenarios() {
+    const storyAudioUrl = () => `${global.api.apiUrl}/stories/${ctx.story.id}/audio?voice_id=${ctx.voice.id}`;
     return [
       rawScenario('GET', '/health', () => `${global.api.apiBase}/health`),
       rawScenario(
@@ -197,17 +198,17 @@ describe('OpenAPI Contract', () => {
           expect(response.data.code).toBe('story.duplicate');
           return response;
         }, 'POST /api/v1/stories duplicate external_id'),
-      rawScenario('GET', '/api/v1/stories/{id}/audio', () => `${global.api.apiUrl}/stories/${ctx.story.id}/audio`, { responseType: 'arraybuffer' }),
+      rawScenario('GET', '/api/v1/stories/{id}/audio', storyAudioUrl, { responseType: 'arraybuffer' }),
       byteRangeScenario(
         '/api/v1/stories/{id}/audio',
-        () => `${global.api.apiUrl}/stories/${ctx.story.id}/audio`,
+        storyAudioUrl,
         response => expect(response.headers['accept-ranges']).toBe('bytes')
       ),
       scenario('GET', '/api/v1/stories/{id}/audio', async () => {
           const response = await rawCall(
             'GET',
             '/api/v1/stories/{id}/audio',
-            `${global.api.apiUrl}/stories/${ctx.story.id}/audio`,
+            storyAudioUrl(),
             { responseType: 'arraybuffer', headers: { Range: 'bytes=99999999999-' } }
           );
           expect(response.status).toBe(416);
@@ -218,7 +219,7 @@ describe('OpenAPI Contract', () => {
           const response = await rawCall(
             'GET',
             '/api/v1/stories/{id}/audio',
-            `${global.api.apiUrl}/stories/${ctx.story.id}/audio`,
+            storyAudioUrl(),
             { responseType: 'arraybuffer', headers: { Range: 'bytes=0-9,20-29' } }
           );
           expect(response.status).toBe(206);
@@ -229,7 +230,7 @@ describe('OpenAPI Contract', () => {
           const response = await rawCall(
             'GET',
             '/api/v1/stories/{id}/audio',
-            `${global.api.apiUrl}/stories/${ctx.story.id}/audio`,
+            storyAudioUrl(),
             { responseType: 'arraybuffer', headers: { 'If-Modified-Since': new Date(Date.now() + 60 * 60 * 1000).toUTCString() } }
           );
           expect(response.status).toBe(304);
@@ -258,6 +259,12 @@ describe('OpenAPI Contract', () => {
           );
           expect(response.status).toBe(TTS_ENABLED ? 409 : 501);
           expect(response.data.code).toBe(TTS_ENABLED ? 'story.audio_exists' : 'tts.not_configured');
+          return response;
+        }),
+      scenario('DELETE', '/api/v1/stories/{id}/audio', async () => {
+          const story = await global.helpers.createStoryWithAudio(global.resources, { title: uniqueName('Contract Recording'), voice_id: ctx.voice.id });
+          const response = await apiCall('DELETE', '/api/v1/stories/{id}/audio', `/stories/${story.id}/audio?voice_id=${ctx.voice.id}`);
+          expect(response.status).toBe(204);
           return response;
         }),
       apiScenario('GET', '/api/v1/settings/tts', '/settings/tts'),

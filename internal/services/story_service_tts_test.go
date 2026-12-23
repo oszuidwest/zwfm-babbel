@@ -73,30 +73,20 @@ func TestValidateStoryTTSPrerequisites(t *testing.T) {
 	t.Parallel()
 
 	valid := storyForTTSTest("news")
+	recordedBy := func(voiceID int64) *models.Story {
+		story := storyForTTSTest("news")
+		story.Recordings = []models.StoryRecording{{VoiceID: voiceID}}
+		return story
+	}
 	tests := []struct {
 		name     string
 		story    *models.Story
 		force    bool
 		wantCode string
 	}{
-		{
-			name: "existing audio requires force",
-			story: func() *models.Story {
-				story := storyForTTSTest("news")
-				story.AudioFile = "story.wav"
-				return story
-			}(),
-			wantCode: "story.audio_exists",
-		},
-		{
-			name: "force permits existing audio",
-			story: func() *models.Story {
-				story := storyForTTSTest("news")
-				story.AudioFile = "story.wav"
-				return story
-			}(),
-			force: true,
-		},
+		{name: "existing audio requires force", story: recordedBy(testVoiceID), wantCode: "story.audio_exists"},
+		{name: "force permits existing audio", story: recordedBy(testVoiceID), force: true},
+		{name: "audio of another voice needs no force", story: recordedBy(testVoiceID + 1)},
 		{name: "text required", story: storyForTTSTest(""), wantCode: "story.no_text"},
 		{
 			name:     "voice assignment required",
@@ -417,7 +407,7 @@ func newGenerateTTSTestService(
 }
 
 func storyForTTSTest(text string) *models.Story {
-	voiceID := int64(7)
+	voiceID := int64(testVoiceID)
 	elevenLabsVoiceID := "voice-123"
 	return &models.Story{
 		ID:      99,

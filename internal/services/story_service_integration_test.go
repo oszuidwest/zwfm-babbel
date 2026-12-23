@@ -17,7 +17,7 @@ import (
 )
 
 // probingStoryRepository probes between the restore and update, and between
-// the audio update and its publication.
+// saving a recording and its publication.
 type probingStoryRepository struct {
 	*repository.StoryRepository
 	probe func()
@@ -29,8 +29,8 @@ func (r probingStoryRepository) Restore(ctx context.Context, id int64, actorUser
 	return err
 }
 
-func (r probingStoryRepository) UpdateAudio(ctx context.Context, id int64, u repository.StoryAudioUpdate) (int64, error) {
-	revision, err := r.StoryRepository.UpdateAudio(ctx, id, u)
+func (r probingStoryRepository) SaveRecording(ctx context.Context, id int64, u repository.RecordingUpdate) (int64, error) {
+	revision, err := r.StoryRepository.SaveRecording(ctx, id, u)
 	r.probe()
 	return revision, err
 }
@@ -52,9 +52,9 @@ func TestStoryService_RestoreAppliesUpdateAtomically(t *testing.T) {
 			probe: func() {
 				probed = true
 				var err error
-				midRestore, err = reader.GetStoriesForBulletin(context.Background(), station.ID, today, 5)
+				midRestore, err = reader.GetRecordingsForBulletin(context.Background(), station.ID, today)
 				if err != nil {
-					t.Errorf("GetStoriesForBulletin() during restore: %v", err)
+					t.Errorf("GetRecordingsForBulletin() during restore: %v", err)
 				}
 			},
 		},
@@ -77,7 +77,7 @@ func TestStoryService_RestoreAppliesUpdateAtomically(t *testing.T) {
 	if containsStory(midRestore, story.ID) {
 		t.Fatal("bulletin selection saw the restored story with its old window before the update committed")
 	}
-	selected, err := reader.GetStoriesForBulletin(t.Context(), station.ID, later, 5)
+	selected, err := reader.GetRecordingsForBulletin(t.Context(), station.ID, later)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,12 +170,12 @@ func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, mo
 			}
 		}
 	})
-	if _, err := repo.UpdateAudio(t.Context(), story.ID, repository.StoryAudioUpdate{
-		Action: models.AuditActionAudio, AudioFile: "restore.wav", DurationSeconds: 10,
+	if _, err := repo.SaveRecording(t.Context(), story.ID, repository.RecordingUpdate{
+		Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "restore.wav", DurationSeconds: 10,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if selected, err := repo.GetStoriesForBulletin(t.Context(), station.ID, today, 5); err != nil || !containsStory(selected, story.ID) {
+	if selected, err := repo.GetRecordingsForBulletin(t.Context(), station.ID, today); err != nil || !containsStory(selected, story.ID) {
 		t.Fatalf("precondition: live story not selectable today (err %v)", err)
 	}
 	if err := repo.SoftDelete(t.Context(), story.ID, nil, nil); err != nil {
@@ -186,32 +186,6 @@ func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, mo
 
 func containsStory(stories []repository.BulletinStoryData, id int64) bool {
 	return slices.ContainsFunc(stories, func(s repository.BulletinStoryData) bool { return s.ID == id })
-}
-
-func TestStoryService_UpdateLocksVoiceOfStoryWithAudio(t *testing.T) {
-	db := openAuditIntegrationTx(t)
-	service := &StoryService{storyRepo: repository.NewStoryRepository(db), voiceRepo: repository.NewVoiceRepository(db)}
-	a, b := createAudioIntegrationVoice(t, db, "a"), createAudioIntegrationVoice(t, db, "b")
-	story := createAudioIntegrationStory(t, db, &a.ID)
-	setVoice := func(step string) {
-		t.Helper()
-		got, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{VoiceID: &b.ID})
-		if err != nil || got.VoiceID == nil || *got.VoiceID != b.ID {
-			t.Fatalf("%s: got %+v, %v, want voice %d", step, got, err, b.ID)
-		}
-	}
-	setVoice("change voice without audio")
-	if err := db.Model(&story).Updates(map[string]any{"audio_file": "story.wav", "voice_id": nil}).Error; err != nil {
-		t.Fatal(err)
-	}
-	setVoice("first voice with audio")
-	setVoice("same voice with audio")
-	_, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: new("Changed"), VoiceID: &a.ID})
-	assertConflict(t, err, "story.voice_locked")
-	saved, err := service.GetByID(t.Context(), story.ID)
-	if err != nil || *saved.VoiceID != b.ID || saved.Title != story.Title {
-		t.Fatalf("story after refused update = %+v, %v; want it unchanged", saved, err)
-	}
 }
 
 // An update reads its answer before it commits, so the revision in the answer

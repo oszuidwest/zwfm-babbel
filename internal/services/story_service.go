@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,8 +40,8 @@ type StoryServiceDeps struct {
 	TxManager             repository.TxManager
 }
 
-// audioPublishTimeout bounds a story or asset publication or an asset delete, which
-// ignores request cancellation.
+// audioPublishTimeout bounds the publication or delete of a recording or
+// asset, which ignores request cancellation.
 const audioPublishTimeout = 10 * time.Second
 
 type storyRepository interface {
@@ -50,7 +52,8 @@ type storyRepository interface {
 	Exists(context.Context, int64) (bool, error)
 	SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error
 	Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error
-	UpdateAudio(context.Context, int64, repository.StoryAudioUpdate) (int64, error)
+	SaveRecording(context.Context, int64, repository.RecordingUpdate) (int64, error)
+	DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) (string, error)
 	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.Story], error)
 }
 
@@ -211,10 +214,6 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 
 	story, err := s.storyRepo.UpdateAndRead(ctx, id, updates)
 	if err != nil {
-		if errors.Is(err, repository.ErrStoryHasAudio) {
-			return nil, apperrors.Conflict("story.voice_locked", "Story audio was made in its current voice",
-				"Upload new audio with voice_id, or regenerate TTS with voice_id and ?force=true")
-		}
 		if errors.Is(err, repository.ErrStoryDateOrder) {
 			// Blame the date the client sent; with both, the end date is out of order.
 			if endDate == nil {
@@ -280,20 +279,20 @@ func (s *StoryService) GetByIDForWrite(ctx context.Context, id int64) (*models.S
 
 // CheckAudioUpload checks that story id is writable and has or is given a
 // voice, and returns that voice, which is heard in the upload.
-func (s *StoryService) CheckAudioUpload(ctx context.Context, id int64, voiceID *int64) (*int64, error) {
+func (s *StoryService) CheckAudioUpload(ctx context.Context, id int64, voiceID *int64) (int64, error) {
 	story, err := s.prepareAudio(ctx, id, voiceID)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	if story.VoiceID == nil {
-		return nil, apperrors.Conflict("story.no_voice", "Story has no voice assigned for audio upload",
+		return 0, apperrors.Conflict("story.no_voice", "Story has no voice assigned for audio upload",
 			"Assign a voice to the story first")
 	}
-	return story.VoiceID, nil
+	return *story.VoiceID, nil
 }
 
-// prepareAudio loads story id for new audio and makes a given voiceID its
-// voice, rejecting an unknown one as Update does.
+// prepareAudio loads story id for new audio. In the result, a given voiceID
+// replaces the story's voice; an unknown one is rejected as Update does.
 func (s *StoryService) prepareAudio(ctx context.Context, id int64, voiceID *int64) (*models.Story, error) {
 	story, err := s.GetByIDForWrite(ctx, id)
 	if err != nil || voiceID == nil {
@@ -351,11 +350,10 @@ func (s *StoryService) Restore(ctx context.Context, id int64, update *UpdateStor
 	return story, nil
 }
 
-// ProcessAudio converts uploaded audio and atomically replaces the published
-// file, and the story's voice with a given voiceID. It returns the story's
-// revision after the write.
-func (s *StoryService) ProcessAudio(ctx context.Context, storyID int64, tempPath string, voiceID, actorUserID *int64) (int64, error) {
-	revision, err := s.publishAudio(ctx, storyID, tempPath, repository.StoryAudioUpdate{
+// ProcessAudio converts uploaded audio and atomically replaces the recording
+// of the story by voiceID. It returns the story's revision after the write.
+func (s *StoryService) ProcessAudio(ctx context.Context, storyID int64, tempPath string, voiceID int64, actorUserID *int64) (int64, error) {
+	revision, err := s.publishAudio(ctx, storyID, tempPath, repository.RecordingUpdate{
 		ActorUserID: actorUserID, Action: models.AuditActionAudio, VoiceID: voiceID,
 	})
 	// The AudioError message omits its cause, which has ffprobe's message.
@@ -383,10 +381,10 @@ func rejectedUpload(field string, err error) error {
 // publishAudio converts audio at tempPath and publishes it with u, recording
 // u.Action in the story's history. Cancelling ctx stops the conversion;
 // publication then ignores cancellation and is bounded by audioPublishTimeout.
-// With u.KeepExisting, audio that arrived during processing stays and the new
-// file is dropped.
-func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath string, u repository.StoryAudioUpdate) (int64, error) {
-	finalPath := utils.StoryPath(s.config, storyID)
+// With u.KeepExisting, a recording by the same voice that arrived during
+// processing stays and the new file is dropped.
+func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath string, u repository.RecordingUpdate) (int64, error) {
+	finalPath := utils.RecordingPath(s.config, storyID, u.VoiceID)
 	convertedPath, cleanup, err := utils.ProcessingPath(finalPath, fmt.Sprintf("story_%d", storyID))
 	if err != nil {
 		return 0, apperrors.Audio("Story", "convert", err)
@@ -410,9 +408,9 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 	published := false
 	var revision int64
 	err = s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
-		u.AudioFile, u.DurationSeconds = utils.StoryFilename(storyID), duration
+		u.AudioFile, u.DurationSeconds = filepath.Base(finalPath), duration
 		var err error
-		if revision, err = s.storyRepo.UpdateAudio(txCtx, storyID, u); err != nil {
+		if revision, err = s.storyRepo.SaveRecording(txCtx, storyID, u); err != nil {
 			return err
 		}
 		if err := os.Rename(convertedPath, finalPath); err != nil {
@@ -427,7 +425,7 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 		if audioErr, ok := errors.AsType[*apperrors.AudioError](err); ok {
 			return 0, audioErr
 		}
-		if errors.Is(err, repository.ErrStoryHasAudio) {
+		if errors.Is(err, repository.ErrDuplicateKey) {
 			return 0, errStoryAudioExists
 		}
 		if published {
@@ -440,6 +438,26 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 	}
 	logger.Info("Processed audio for story", "story_id", storyID, "filename", finalPath, "duration_s", duration)
 	return revision, nil
+}
+
+// DeleteRecording removes the recording of a story by voiceID and its file.
+// The file goes before the commit, while the story is locked, so it cannot be
+// one that a new recording just published. If the commit fails, the recording
+// stays listed without a file until the voice records again.
+func (s *StoryService) DeleteRecording(ctx context.Context, storyID, voiceID int64, actorUserID *int64) error {
+	// As in publishAudio, a client disconnect must not undo the row behind the file.
+	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
+	defer cancel()
+	return inTransaction(deleteCtx, s.txManager, "Recording", apperrors.OpDelete, func(txCtx context.Context) error {
+		file, err := s.storyRepo.DeleteRecording(txCtx, storyID, voiceID, actorUserID)
+		if err != nil {
+			return apperrors.TranslateRepoError("Recording", apperrors.OpDelete, err)
+		}
+		if err := os.Remove(filepath.Join(s.config.Audio.ProcessedPath, file)); err != nil && !os.IsNotExist(err) {
+			return apperrors.Audio("Recording", "delete", err)
+		}
+		return nil
+	})
 }
 
 // List retrieves stories with filtering, sorting, and pagination.
@@ -455,8 +473,9 @@ func (s *StoryService) List(
 }
 
 // GenerateTTS creates story audio through the configured text-to-speech service.
-// Existing audio is preserved unless force is true. A given voiceID speaks it.
-// It returns the story's revision after the write.
+// The voice's existing recording is preserved unless force is true. A given
+// voiceID speaks it instead of the story's voice. It returns the story's
+// revision after the write.
 func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force bool, voiceID, actorUserID *int64) (int64, error) {
 	story, err := s.prepareAudio(ctx, storyID, voiceID)
 	if err != nil {
@@ -504,8 +523,8 @@ func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force boo
 		}
 	}()
 
-	revision, err := s.publishAudio(ctx, storyID, tempPath, repository.StoryAudioUpdate{
-		ActorUserID: actorUserID, Action: models.AuditActionTTS, KeepExisting: !force, VoiceID: story.VoiceID,
+	revision, err := s.publishAudio(ctx, storyID, tempPath, repository.RecordingUpdate{
+		ActorUserID: actorUserID, Action: models.AuditActionTTS, KeepExisting: !force, VoiceID: *story.VoiceID,
 	})
 	if err != nil {
 		if errors.Is(err, audio.ErrUndecodable) {
@@ -560,13 +579,10 @@ func (s *StoryService) alertTTSError(ctx context.Context, storyID int64, err err
 	s.alerts.Alert(ctx, event)
 }
 
-var errStoryAudioExists = apperrors.Conflict("story.audio_exists", "Story already has audio",
+var errStoryAudioExists = apperrors.Conflict("story.audio_exists", "Story already has audio in this voice",
 	"Use ?force=true to overwrite the existing audio")
 
 func validateStoryTTSPrerequisites(story *models.Story, force bool) error {
-	if story.AudioFile != "" && !force {
-		return errStoryAudioExists
-	}
 	if story.Text == "" {
 		return apperrors.Conflict("story.no_text", "Story has no text for TTS generation",
 			"Add text to the story first")
@@ -574,6 +590,9 @@ func validateStoryTTSPrerequisites(story *models.Story, force bool) error {
 	if story.VoiceID == nil {
 		return apperrors.Conflict("story.no_voice", "Story has no voice assigned for TTS generation",
 			"Assign a voice to the story first")
+	}
+	if !force && slices.ContainsFunc(story.Recordings, func(r models.StoryRecording) bool { return r.VoiceID == *story.VoiceID }) {
+		return errStoryAudioExists
 	}
 	if story.Voice == nil || story.Voice.ElevenLabsVoiceID == nil || *story.Voice.ElevenLabsVoiceID == "" {
 		return apperrors.Conflict("voice.no_elevenlabs_id", "Voice has no ElevenLabs voice ID configured",

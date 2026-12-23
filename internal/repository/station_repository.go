@@ -62,7 +62,8 @@ type StationStatus struct {
 	ID   int64
 	Name string
 	// Eligible counts the stories a bulletin on the given date can choose
-	// from, by the rules of [StoryRepository.GetStoriesForBulletin].
+	// from: the most that one voice of the station recorded, because one voice
+	// reads the whole bulletin.
 	Eligible       int
 	LastBulletinAt *time.Time
 }
@@ -70,10 +71,12 @@ type StationStatus struct {
 // Statuses returns every station's monitoring state for a bulletin on date,
 // ordered by ID, in one query.
 func (r *StationRepository) Statuses(ctx context.Context, date time.Time) ([]StationStatus, error) {
-	eligible := bulletinEligible(r.db.Model(&models.Story{}), date).
+	perVoice := bulletinRecordings(r.db, date).
 		Select("sv.station_id, COUNT(*) AS n").
-		Joins("JOIN station_voices sv ON sv.voice_id = stories.voice_id").
-		Group("sv.station_id")
+		Group("sv.id")
+	eligible := r.db.Table("(?) p", perVoice).
+		Select("station_id, MAX(n) AS n").
+		Group("station_id")
 	latest := r.db.Model(&models.Bulletin{}).
 		Select("station_id, MAX(created_at) AS at").
 		Group("station_id")

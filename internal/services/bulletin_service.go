@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -152,10 +153,9 @@ func (s *BulletinService) build(
 	s.alerts.Resolve(ctx, shortageAlertKey(stationID), fmt.Sprintf("Enough stories for station %d", stationID),
 		fmt.Sprintf("A selection filled all %d story blocks again.", blocks))
 
-	logMixedVoices(stationID, stories)
-
-	stationVoiceID := prepareStoriesForPlayback(stories, rand.Shuffle)
-	plan, err := s.resolvePlan(ctx, dir, station, stories, stationVoiceID)
+	// Breaking stories have no fixed on-air position.
+	shuffle(stories)
+	plan, err := s.resolvePlan(ctx, dir, station, stories)
 	if err != nil {
 		return 0, err
 	}
@@ -179,26 +179,16 @@ func (s *BulletinService) build(
 	}, finalize)
 }
 
-// prepareStoriesForPlayback returns the highest-priority story's
-// station-voice, which the bulletin plays, and shuffles playback, so
-// breaking stories have no fixed on-air position.
-func prepareStoriesForPlayback(stories []repository.BulletinStoryData, shuffle func(int, func(int, int))) int64 {
-	stationVoiceID := stories[0].StationVoiceID
-	shuffle(len(stories), func(i, j int) {
-		stories[i], stories[j] = stories[j], stories[i]
-	})
-	return stationVoiceID
-}
-
 // resolvePlan builds the plan of the station's format from the pinned
 // stories in playback order. It pins each referenced asset once, on first
-// use: station assets on the station and station-voice assets on
-// stationVoiceID. A missing required asset or a wrong kind is a
-// bulletin.missing_asset conflict, which raises the station's bulletin alert.
+// use: station assets on the station and station-voice assets on the
+// station-voice that reads the stories. A missing required asset or a wrong
+// kind is a bulletin.missing_asset conflict, which raises the station's
+// bulletin alert.
 func (s *BulletinService) resolvePlan(
-	ctx context.Context, dir string, station *models.Station, stories []repository.BulletinStoryData, stationVoiceID int64,
+	ctx context.Context, dir string, station *models.Station, stories []repository.BulletinStoryData,
 ) (audio.Plan, error) {
-	owners := assetOwners{station.ID, stationVoiceID}
+	owners := assetOwners{station.ID, stories[0].StationVoiceID}
 	type ref struct {
 		scope models.AssetScope
 		slot  string
@@ -455,12 +445,12 @@ func (s *BulletinService) GetLatest(
 func (s *BulletinService) selectStories(
 	ctx context.Context, stationID int64, limit int, dir string,
 ) ([]repository.BulletinStoryData, error) {
-	stories, err := s.storyRepo.GetStoriesForBulletin(ctx, stationID, time.Now(), limit)
+	recordings, err := s.storyRepo.GetRecordingsForBulletin(ctx, stationID, time.Now())
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 	}
 
-	stories, err = s.filterStoriesWithMissingAudio(stories, stationID, dir)
+	stories, err := s.filterStoriesWithMissingAudio(pickReader(recordings, limit), stationID, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -489,6 +479,46 @@ func (s *BulletinService) selectStories(
 	return stories, nil
 }
 
+// pickReader returns up to limit stories in the voice that reads the
+// bulletin. recordings are in story priority, so each voice would read its
+// first ones. The voice that fills the most story blocks reads, then the one
+// with the most breaking stories, then the one with the most stories the
+// station did not play today. Voices that are still equal draw lots, so
+// readers with the same stories take turns at random.
+func pickReader(recordings []repository.BulletinStoryData, limit int) []repository.BulletinStoryData {
+	byVoice := map[int64][]repository.BulletinStoryData{}
+	for _, recording := range recordings {
+		if stories := byVoice[recording.StationVoiceID]; len(stories) < limit {
+			byVoice[recording.StationVoiceID] = append(stories, recording)
+		}
+	}
+	if len(byVoice) == 0 {
+		return nil
+	}
+	rank := func(stories []repository.BulletinStoryData) []int {
+		breaking, unplayed := 0, 0
+		for _, story := range stories {
+			if story.IsBreaking {
+				breaking++
+			}
+			if story.LastUsedToday == nil {
+				unplayed++
+			}
+		}
+		return []int{len(stories), breaking, unplayed}
+	}
+	readers := slices.Collect(maps.Values(byVoice))
+	shuffle(readers)
+	return slices.MaxFunc(readers, func(a, b []repository.BulletinStoryData) int {
+		return slices.Compare(rank(a), rank(b))
+	})
+}
+
+// shuffle puts s in a random order.
+func shuffle[T any](s []T) {
+	rand.Shuffle(len(s), func(i, j int) { s[i], s[j] = s[j], s[i] }) //nolint:gosec,nolintlint // Not a secret. Only older linters report it.
+}
+
 // filterStoriesWithMissingAudio pins each story's recording in dir and skips
 // a story whose file is missing, which would abort the entire FFmpeg mix.
 // Database eligibility alone does not guarantee a file exists. Too few
@@ -512,20 +542,6 @@ func (s *BulletinService) filterStoriesWithMissingAudio(
 		kept = append(kept, story)
 	}
 	return kept, nil
-}
-
-// logMixedVoices warns when the selected stories use more than one voice.
-func logMixedVoices(stationID int64, stories []repository.BulletinStoryData) {
-	var voiceIDs []int64
-	for _, story := range stories {
-		if !slices.Contains(voiceIDs, story.VoiceID) {
-			voiceIDs = append(voiceIDs, story.VoiceID)
-		}
-	}
-	if len(voiceIDs) > 1 {
-		logger.Warn("Bulletin uses stories with different voices; the highest-priority story selects the station-voice",
-			"station_id", stationID, "voice_ids", voiceIDs)
-	}
 }
 
 // List retrieves bulletins with pagination, filtering, and sorting.

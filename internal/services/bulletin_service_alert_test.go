@@ -3,8 +3,10 @@ package services
 import (
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
@@ -27,33 +29,54 @@ func TestBulletinServiceLogsMissingStoryAudio(t *testing.T) {
 	}
 }
 
-func TestLogMixedVoices(t *testing.T) {
-	logs := testutil.CaptureLogs(t, slog.LevelInfo)
-	logMixedVoices(7, []repository.BulletinStoryData{{VoiceID: 11}, {VoiceID: 11}, {VoiceID: 22}})
-	var record struct {
-		Level    string
-		VoiceIDs []int64 `json:"voice_ids"`
+func TestPickReader(t *testing.T) {
+	t.Parallel()
+	played := time.Now()
+	fresh := func(voice, id int64) repository.BulletinStoryData {
+		return repository.BulletinStoryData{ID: id, StationVoiceID: voice}
 	}
-	if err := json.Unmarshal(logs.Bytes(), &record); err != nil || record.Level != "WARN" || !slices.Equal(record.VoiceIDs, []int64{11, 22}) {
-		t.Fatalf("logs = %s, want one WARN record with voice IDs [11 22]", logs)
+	repeat := func(voice, id int64) repository.BulletinStoryData {
+		return repository.BulletinStoryData{ID: id, StationVoiceID: voice, LastUsedToday: &played}
 	}
-}
-
-func TestPrepareStoriesForPlaybackCapturesStationVoiceBeforeShuffle(t *testing.T) {
-	stories := []repository.BulletinStoryData{{ID: 1, StationVoiceID: 11}, {ID: 2, StationVoiceID: 22}}
-
-	stationVoiceID := prepareStoriesForPlayback(stories, func(n int, swap func(int, int)) {
-		if n != 2 {
-			t.Fatalf("shuffle size = %d, want 2", n)
-		}
-		swap(0, 1)
-	})
-
-	if stationVoiceID != 11 {
-		t.Fatalf("station-voice = %d, want the first story's 11", stationVoiceID)
+	breaking := func(voice, id int64) repository.BulletinStoryData {
+		return repository.BulletinStoryData{ID: id, StationVoiceID: voice, IsBreaking: true, LastUsedToday: &played}
 	}
-	if stories[0].ID != 2 || stories[1].ID != 1 {
-		t.Fatalf("stories = %+v, want injected shuffle to change playback order", stories)
+	for _, tt := range []struct {
+		name       string
+		recordings []repository.BulletinStoryData
+		want       map[int64][]int64 // Stories by voice, for each voice that may read.
+	}{
+		{"no recordings", nil, map[int64][]int64{0: nil}},
+		{"equal voices draw lots for the first two stories",
+			[]repository.BulletinStoryData{fresh(1, 5), fresh(2, 5), fresh(1, 6), fresh(2, 6), fresh(1, 7)},
+			map[int64][]int64{1: {5, 6}, 2: {5, 6}}},
+		{"a full bulletin beats a breaking story",
+			[]repository.BulletinStoryData{breaking(1, 5), repeat(2, 6), repeat(2, 7)}, map[int64][]int64{2: {6, 7}}},
+		{"a breaking story beats unplayed stories",
+			[]repository.BulletinStoryData{breaking(1, 5), fresh(2, 6), fresh(2, 7), repeat(1, 8)}, map[int64][]int64{1: {5, 8}}},
+		{"unplayed stories beat repeats",
+			[]repository.BulletinStoryData{fresh(1, 5), repeat(1, 6), repeat(2, 6), repeat(2, 7)}, map[int64][]int64{1: {5, 6}}},
+		{"a shortage does not mix voices",
+			[]repository.BulletinStoryData{fresh(1, 5), fresh(2, 6)}, map[int64][]int64{1: {5}, 2: {6}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := map[int64][]int64{}
+			for range 100 { // Missing one of two equal voices has a chance of 2^-99.
+				var voice int64
+				var ids []int64
+				for _, story := range pickReader(tt.recordings, 2) {
+					if voice != 0 && story.StationVoiceID != voice {
+						t.Fatalf("voices %d and %d read one bulletin", voice, story.StationVoiceID)
+					}
+					voice, ids = story.StationVoiceID, append(ids, story.ID)
+				}
+				got[voice] = ids
+			}
+			if !maps.EqualFunc(got, tt.want, slices.Equal[[]int64]) {
+				t.Fatalf("readers = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

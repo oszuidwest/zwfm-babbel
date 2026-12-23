@@ -66,8 +66,7 @@ describe('Audit events', () => {
     }
     expect(history.data[4].changes).toEqual(expect.objectContaining({
       title: { old: null, new: 'Original audit title' },
-      status: { old: null, new: 'draft' },
-      audio_file: { old: null, new: '' }
+      status: { old: null, new: 'draft' }
     }));
     expect(history.data[3].changes).toEqual({ title: { old: 'Original audit title', new: 'Edited audit title' } });
     expect(history.data[2].changes).toEqual({ status: { old: 'draft', new: 'active' } });

@@ -446,6 +446,7 @@ describe('openapi.yaml contract invariants', () => {
       ['put', '/api/v1/stories/{id}'],
       ['patch', '/api/v1/stories/{id}'],
       ['post', '/api/v1/stories/{id}/audio'],
+      ['delete', '/api/v1/stories/{id}/audio'],
       ['post', '/api/v1/stories/{id}/tts']
     ]) {
       const validate = (data) => validator.validateResponse({
@@ -508,8 +509,8 @@ describe('openapi.yaml contract invariants', () => {
     ['get', '/api/v1/stations', ['id', 'name', 'created_at', 'updated_at']],
     ['get', '/api/v1/voices', ['id', 'name', 'elevenlabs_voice_id', 'created_at', 'updated_at']],
     ['get', '/api/v1/stories', [
-      'id', 'title', 'text', 'voice_id', 'audio_url', 'has_audio', 'status', 'start_date', 'end_date',
-      'duration_seconds', 'weekdays', 'is_breaking', 'external_id', 'created_at', 'updated_at', 'deleted_at'
+      'id', 'title', 'text', 'voice_id', 'has_audio', 'recorded_by', 'status', 'start_date', 'end_date',
+      'weekdays', 'is_breaking', 'external_id', 'created_at', 'updated_at', 'deleted_at'
     ]],
     ['get', '/api/v1/users', ['id', 'username', 'full_name', 'email', 'role', 'created_at', 'updated_at']],
     ['get', '/api/v1/bulletins', BULLETIN_FILTER_FIELDS],
@@ -522,7 +523,7 @@ describe('openapi.yaml contract invariants', () => {
     Station: ['id', 'name', 'created_at', 'updated_at'],
     Voice: ['id', 'name', 'created_at', 'updated_at'],
     Story: [
-      'id', 'title', 'text', 'voice_id', 'audio_file', 'audio_url', 'duration_seconds',
+      'id', 'title', 'text', 'voice_id', 'recordings',
       'status', 'start_date', 'end_date', 'weekdays', 'is_breaking', 'external_id', 'external_url',
       'created_at', 'updated_at', 'deleted_at', 'revision'
     ],
@@ -572,7 +573,7 @@ describe('openapi.yaml contract invariants', () => {
     expect(filter.schema.properties.is_breaking.oneOf[1].properties.in.type).toBe('string');
     expect(filter.schema.properties.start_date.oneOf[0].format).toBe('date');
     expect(filter.schema.properties.end_date.oneOf[0].format).toBe('date');
-    expect(filter.schema.properties.audio_url.deprecated).toBe(true);
+    expect(filter.schema.properties.recorded_by.oneOf[0].type).toBe('integer');
     // Documented examples use bare dates against datetime columns, so the
     // datetime value schema must accept both formats.
     expect(filter.schema.properties.created_at.oneOf[0].anyOf.map((s) => s.format).sort()).toEqual(['date', 'date-time']);

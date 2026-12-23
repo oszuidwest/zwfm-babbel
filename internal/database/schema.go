@@ -78,6 +78,23 @@ var migrations = []migration{
 		// refuse a write based on an older read. It is in migration 4, before
 		// the gated migration 5, because the story routes need it at once.
 		`ALTER TABLE stories ADD COLUMN revision INT UNSIGNED NOT NULL DEFAULT 1`,
+		// One recording per story and voice, so several newsreaders can record
+		// a story. The audio of a story moves there under the story's voice;
+		// audio without a voice never aired. In migration 4 for the same
+		// reason as revision.
+		`CREATE TABLE story_recordings (
+    story_id INT NOT NULL,
+    voice_id INT NOT NULL,
+    audio_file VARCHAR(500) NOT NULL,
+    duration_seconds DECIMAL(8,2) NULL,
+    PRIMARY KEY (story_id, voice_id),
+    CONSTRAINT fk_story_recordings_story FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    CONSTRAINT fk_story_recordings_voice FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE RESTRICT
+)`,
+		`INSERT INTO story_recordings (story_id, voice_id, audio_file, duration_seconds)
+    SELECT id, voice_id, audio_file, duration_seconds FROM stories
+    WHERE voice_id IS NOT NULL AND audio_file != ''`,
+		`ALTER TABLE stories DROP COLUMN audio_file, DROP COLUMN duration_seconds`,
 	}},
 	dropOldStationVoiceColumns,
 }
