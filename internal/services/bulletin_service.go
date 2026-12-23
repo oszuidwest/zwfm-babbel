@@ -141,7 +141,11 @@ func (s *BulletinService) build(
 	}
 	defer cleanup()
 
-	stories, unread, err := s.selectStories(ctx, stationID, blocks, dir)
+	recordings, err := s.storyRepo.GetRecordingsForBulletin(ctx, stationID, time.Now())
+	if err != nil {
+		return 0, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
+	}
+	stories, err := s.selectStories(recordings, stationID, blocks, dir)
 	if err != nil {
 		return 0, err
 	}
@@ -178,7 +182,7 @@ func (s *BulletinService) build(
 		Stories:      stories,
 	}, finalize)
 	if err == nil {
-		s.reportUnreadBreaking(ctx, stationID, unread)
+		s.reportUnreadBreaking(ctx, stationID, unreadBreaking(recordings, stories[0].StationVoiceID))
 	}
 	return id, err
 }
@@ -453,23 +457,15 @@ func (s *BulletinService) GetLatest(
 	return bulletin, nil
 }
 
-// selectStories returns up to limit stories in the voice of one reader, and
-// the IDs of the breaking stories that this reader did not record.
 func (s *BulletinService) selectStories(
-	ctx context.Context, stationID int64, limit int, dir string,
-) (stories []repository.BulletinStoryData, unread []int64, err error) {
-	recordings, err := s.storyRepo.GetRecordingsForBulletin(ctx, stationID, time.Now())
+	recordings []repository.BulletinStoryData, stationID int64, limit int, dir string,
+) ([]repository.BulletinStoryData, error) {
+	stories, err := s.filterStoriesWithMissingAudio(pickReader(recordings, limit), stationID, dir)
 	if err != nil {
-		return nil, nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
-	}
-
-	stories, err = s.filterStoriesWithMissingAudio(pickReader(recordings, limit), stationID, dir)
-	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if len(stories) == limit {
-		unread = unreadBreaking(recordings, stories[0].StationVoiceID)
 		breakingCount := 0
 		for _, story := range stories {
 			if story.IsBreaking {
@@ -490,7 +486,7 @@ func (s *BulletinService) selectStories(
 		logger.Debug("Story selection complete", "story_count", len(stories), "station_id", stationID, "story_ids", storyIDs)
 	}
 
-	return stories, unread, nil
+	return stories, nil
 }
 
 // reportUnreadBreaking raises the station's breaking alert for the stories

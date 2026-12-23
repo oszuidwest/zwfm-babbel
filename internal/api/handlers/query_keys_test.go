@@ -87,9 +87,6 @@ func TestNonListQueryValuesAreValidated(t *testing.T) {
 	}{
 		{"force=false&force=true", "force", "duplicate", h.GenerateStoryTTS},
 		{"force=", "force", "invalid_format", h.GenerateStoryTTS},
-		{"", "voice_id", "required", h.GetStoryAudio},
-		{"voice_id=0", "voice_id", "invalid_format", h.GetStoryAudio},
-		{"voice_id=1&voice_id=2", "voice_id", "duplicate", h.GetStoryAudio},
 		{"key=expected&max_age=0&max_age=3600", "max_age", "duplicate", automation.GetPublicBulletin},
 		{"key=other&key=expected&max_age=0", "key", "duplicate", automation.GetPublicBulletin},
 	} {
@@ -104,16 +101,16 @@ func TestNonListQueryValuesAreValidated(t *testing.T) {
 	}
 }
 
-// Audio downloads ignore unknown query keys, so a cache-busting key reaches the lookup.
-func TestGetStoryAudioIgnoresQueryKeys(t *testing.T) {
+// Audio downloads ignore query keys, so a cache-busting key reaches the lookup.
+func TestServeAudioIgnoresQueryKeys(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/stories/1/audio?voice_id=2&v=1", nil)
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/stories/1/audio/2?v=1", nil)
 	c.Params = gin.Params{{Key: "id", Value: "1"}}
 
-	(&Handlers{audioRepo: audioPathRepository{err: repository.ErrNotFound}}).GetStoryAudio(c)
+	(&Handlers{audioRepo: audioPathRepository{err: repository.ErrNotFound}}).ServeAudio(c, AudioConfig{TableName: "stories"})
 
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404 from the lookup; body=%s", recorder.Code, recorder.Body.String())

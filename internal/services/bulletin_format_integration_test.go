@@ -29,6 +29,7 @@ type formatFixture struct {
 	cfg                       *config.Config
 	ffmpeg                    string
 	stationID, stationVoiceID int64
+	voiceID                   int64
 	stations                  *repository.StationRepository
 	service                   *BulletinService
 	alerts                    *capturingAlerter
@@ -72,8 +73,8 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 
 	stations := repository.NewStationRepository(db)
 	alerts := &capturingAlerter{}
-	return &formatFixture{db: db, cfg: cfg, ffmpeg: ffmpegPath, stationID: stationVoice.StationID, stationVoiceID: stationVoice.ID, stations: stations,
-		alerts: alerts, service: NewBulletinService(BulletinServiceDeps{
+	return &formatFixture{db: db, cfg: cfg, ffmpeg: ffmpegPath, stationID: stationVoice.StationID, stationVoiceID: stationVoice.ID,
+		voiceID: stationVoice.VoiceID, stations: stations, alerts: alerts, service: NewBulletinService(BulletinServiceDeps{
 			TxManager: repository.NewTxManager(db), BulletinRepo: repository.NewBulletinRepository(db), StationRepo: stations,
 			StoryRepo: repository.NewStoryRepository(db), AssetRepo: repository.NewAssetRepository(db), AudioSvc: audio.NewService(cfg),
 			Config: cfg, Alerts: alerts,
@@ -160,8 +161,7 @@ func TestBulletinService_FormatAndShortage(t *testing.T) {
 func TestBulletinService_MissingFileIsAShortage(t *testing.T) {
 	f := newFormatFixture(t, 3)
 	f.setStoryBlocks(t, 2)
-	if err := f.db.Exec("UPDATE stories s JOIN story_recordings r ON r.story_id = s.id JOIN station_voices sv ON sv.voice_id = r.voice_id "+
-		"SET s.is_breaking = TRUE WHERE r.audio_file = 'stored_0.wav' AND sv.id = ?", f.stationVoiceID).Error; err != nil {
+	if err := f.db.Model(&models.Story{}).Where("title = ?", t.Name()+" 0").Update("is_breaking", true).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(f.cfg.Audio.ProcessedPath, "stored_0.wav")); err != nil {
@@ -204,8 +204,7 @@ func TestBulletinService_AlertsBreakingStoryLeftOut(t *testing.T) {
 	if err := os.Link(filepath.Join(audioDir, "stored_0.wav"), filepath.Join(audioDir, "breaking.wav")); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Exec("INSERT INTO story_recordings (story_id, voice_id, audio_file) SELECT ?, voice_id, 'breaking.wav' FROM station_voices WHERE id = ?",
-		story.ID, f.stationVoiceID).Error; err != nil {
+	if err := f.db.Create(&models.StoryRecording{StoryID: story.ID, VoiceID: f.voiceID, AudioFile: "breaking.wav"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	f.alerts.resolved = nil

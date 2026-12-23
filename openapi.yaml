@@ -98,8 +98,8 @@ info:
       fails as `unknown_field`, even with an empty value and including list
       options: `fields=name` fails as `fields` and `trashed=with` as
       `trashed`. The `/audio` downloads
-      ignore query keys, except the `voice_id` of a story recording, so a
-      cache-busting key such as `v=2` still returns the file.
+      ignore query keys, so a cache-busting key such as `v=2` still
+      returns the file.
     - Malformed URL encoding or an unescaped semicolon, such as
       `page=%ZZ` or `limit=5;page=2`, fails with 422 `invalid_format`
       and field `query` on every endpoint, before keys are checked.
@@ -1471,7 +1471,7 @@ paths:
                           - voice_id: 1
                             voice_name: "Sarah Johnson"
                             duration_seconds: 12.5
-                            audio_url: "/stories/101/audio?voice_id=1"
+                            audio_url: "/stories/101/audio/1"
                         status: "active"
                         start_date: "2024-01-20"
                         end_date: "2024-01-27"
@@ -1555,75 +1555,6 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/stories/{id}/audio:
-    get:
-      operationId: getStoriesIdAudio
-      summary: Download story audio file
-      description: |
-        Streams the processed WAV file of a voice's recording of the story.
-
-        Audio of a soft-deleted story stays downloadable with `stories:read`,
-        so a trash view can play each `audio_url` from
-        `GET /stories?trashed=only`, although `GET /stories/{id}` returns 404
-        until the story is restored.
-      tags:
-        - Stories
-      parameters:
-        - $ref: '#/components/parameters/id'
-        - $ref: '#/components/parameters/recordingVoiceId'
-        - $ref: '#/components/parameters/rangeHeader'
-        - $ref: '#/components/parameters/ifModifiedSinceHeader'
-      responses:
-        '200':
-          $ref: '#/components/responses/AudioOK'
-        '206':
-          $ref: '#/components/responses/AudioPartialContent'
-        '304':
-          $ref: '#/components/responses/AudioNotModified'
-        '412':
-          $ref: '#/components/responses/AudioPreconditionFailed'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '416':
-          $ref: '#/components/responses/RangeNotSatisfiable'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-    delete:
-      operationId: deleteStoriesIdAudio
-      summary: Delete a voice's recording of a story
-      description: |
-        Removes the recording and its file. Recordings by other voices stay.
-        New text does not remove recordings, so delete the ones that no longer
-        match it, or record them again.
-      tags:
-        - Stories
-      parameters:
-        - $ref: '#/components/parameters/id'
-        - $ref: '#/components/parameters/recordingVoiceId'
-      responses:
-        '204':
-          description: Recording deleted
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '410':
-          $ref: '#/components/responses/StoryDeleted'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '504':
-          $ref: '#/components/responses/GatewayTimeout'
     post:
       operationId: postStoriesIdAudio
       summary: Upload story audio file
@@ -1693,6 +1624,77 @@ paths:
           $ref: '#/components/responses/StoryDeleted'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+
+  /api/v1/stories/{id}/audio/{voice_id}:
+    get:
+      operationId: getStoriesIdAudioVoiceId
+      summary: Download story audio file
+      description: |
+        Streams the processed WAV file of a voice's recording of the story.
+
+        Audio of a soft-deleted story stays downloadable with `stories:read`,
+        so a trash view can play each `audio_url` from
+        `GET /stories?trashed=only`, although `GET /stories/{id}` returns 404
+        until the story is restored.
+      tags:
+        - Stories
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/recordingVoiceId'
+        - $ref: '#/components/parameters/rangeHeader'
+        - $ref: '#/components/parameters/ifModifiedSinceHeader'
+      responses:
+        '200':
+          $ref: '#/components/responses/AudioOK'
+        '206':
+          $ref: '#/components/responses/AudioPartialContent'
+        '304':
+          $ref: '#/components/responses/AudioNotModified'
+        '412':
+          $ref: '#/components/responses/AudioPreconditionFailed'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      operationId: deleteStoriesIdAudioVoiceId
+      summary: Delete a voice's recording of a story
+      description: |
+        Removes the recording and its file. Recordings by other voices stay.
+        New text does not remove recordings, so delete the ones that no longer
+        match it, or record them again.
+      tags:
+        - Stories
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/recordingVoiceId'
+      responses:
+        '204':
+          description: Recording deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/StoryDeleted'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '401':
@@ -3666,7 +3668,7 @@ components:
         return 422 (`not_found`). Both errors identify `voice_id` in `errors[].field`.
     recordingVoiceId:
       name: voice_id
-      in: query
+      in: path
       required: true
       schema:
         type: integer

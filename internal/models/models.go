@@ -71,7 +71,7 @@ func (r *StoryRecording) AfterFind(_ *gorm.DB) error {
 	if r.Voice != nil {
 		r.VoiceName = r.Voice.Name
 	}
-	r.AudioURL = fmt.Sprintf("/stories/%d/audio?voice_id=%d", r.StoryID, r.VoiceID)
+	r.AudioURL = fmt.Sprintf("/stories/%d/audio/%d", r.StoryID, r.VoiceID)
 	return nil
 }
 

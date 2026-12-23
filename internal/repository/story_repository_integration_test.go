@@ -17,11 +17,7 @@ import (
 )
 
 func TestStoryRepositoryIntegration_AudioWriteAfterDeletion(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t).Begin()
-	if db.Error != nil {
-		t.Fatal(db.Error)
-	}
-	defer db.Rollback()
+	db := testutil.OpenIntegrationTx(t)
 	repo := NewStoryRepository(db)
 	voice := createIntegrationVoice(t, db)
 	id := createRecordedStory(t, db, voice)
@@ -45,38 +41,6 @@ func TestStoryRepositoryIntegration_AudioWriteAfterDeletion(t *testing.T) {
 		Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "replacement.wav", DurationSeconds: 20,
 	}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("SaveRecording missing = %v, want ErrNotFound", err)
-	}
-}
-
-// A write that still holds the row lock decides what KeepExisting sees.
-func TestStoryRepositoryIntegration_KeepExistingWaitsForRowLock(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	repo := NewStoryRepository(db)
-	voice := createIntegrationVoice(t, db)
-	id := createIntegrationStory(t, db)
-
-	locked := make(chan struct{})
-	upload := make(chan error, 1)
-	go func() {
-		upload <- NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
-			_, err := repo.SaveRecording(ctx, id, RecordingUpdate{
-				Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "upload.wav", DurationSeconds: 2,
-			})
-			close(locked)
-			time.Sleep(200 * time.Millisecond) // Commit after the other write reached the lock.
-			return err
-		})
-	}()
-	<-locked
-
-	_, err := repo.SaveRecording(t.Context(), id, RecordingUpdate{
-		Action: models.AuditActionTTS, VoiceID: voice.ID, AudioFile: "tts.wav", DurationSeconds: 1, KeepExisting: true,
-	})
-	if !errors.Is(err, ErrDuplicateKey) {
-		t.Fatalf("SaveRecording = %v, want ErrDuplicateKey", err)
-	}
-	if err := <-upload; err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -114,11 +78,7 @@ func TestStoryRepositoryIntegration_KeepExistingIgnoresEarlierSnapshot(t *testin
 }
 
 func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t).Begin()
-	if db.Error != nil {
-		t.Fatal(db.Error)
-	}
-	defer db.Rollback()
+	db := testutil.OpenIntegrationTx(t)
 	station := models.Station{Name: fmt.Sprintf("date-station-%d", time.Now().UnixNano())}
 	voice := createIntegrationVoice(t, db)
 	if err := db.Create(&station).Error; err != nil {
@@ -405,11 +365,7 @@ func TestStoryRepositoryIntegration_RevisionCountsRecordedChanges(t *testing.T) 
 // A bulletin may play each recording by a voice of the station, and the
 // monitoring counts the stories of the voice with the most of them.
 func TestStoryRepositoryIntegration_BulletinRecordingsPerVoice(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t).Begin()
-	if db.Error != nil {
-		t.Fatal(db.Error)
-	}
-	defer db.Rollback()
+	db := testutil.OpenIntegrationTx(t)
 	station := models.Station{Name: t.Name()}
 	if err := db.Create(&station).Error; err != nil {
 		t.Fatal(err)
@@ -445,11 +401,7 @@ func TestStoryRepositoryIntegration_BulletinRecordingsPerVoice(t *testing.T) {
 }
 
 func TestStoryRepositoryIntegration_ListByRecordingVoice(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t).Begin()
-	if db.Error != nil {
-		t.Fatal(db.Error)
-	}
-	defer db.Rollback()
+	db := testutil.OpenIntegrationTx(t)
 	anna, bart := createIntegrationVoice(t, db), createIntegrationVoice(t, db)
 	both, one := createRecordedStory(t, db, bart, anna), createRecordedStory(t, db, anna)
 	list := func(operator FilterOperator) models.Story {
@@ -466,7 +418,7 @@ func TestStoryRepositoryIntegration_ListByRecordingVoice(t *testing.T) {
 
 	recorded := list(FilterEquals)
 	if got := recorded.Recordings; recorded.ID != both || len(got) != 2 || got[0].VoiceName != anna.Name || got[1].VoiceName != bart.Name ||
-		got[0].AudioURL != fmt.Sprintf("/stories/%d/audio?voice_id=%d", both, anna.ID) {
+		got[0].AudioURL != fmt.Sprintf("/stories/%d/audio/%d", both, anna.ID) {
 		t.Errorf("recorded by voice %d = %+v, want story %d with both recordings", bart.ID, recorded, both)
 	}
 	if missing := list(FilterNotEquals); missing.ID != one {

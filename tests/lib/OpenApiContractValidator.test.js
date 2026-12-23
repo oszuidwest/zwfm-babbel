@@ -446,7 +446,7 @@ describe('openapi.yaml contract invariants', () => {
       ['put', '/api/v1/stories/{id}'],
       ['patch', '/api/v1/stories/{id}'],
       ['post', '/api/v1/stories/{id}/audio'],
-      ['delete', '/api/v1/stories/{id}/audio'],
+      ['delete', '/api/v1/stories/{id}/audio/{voice_id}'],
       ['post', '/api/v1/stories/{id}/tts']
     ]) {
       const validate = (data) => validator.validateResponse({
@@ -494,7 +494,7 @@ describe('openapi.yaml contract invariants', () => {
 
   const AUDIO_DOWNLOAD_PATHS = [
     '/public/stations/{id}/bulletin.wav',
-    '/api/v1/stories/{id}/audio',
+    '/api/v1/stories/{id}/audio/{voice_id}',
     '/api/v1/bulletins/{id}/audio',
     '/api/v1/stations/{id}/assets/{slot}/audio',
     '/api/v1/station-voices/{id}/assets/{slot}/audio'
