@@ -141,7 +141,11 @@ func (s *BulletinService) build(
 	}
 	defer cleanup()
 
-	stories, err := s.selectStories(ctx, stationID, blocks, dir)
+	recordings, err := s.storyRepo.GetRecordingsForBulletin(ctx, stationID, time.Now())
+	if err != nil {
+		return 0, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
+	}
+	stories, err := s.selectStories(recordings, stationID, blocks, dir)
 	if err != nil {
 		return 0, err
 	}
@@ -170,13 +174,17 @@ func (s *BulletinService) build(
 		fileSize = fi.Size()
 	}
 
-	return s.saveBulletinToDatabase(ctx, saveBulletinParams{
+	id, err := s.saveBulletinToDatabase(ctx, saveBulletinParams{
 		StationID:    stationID,
 		BulletinPath: bulletinPath,
 		Duration:     totalDuration,
 		FileSize:     fileSize,
 		Stories:      stories,
 	}, finalize)
+	if err == nil {
+		s.reportUnreadBreaking(ctx, stationID, unreadBreaking(recordings, stories[0].StationVoiceID))
+	}
+	return id, err
 }
 
 // resolvePlan builds the plan of the station's format from the pinned
@@ -362,10 +370,17 @@ func shortageAlertKey(stationID int64) string {
 	return fmt.Sprintf("bulletin_shortage:%d", stationID)
 }
 
+// breakingAlertKey is the alert of a station whose bulletin leaves out a
+// breaking story that its reader did not record. A stored bulletin without
+// such a story resolves it.
+func breakingAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin_breaking:%d", stationID)
+}
+
 // ForgetStation resolves the alerts of a deleted station, which no later
 // bulletin can resolve.
 func (s *BulletinService) ForgetStation(ctx context.Context, stationID int64) {
-	for _, key := range []string{bulletinAlertKey(stationID), formatAlertKey(stationID), shortageAlertKey(stationID)} {
+	for _, key := range []string{bulletinAlertKey(stationID), formatAlertKey(stationID), shortageAlertKey(stationID), breakingAlertKey(stationID)} {
 		s.alerts.Resolve(ctx, key, fmt.Sprintf("Station %d deleted", stationID), "")
 	}
 }
@@ -443,13 +458,8 @@ func (s *BulletinService) GetLatest(
 }
 
 func (s *BulletinService) selectStories(
-	ctx context.Context, stationID int64, limit int, dir string,
+	recordings []repository.BulletinStoryData, stationID int64, limit int, dir string,
 ) ([]repository.BulletinStoryData, error) {
-	recordings, err := s.storyRepo.GetRecordingsForBulletin(ctx, stationID, time.Now())
-	if err != nil {
-		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
-	}
-
 	stories, err := s.filterStoriesWithMissingAudio(pickReader(recordings, limit), stationID, dir)
 	if err != nil {
 		return nil, err
@@ -477,6 +487,40 @@ func (s *BulletinService) selectStories(
 	}
 
 	return stories, nil
+}
+
+// reportUnreadBreaking raises the station's breaking alert for the stories
+// that the reader of the bulletin did not record, or resolves it.
+func (s *BulletinService) reportUnreadBreaking(ctx context.Context, stationID int64, titles []string) {
+	if len(titles) == 0 {
+		s.alerts.Resolve(ctx, breakingAlertKey(stationID), fmt.Sprintf("No breaking story left out due to reader choice for station %d", stationID), "")
+		return
+	}
+	s.alerts.Alert(ctx, notify.Event{
+		Key:     breakingAlertKey(stationID),
+		Summary: fmt.Sprintf("Breaking story left out for station %d", stationID),
+		Details: fmt.Sprintf("The newsreader of the latest bulletin did not record these breaking stories, but another newsreader of the station did: %q. "+
+			"Have every newsreader record them, so that it does not matter who reads.", titles),
+	})
+}
+
+// unreadBreaking returns the titles of the breaking stories in recordings
+// that the reader did not record.
+func unreadBreaking(recordings []repository.BulletinStoryData, readerID int64) []string {
+	skip := map[int64]bool{}
+	for _, recording := range recordings {
+		if recording.StationVoiceID == readerID {
+			skip[recording.ID] = true
+		}
+	}
+	var titles []string
+	for _, recording := range recordings {
+		if recording.IsBreaking && !skip[recording.ID] {
+			skip[recording.ID] = true
+			titles = append(titles, recording.Title)
+		}
+	}
+	return titles
 }
 
 // pickReader returns up to limit stories in the voice that reads the
