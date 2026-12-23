@@ -41,7 +41,7 @@ Refer to [QUICKSTART.md](QUICKSTART.md) for the installation instructions.
 
 ## Story Selection
 
-Babbel selects stories with breaking-news priority and fair rotation, from the recordings of the newsreader of the bulletin. Breaking news has priority. Babbel fills the other slots with the rotation. The rotation divides the airtime across the stories that the newsreader recorded.
+Babbel selects stories with breaking-news priority and fair rotation, from the recordings of the newsreader of the bulletin. Babbel fills the slots that breaking news leaves open with the rotation. The rotation divides the airtime across the stories that the newsreader recorded.
 
 ### How it works
 
@@ -59,7 +59,7 @@ One newsreader reads the full bulletin. Each voice can have its own recording of
 3. The voice with the most stories in its selection that did not air today.
 4. If voices are equal, Babbel makes a random selection.
 
-If no voice can fill all blocks, Babbel does not make a bulletin. It does not mix voices. A breaking story is only in the bulletins of the voices that recorded it.
+If no voice can fill all blocks, Babbel does not make a bulletin. A breaking story is only in the bulletins of the voices that recorded it.
 
 After the selection, Babbel puts the stories in a random sequence. This gives a natural radio flow. The breaking-news priority controls which stories are in the bulletin. It does not control their position in the audio.
 
@@ -241,10 +241,10 @@ Babbel 1.1 recorded no migrations. Update a database of Babbel 1.1 with Babbel 1
 Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with formats and assets.
 
 - Voice names are unique in the database. Migration 4 adds the key and fails when two voices share a name. Stop Babbel 1.x, rename voices until `SELECT name, COUNT(*) FROM voices GROUP BY name HAVING COUNT(*) > 1` returns nothing, then start 2.0.
-- Each voice has its own recording of a story. The upgrade turns the audio of every story into a recording by the story's voice. Audio of a story without a voice is not in any bulletin and is not moved: assign a voice first to keep it. A bulletin has one newsreader, so one voice must have a recording for every `story` block; Babbel 1.x mixed voices.
-- In story responses, `recordings` replaces `audio_file`, `audio_url` and `duration_seconds`. The list filters and sort keys `audio_url` and `duration_seconds` are gone; filter with `has_audio` or `recorded_by`. `GET /api/v1/stories/{id}/audio` needs the `voice_id` of the recording, which each `audio_url` in `recordings` has. The `voice_id` of a story is now the voice of new audio that names none: a change keeps the recordings, and an upload or TTS request for another voice adds a recording and does not change `voice_id`.
+- Each voice has its own recording of a story. The upgrade turns the audio of every story into a recording by the story's voice. Audio of a story without a voice is not in any bulletin and is not moved: assign a voice first to keep it.
+- In story responses, `recordings` replaces `audio_file`, `audio_url` and `duration_seconds`. The list filters and sort keys `audio_url` and `duration_seconds` are gone; filter with `has_audio` or `recorded_by`. A recording is at `/api/v1/stories/{id}/audio/{voice_id}`, the `audio_url` in `recordings`; `GET /api/v1/stories/{id}/audio` is gone. The `voice_id` of a story is now the voice of new audio that names none: a change keeps the recordings, and an upload or TTS request for another voice adds a recording and does not change `voice_id`.
 - Formats are required. The upgrade creates none, so a station makes no bulletins until staff set its format. Until then, generation fails with `bulletin.no_format` and automation returns 409 when it has to generate. At startup the worker resumes queued and interrupted bulletin jobs, so resubmit any that fail with `bulletin.no_format` once the station has a format.
-- The number of `story` blocks replaces `max_stories_per_block`, which is gone from the station API. A format with five story blocks needs five playable stories for every bulletin.
+- The number of `story` blocks replaces `max_stories_per_block`, which is gone from the station API. A format with five story blocks needs five playable stories that one voice recorded; Babbel 1.x mixed voices.
 - `pause_seconds` is gone from the station API too, and the upgrade drops it: note each station's pause first if you want to keep its spacing. A format places every pause, with a `gap` block or a positive `offset`; spoken blocks without one play back to back.
 - The upgrade imports the jingle, intro and outro of every station-voice as its assets `jingle`, `intro` and `outro`, with the mix point, loop and fade-out of the jingle, so nothing has to be uploaded again. Copy the old behaviour with a format that uses them: the intro and outro as `voice` blocks, the jingle as the bed and the station's old pause as the offset of every spoken block after the first. When an optional intro is missing, the first story still waits its offset.
 - `DELETE /api/v1/stations/{id}` refuses a station that still has assets with 409 `station.has_dependencies`, as it already did for station-voices and bulletins. A station with bulletins cannot be deleted at all; otherwise remove its assets with `DELETE /api/v1/stations/{id}/assets/{slot}` and its station-voices first.
@@ -449,9 +449,9 @@ PUT    /api/v1/stations/{id}         # Update station
 # Story Management
 GET    /api/v1/stories               # List stories (with filters)
 POST   /api/v1/stories               # Create story
-GET    /api/v1/stories/{id}/audio    # Download a voice's recording (?voice_id=)
-POST   /api/v1/stories/{id}/audio    # Upload or replace a voice's recording
-DELETE /api/v1/stories/{id}/audio    # Delete a voice's recording
+POST   /api/v1/stories/{id}/audio    # Upload or replace a voice's recording (?voice_id=)
+GET    /api/v1/stories/{id}/audio/{voice_id}  # Download a voice's recording
+DELETE /api/v1/stories/{id}/audio/{voice_id}  # Delete a voice's recording
 POST   /api/v1/stories/{id}/tts     # Generate audio via ElevenLabs TTS
 
 # Settings

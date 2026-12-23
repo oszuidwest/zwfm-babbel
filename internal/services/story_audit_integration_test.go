@@ -24,22 +24,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// openAuditIntegrationTx returns a transaction that is rolled back after the
-// test, so services can write through nested savepoints without leaving data.
-func openAuditIntegrationTx(t *testing.T) *gorm.DB {
-	t.Helper()
-	tx := testutil.OpenIntegrationDB(t).Begin()
-	if tx.Error != nil {
-		t.Fatal(tx.Error)
-	}
-	t.Cleanup(func() {
-		if err := tx.Rollback().Error; err != nil {
-			t.Error(err)
-		}
-	})
-	return tx
-}
-
 // interleavingRepository runs the other request before the first locks the story row.
 type interleavingRepository struct {
 	storyRepository
@@ -489,7 +473,7 @@ func audioStateOf(t *testing.T, s *StoryService, db *gorm.DB, id int64) audioSta
 }
 
 func TestTTSSettingsUpdateAuditFailure(t *testing.T) {
-	tx := openAuditIntegrationTx(t)
+	tx := testutil.OpenIntegrationTx(t)
 	service := NewTTSSettingsService(repository.NewTTSSettingsRepository(tx), repository.NewTxManager(tx))
 	before, err := service.Get(t.Context())
 	if err != nil {

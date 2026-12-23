@@ -160,8 +160,7 @@ func TestBulletinService_FormatAndShortage(t *testing.T) {
 func TestBulletinService_MissingFileIsAShortage(t *testing.T) {
 	f := newFormatFixture(t, 3)
 	f.setStoryBlocks(t, 2)
-	if err := f.db.Exec("UPDATE stories s JOIN story_recordings r ON r.story_id = s.id JOIN station_voices sv ON sv.voice_id = r.voice_id "+
-		"SET s.is_breaking = TRUE WHERE r.audio_file = 'stored_0.wav' AND sv.id = ?", f.stationVoiceID).Error; err != nil {
+	if err := f.db.Model(&models.Story{}).Where("title = ?", t.Name()+" 0").Update("is_breaking", true).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(f.cfg.Audio.ProcessedPath, "stored_0.wav")); err != nil {

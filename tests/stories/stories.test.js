@@ -269,7 +269,7 @@ describe('Stories', () => {
         voice_id: voice.id
       });
       const path = `/stories/${story.id}`;
-      const audio = `${path}/audio?voice_id=${voice.id}`;
+      const audio = `${path}/audio/${voice.id}`;
       const download = async (url) => {
         const response = await global.api.apiCall('GET', url, null, { responseType: 'arraybuffer' });
         expect(response.status).toBe(200);
@@ -601,7 +601,7 @@ describe('Stories', () => {
         const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, testAudio, 'audio');
         expect(uploadResponse.status).toBe(201);
 
-        expect(await global.api.downloadFile(`/stories/${result.id}/audio?voice_id=${result.voiceId}&v=1`, outputAudio)).toBe(200);
+        expect(await global.api.downloadFile(`/stories/${result.id}/audio/${result.voiceId}?v=1`, outputAudio)).toBe(200);
       } finally {
         global.helpers.cleanupTempFile(outputAudio);
       }
@@ -615,12 +615,12 @@ describe('Stories', () => {
       try {
         runFFmpeg(['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono:d=1', '-y', inputAudio]);
         const result = await createStoryWithDeps('SilentAudio', 'Reject silence', 'SilentVoice');
-        const endpoint = `/stories/${result.id}/audio?voice_id=${result.voiceId}`;
+        const endpoint = `/stories/${result.id}/audio`;
 
         const validUpload = await global.api.uploadFile(endpoint, {}, testAudio, 'audio');
         expect(validUpload.status).toBe(201);
         const before = await global.api.apiCall('GET', `/stories/${result.id}`);
-        expect(await global.api.downloadFile(endpoint, beforeAudio)).toBe(200);
+        expect(await global.api.downloadFile(`${endpoint}/${result.voiceId}`, beforeAudio)).toBe(200);
 
         const replacement = await global.api.uploadFile(endpoint, {}, inputAudio, 'audio');
         expect(replacement.status).toBe(422);
@@ -628,7 +628,7 @@ describe('Stories', () => {
         const after = await global.api.apiCall('GET', `/stories/${result.id}`);
         expect(after.data.recordings).toEqual(before.data.recordings);
         expect(after.data.updated_at).toBe(before.data.updated_at);
-        expect(await global.api.downloadFile(endpoint, afterAudio)).toBe(200);
+        expect(await global.api.downloadFile(`${endpoint}/${result.voiceId}`, afterAudio)).toBe(200);
         expect(fs.readFileSync(afterAudio)).toEqual(fs.readFileSync(beforeAudio));
       } finally {
         for (const file of [inputAudio, beforeAudio, afterAudio]) {
@@ -640,7 +640,7 @@ describe('Stories', () => {
     test('when two voices record a story, then each keeps, serves and loses its own recording', async () => {
       const first = await global.helpers.createVoice(global.resources, 'FirstReader');
       const second = await global.helpers.createVoice(global.resources, 'SecondReader');
-      const story = await global.helpers.createStory(global.resources, {
+      const story = await global.helpers.createStoryWithAudio(global.resources, {
         title: global.helpers.uniqueName('TwoReaders'), voice_id: first.id
       });
       const audio = `/stories/${story.id}/audio`;
@@ -650,8 +650,7 @@ describe('Stories', () => {
         return data.recordings.map((recording) => recording.voice_id);
       };
 
-      expect((await global.api.uploadFile(audio, {}, testAudio, 'audio')).status).toBe(201);
-      expect((await global.api.apiCall('GET', `${audio}?voice_id=${second.id}`)).status).toBe(404);
+      expect((await global.api.apiCall('GET', `${audio}/${second.id}`)).status).toBe(404);
       const toRecord = `/stories?filter[id]=${story.id}&filter[recorded_by][ne]=${second.id}`;
       expect((await global.api.apiCall('GET', toRecord)).data.total).toBe(1);
 
@@ -659,12 +658,10 @@ describe('Stories', () => {
       expect((await global.api.apiCall('GET', toRecord)).data.total).toBe(0);
       expect(await recordedBy()).toEqual([first.id, second.id]);
 
-      expect((await global.api.apiCall('DELETE', audio)).status).toBe(422);
-      expect((await global.api.apiCall('DELETE', `${audio}?voice_id=${first.id}`)).status).toBe(204);
-      expect((await global.api.apiCall('DELETE', `${audio}?voice_id=${first.id}`)).status).toBe(404);
+      expect((await global.api.apiCall('DELETE', `${audio}/${first.id}`)).status).toBe(204);
+      expect((await global.api.apiCall('DELETE', `${audio}/${first.id}`)).status).toBe(404);
       expect(await recordedBy()).toEqual([second.id]);
-      expect((await global.api.apiCall('GET', `${audio}?voice_id=${first.id}`)).status).toBe(404);
-      expect((await global.api.apiCall('GET', audio)).status).toBe(422);
+      expect((await global.api.apiCall('GET', `${audio}/${first.id}`)).status).toBe(404);
     });
 
     test('when uploading quiet story audio, then normalizes loudness to -16 LUFS', async () => {
@@ -683,7 +680,7 @@ describe('Stories', () => {
         const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, inputAudio, 'audio');
         expect(uploadResponse.status).toBe(201);
 
-        const downloadStatus = await global.api.downloadFile(`/stories/${result.id}/audio?voice_id=${result.voiceId}`, outputAudio);
+        const downloadStatus = await global.api.downloadFile(`/stories/${result.id}/audio/${result.voiceId}`, outputAudio);
         expect(downloadStatus).toBe(200);
 
         const { integratedLUFS, truePeakDBTP } = measureLoudness(outputAudio);

@@ -566,11 +566,7 @@ func TestAuditEntityScopeCannotBeBroadenedByFilters(t *testing.T) {
 }
 
 func TestLargeAuditBatchStaysUnderPlaceholderLimit(t *testing.T) {
-	tx := testutil.OpenIntegrationDB(t).Begin()
-	if tx.Error != nil {
-		t.Fatal(tx.Error)
-	}
-	t.Cleanup(func() { tx.Rollback() })
+	tx := testutil.OpenIntegrationTx(t)
 	// One INSERT of this many rows would exceed MySQL's 65,535 placeholders.
 	changes := datatypes.JSON(`{"status":{"old":"active","new":"expired"}}`)
 	events := make([]models.AuditEvent, 20000)
