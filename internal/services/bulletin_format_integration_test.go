@@ -171,6 +171,52 @@ func TestBulletinService_MissingFileIsAShortage(t *testing.T) {
 	assertShortage(t, err, apperrors.CodeBulletinInsufficientStories, "1 playable stories for 2 story blocks")
 }
 
+// A breaking story that only another voice recorded raises the breaking alert
+// until the reader records it.
+func TestBulletinService_AlertsBreakingStoryLeftOut(t *testing.T) {
+	f := newFormatFixture(t, 2)
+	f.setStoryBlocks(t, 2)
+	key := fmt.Sprintf("bulletin_breaking:%d", f.stationID)
+	other := createNamedVoice(t, f.db, t.Name()+"/other")
+	if err := f.db.Create(&models.StationVoice{StationID: f.stationID, VoiceID: other.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	story := models.Story{Title: t.Name(), Text: "Test", IsBreaking: true, Status: models.StoryStatusActive, Weekdays: models.WeekdaysAll,
+		Recordings: []models.StoryRecording{{VoiceID: other.ID, AudioFile: "stored_0.wav"}},
+		StartDate:  models.Date(time.Now().AddDate(0, 0, -1)), EndDate: models.Date(time.Now().AddDate(0, 0, 1))}
+	if err := f.db.Create(&story).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Unscoped().Delete(&story).Error; err != nil {
+			t.Errorf("delete story: %v", err)
+		}
+	})
+
+	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.alertKeys(), []string{key}) || !strings.Contains(f.alerts.events[0].Details, fmt.Sprintf("[%d]", story.ID)) {
+		t.Fatalf("alerts = %+v, want %s for story %d", f.alerts.events, key, story.ID)
+	}
+
+	audioDir := f.cfg.Audio.ProcessedPath
+	if err := os.Link(filepath.Join(audioDir, "stored_0.wav"), filepath.Join(audioDir, "breaking.wav")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec("INSERT INTO story_recordings (story_id, voice_id, audio_file) SELECT ?, voice_id, 'breaking.wav' FROM station_voices WHERE id = ?",
+		story.ID, f.stationVoiceID).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.alerts.resolved = nil
+	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.alerts.events) != 1 || !slices.Contains(f.alerts.resolved, key) {
+		t.Fatalf("alerts = %+v, resolved = %v; want %s resolved", f.alerts.events, f.alerts.resolved, key)
+	}
+}
+
 func TestBulletinService_ZeroPlayableStories(t *testing.T) {
 	f := newFormatFixture(t, 0)
 	f.setStoryBlocks(t, 3)

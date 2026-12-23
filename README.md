@@ -59,7 +59,7 @@ One newsreader reads the full bulletin. Each voice can have its own recording of
 3. The voice with the most stories in its selection that did not air today.
 4. If voices are equal, Babbel makes a random selection.
 
-If no voice can fill all blocks, Babbel does not make a bulletin. It does not mix voices. A breaking story is only in the bulletins of the voices that recorded it.
+If no voice can fill all blocks, Babbel does not make a bulletin. It does not mix voices. A breaking story is only in the bulletins of the voices that recorded it. An alert tells when this leaves a breaking story out of a bulletin.
 
 After the selection, Babbel puts the stories in a random sequence. This gives a natural radio flow. The breaking-news priority controls which stories are in the bulletin. It does not control their position in the audio.
 
@@ -346,6 +346,7 @@ Babbel sends alerts for these conditions only. Zabbix, `/health` and the alert l
 | `bulletin:station:<id>` | A bulletin for the station cannot be made: a database or audio step fails or times out, a required asset is missing (`bulletin.missing_asset`) or the format does not fit its audio (`bulletin.invalid_timing`). Or the radio automation endpoint cannot find or read the bulletin file it serves. | Immediate | The next bulletin that is stored or served to the radio automation. |
 | `bulletin_format:<id>` | The station has no format, so generation fails with `bulletin.no_format`. | Immediate | The next bulletin that is stored. |
 | `bulletin_shortage:<id>` | No voice of the station can fill all story blocks, for example "2 playable stories for 3 story blocks", or the audio file of a selected story is missing. | Immediate | The next selection that fills every story block. |
+| `bulletin_breaking:<id>` | A bulletin leaves out a breaking story, because its newsreader did not record it and another newsreader of the station did. The bulletin is made. | Immediate | The next bulletin that is stored and leaves out no such story. |
 | `tts` | ElevenLabs fails, rate limits or cannot be reached. | Thresholded | The next TTS generation that succeeds. |
 | `tts:credentials` | ElevenLabs rejects the credentials. | Immediate | The next TTS generation that succeeds. |
 | `mail` | An alert e-mail cannot be sent. | No e-mail; only Zabbix, `/health` and the alert log show it. | The next alert e-mail that is sent. |
