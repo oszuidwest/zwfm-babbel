@@ -196,8 +196,8 @@ func TestBulletinService_AlertsBreakingStoryLeftOut(t *testing.T) {
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.alertKeys(), []string{key}) || !strings.Contains(f.alerts.events[0].Details, fmt.Sprintf("[%d]", story.ID)) {
-		t.Fatalf("alerts = %+v, want %s for story %d", f.alerts.events, key, story.ID)
+	if !slices.Equal(f.alertKeys(), []string{key}) || !strings.Contains(f.alerts.events[0].Details, fmt.Sprintf("[%q]", story.Title)) {
+		t.Fatalf("alerts = %+v, want %s for story %q", f.alerts.events, key, story.Title)
 	}
 
 	audioDir := f.cfg.Audio.ProcessedPath

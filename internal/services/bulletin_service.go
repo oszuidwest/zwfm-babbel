@@ -491,31 +491,36 @@ func (s *BulletinService) selectStories(
 
 // reportUnreadBreaking raises the station's breaking alert for the stories
 // that the reader of the bulletin did not record, or resolves it.
-func (s *BulletinService) reportUnreadBreaking(ctx context.Context, stationID int64, storyIDs []int64) {
-	if len(storyIDs) == 0 {
-		s.alerts.Resolve(ctx, breakingAlertKey(stationID), fmt.Sprintf("No breaking story left out due to reader choice for station %d", stationID),
-			"The newsreader of the latest bulletin recorded every breaking story that the station has a recording of.")
+func (s *BulletinService) reportUnreadBreaking(ctx context.Context, stationID int64, titles []string) {
+	if len(titles) == 0 {
+		s.alerts.Resolve(ctx, breakingAlertKey(stationID), fmt.Sprintf("No breaking story left out due to reader choice for station %d", stationID), "")
 		return
 	}
 	s.alerts.Alert(ctx, notify.Event{
 		Key:     breakingAlertKey(stationID),
 		Summary: fmt.Sprintf("Breaking story left out for station %d", stationID),
-		Details: fmt.Sprintf("The newsreader of the latest bulletin did not record these breaking stories, but another newsreader of the station did: %v. "+
-			"Have every newsreader record them, so that it does not matter who reads.", storyIDs),
+		Details: fmt.Sprintf("The newsreader of the latest bulletin did not record these breaking stories, but another newsreader of the station did: %q. "+
+			"Have every newsreader record them, so that it does not matter who reads.", titles),
 	})
 }
 
-// unreadBreaking returns the breaking stories in recordings that the reader
-// did not record.
-func unreadBreaking(recordings []repository.BulletinStoryData, readerID int64) []int64 {
-	read := map[int64]bool{}
+// unreadBreaking returns the titles of the breaking stories in recordings
+// that the reader did not record.
+func unreadBreaking(recordings []repository.BulletinStoryData, readerID int64) []string {
+	skip := map[int64]bool{}
 	for _, recording := range recordings {
-		if recording.IsBreaking {
-			read[recording.ID] = read[recording.ID] || recording.StationVoiceID == readerID
+		if recording.StationVoiceID == readerID {
+			skip[recording.ID] = true
 		}
 	}
-	maps.DeleteFunc(read, func(_ int64, ok bool) bool { return ok })
-	return slices.Sorted(maps.Keys(read))
+	var titles []string
+	for _, recording := range recordings {
+		if recording.IsBreaking && !skip[recording.ID] {
+			skip[recording.ID] = true
+			titles = append(titles, recording.Title)
+		}
+	}
+	return titles
 }
 
 // pickReader returns up to limit stories in the voice that reads the
