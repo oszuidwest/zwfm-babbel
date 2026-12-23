@@ -32,9 +32,6 @@ var (
 	// recovery hint names their own table do not misreport it.
 	ErrAuditSchemaUnavailable = errors.New("audit_events table unavailable")
 
-	// ErrStoryHasAudio indicates the story already has audio.
-	ErrStoryHasAudio = errors.New("story already has audio")
-
 	// ErrStoryDateOrder indicates an update that would end a story before it starts.
 	ErrStoryDateOrder = errors.New("story end date before start date")
 

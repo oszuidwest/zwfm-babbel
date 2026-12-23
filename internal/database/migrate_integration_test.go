@@ -142,6 +142,36 @@ func TestMigrateCreatesTheSchemaInAnEmptyDatabase(t *testing.T) {
 	}
 }
 
+// Migration 4 moves the audio of every story, deleted ones too, to a
+// recording by the story's voice.
+func TestMigrateMovesStoryAudioToRecordings(t *testing.T) {
+	conn := openMigrationConn(t)
+	dropAllTables(t)
+	if _, err := migrate(t.Context(), conn, migrations[:3], nil, false, testLockWait); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, setupConn(t), `INSERT INTO voices (id, name) VALUES (1, 'Anna'), (2, 'Bram');
+		INSERT INTO stories (id, title, text, start_date, end_date, voice_id, audio_file, duration_seconds, deleted_at) VALUES
+			(1, 'Recorded', '', '2026-01-01', '2026-01-01', 1, 'story_1.wav', 12.5, NULL),
+			(2, 'Deleted', '', '2026-01-01', '2026-01-01', 2, 'story_2.wav', NULL, '2026-01-02'),
+			(3, 'Not recorded', '', '2026-01-01', '2026-01-01', 1, '', 0, NULL),
+			(4, 'NULL audio', '', '2026-01-01', '2026-01-01', 1, NULL, 0, NULL),
+			(5, 'No voice', '', '2026-01-01', '2026-01-01', NULL, 'story_5.wav', 3, NULL)`)
+
+	if _, err := migrate(t.Context(), conn, migrations[:4], nil, false, testLockWait); err != nil {
+		t.Fatal(err)
+	}
+	got, err := querySet[string](t.Context(), conn,
+		"SELECT CONCAT_WS(' ', story_id, voice_id, audio_file, COALESCE(duration_seconds, 'NULL')) FROM story_recordings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]bool{"1 1 story_1.wav 12.50": true, "2 2 story_2.wav NULL": true}; !maps.Equal(got, want) {
+		t.Fatalf("recordings = %v, want %v", got, want)
+	}
+	checkLegacyColumns(t, conn, false, "stories", "audio_file", "duration_seconds")
+}
+
 // A refusal records nothing and changes nothing.
 func TestMigrateRefuses(t *testing.T) {
 	tests := []struct {

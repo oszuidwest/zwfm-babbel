@@ -143,8 +143,7 @@ describe('TTS', () => {
 
       const afterResponse = await global.api.apiCall('GET', `/stories/${storyId}`);
       expect(afterResponse.status).toBe(200);
-      expect(afterResponse.data.audio_file).toBeTruthy();
-      expect(afterResponse.data.audio_url).toBeTruthy();
+      expect(afterResponse.data.recordings).toEqual([expect.objectContaining({ voice_id: voiceId })]);
     });
   });
 });

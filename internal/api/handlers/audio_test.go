@@ -25,7 +25,7 @@ type audioPathRepository struct {
 	err  error
 }
 
-func (r audioPathRepository) GetFilePath(context.Context, string, int64) (string, error) {
+func (r audioPathRepository) GetFilePath(context.Context, string, int64, int64) (string, error) {
 	return r.path, r.err
 }
 

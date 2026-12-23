@@ -51,14 +51,15 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 	})
 	for i := range stories {
 		story := models.Story{Title: fmt.Sprintf("%s %d", t.Name(), i), Text: "Test", VoiceID: &stationVoice.VoiceID,
-			AudioFile: fmt.Sprintf("stored_%d.wav", i), Status: models.StoryStatusActive, Weekdays: 127,
-			StartDate: models.Date(time.Now().AddDate(0, 0, -1)), EndDate: models.Date(time.Now().AddDate(0, 0, 1))}
+			Status: models.StoryStatusActive, Weekdays: 127,
+			Recordings: []models.StoryRecording{{VoiceID: stationVoice.VoiceID, AudioFile: fmt.Sprintf("stored_%d.wav", i)}},
+			StartDate:  models.Date(time.Now().AddDate(0, 0, -1)), EndDate: models.Date(time.Now().AddDate(0, 0, 1))}
 		if err := db.Create(&story).Error; err != nil {
 			t.Fatal(err)
 		}
 		//nolint:gosec // Test fixture audio from the ffmpeg on PATH.
 		out, err := exec.CommandContext(t.Context(), ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1000:duration=1",
-			"-ar", "48000", "-ac", "1", "-y", filepath.Join(cfg.Audio.ProcessedPath, story.AudioFile)).CombinedOutput()
+			"-ar", "48000", "-ac", "1", "-y", filepath.Join(cfg.Audio.ProcessedPath, story.Recordings[0].AudioFile)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("render story audio: %v: %s", err, out)
 		}
@@ -153,6 +154,20 @@ func TestBulletinService_FormatAndShortage(t *testing.T) {
 	if !slices.Contains(f.alerts.resolved, formatKey) || !slices.Contains(f.alerts.resolved, shortageKey) {
 		t.Fatalf("resolved = %v, want %s and %s", f.alerts.resolved, formatKey, shortageKey)
 	}
+}
+
+// A selected story whose file is missing gets no replacement.
+func TestBulletinService_MissingFileIsAShortage(t *testing.T) {
+	f := newFormatFixture(t, 3)
+	f.setStoryBlocks(t, 2)
+	if err := f.db.Model(&models.Story{}).Where("title = ?", t.Name()+" 0").Update("is_breaking", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.cfg.Audio.ProcessedPath, "stored_0.wav")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.service.Create(t.Context(), f.stationID)
+	assertShortage(t, err, apperrors.CodeBulletinInsufficientStories, "1 playable stories for 2 story blocks")
 }
 
 func TestBulletinService_ZeroPlayableStories(t *testing.T) {

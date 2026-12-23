@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,95 +17,30 @@ import (
 )
 
 func TestStoryRepositoryIntegration_AudioWriteAfterDeletion(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t).Begin()
-	if db.Error != nil {
-		t.Fatal(db.Error)
-	}
-	defer db.Rollback()
+	db := testutil.OpenIntegrationTx(t)
 	repo := NewStoryRepository(db)
-	date := time.Date(2026, 9, 26, 0, 0, 0, 0, time.Local)
-	story, err := repo.Create(t.Context(), &StoryCreateData{
-		Title: "Audio write", Text: "News", Status: "active", StartDate: date, EndDate: date, Weekdays: models.WeekdaysAll,
-	})
-	if err != nil {
+	voice := createIntegrationVoice(t, db)
+	id := createRecordedStory(t, db, voice)
+	if err := repo.SoftDelete(t.Context(), id, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
-		Action: models.AuditActionAudio, AudioFile: "original.wav", DurationSeconds: 12,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.SoftDelete(t.Context(), story.ID, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	_, err = repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
-		Action: models.AuditActionAudio, AudioFile: "replacement.wav", DurationSeconds: 20,
+	_, err := repo.SaveRecording(t.Context(), id, RecordingUpdate{
+		Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "replacement.wav", DurationSeconds: 20,
 	})
 	deleted, ok := errors.AsType[*StoryDeletedError](err)
-	if !ok || deleted.ID != story.ID || deleted.DeletedAt.IsZero() {
-		t.Fatalf("UpdateAudio after deletion = %v, want deletion timestamp", err)
+	if !ok || deleted.ID != id || deleted.DeletedAt.IsZero() {
+		t.Fatalf("SaveRecording after deletion = %v, want deletion timestamp", err)
 	}
-	var saved models.Story
-	if err := db.Unscoped().First(&saved, story.ID).Error; err != nil {
-		t.Fatal(err)
+	if _, err := repo.DeleteRecording(t.Context(), id, voice.ID, nil); !errors.As(err, &deleted) {
+		t.Fatalf("DeleteRecording after deletion = %v, want deletion timestamp", err)
 	}
-	if saved.AudioFile != "original.wav" || saved.DurationSeconds == nil || *saved.DurationSeconds != 12 {
-		t.Fatalf("deleted story audio changed: %+v", saved)
-	}
-	if path, err := NewAudioRepository(db).GetFilePath(t.Context(), "stories", story.ID); err != nil || path != "original.wav" {
+	if path, err := NewAudioRepository(db).GetFilePath(t.Context(), "stories", id, voice.ID); err != nil || path != recordingFile(id, voice) {
 		t.Fatalf("deleted story audio lookup = %q, %v; want retained original audio", path, err)
 	}
-	if _, err := repo.UpdateAudio(t.Context(), math.MaxInt64, StoryAudioUpdate{
-		Action: models.AuditActionAudio, AudioFile: "replacement.wav", DurationSeconds: 20,
+	if _, err := repo.SaveRecording(t.Context(), math.MaxInt64, RecordingUpdate{
+		Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "replacement.wav", DurationSeconds: 20,
 	}); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("UpdateAudio missing = %v, want ErrNotFound", err)
-	}
-}
-
-// A write that still holds the row lock decides what KeepExisting sees.
-func TestStoryRepositoryIntegration_KeepExistingWaitsForRowLock(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
-	repo := NewStoryRepository(db)
-	date := time.Date(2026, 9, 26, 0, 0, 0, 0, time.Local)
-	story, err := repo.Create(t.Context(), &StoryCreateData{
-		Title: "Row lock", Text: "News", Status: "active", StartDate: date, EndDate: date, Weekdays: models.WeekdaysAll,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for _, err := range []error{
-			db.Unscoped().Delete(&models.Story{}, story.ID).Error,
-			db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Delete(&models.AuditEvent{}).Error,
-		} {
-			if err != nil {
-				t.Errorf("cleanup: %v", err)
-			}
-		}
-	})
-
-	locked := make(chan struct{})
-	upload := make(chan error, 1)
-	go func() {
-		upload <- NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
-			_, err := repo.UpdateAudio(ctx, story.ID, StoryAudioUpdate{
-				Action: models.AuditActionAudio, AudioFile: "upload.wav", DurationSeconds: 2,
-			})
-			close(locked)
-			time.Sleep(200 * time.Millisecond) // Commit after the other write reached the lock.
-			return err
-		})
-	}()
-	<-locked
-
-	_, err = repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
-		Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 1, KeepExisting: true,
-	})
-	if !errors.Is(err, ErrStoryHasAudio) {
-		t.Fatalf("UpdateAudio = %v, want ErrStoryHasAudio", err)
-	}
-	if err := <-upload; err != nil {
-		t.Fatal(err)
+		t.Fatalf("SaveRecording missing = %v, want ErrNotFound", err)
 	}
 }
 
@@ -112,62 +48,40 @@ func TestStoryRepositoryIntegration_KeepExistingWaitsForRowLock(t *testing.T) {
 func TestStoryRepositoryIntegration_KeepExistingIgnoresEarlierSnapshot(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	repo := NewStoryRepository(db)
-	date := time.Date(2026, 9, 26, 0, 0, 0, 0, time.Local)
-	story, err := repo.Create(t.Context(), &StoryCreateData{
-		Title: "Snapshot", Text: "News", Status: "active", StartDate: date, EndDate: date, Weekdays: models.WeekdaysAll,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for _, err := range []error{
-			db.Unscoped().Delete(&models.Story{}, story.ID).Error,
-			db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Delete(&models.AuditEvent{}).Error,
-		} {
-			if err != nil {
-				t.Errorf("cleanup: %v", err)
-			}
-		}
-	})
+	voice := createIntegrationVoice(t, db)
+	id := createIntegrationStory(t, db)
 
-	err = NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
-		if _, err := repo.GetByID(ctx, story.ID); err != nil { // Starts the snapshot.
+	err := NewTxManager(db).WithTransaction(t.Context(), func(ctx context.Context) error {
+		if _, err := repo.GetByID(ctx, id); err != nil { // Starts the snapshot.
 			return err
 		}
-		if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{ // Commits outside the transaction.
-			Action: models.AuditActionAudio, AudioFile: "upload.wav", DurationSeconds: 2,
+		if _, err := repo.SaveRecording(t.Context(), id, RecordingUpdate{ // Commits outside the transaction.
+			Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "upload.wav", DurationSeconds: 2,
 		}); err != nil {
 			return err
 		}
-		_, err := repo.UpdateAudio(ctx, story.ID, StoryAudioUpdate{
-			Action: models.AuditActionTTS, AudioFile: "tts.wav", DurationSeconds: 1, KeepExisting: true,
+		_, err := repo.SaveRecording(ctx, id, RecordingUpdate{
+			Action: models.AuditActionTTS, VoiceID: voice.ID, AudioFile: "tts.wav", DurationSeconds: 1, KeepExisting: true,
 		})
 		return err
 	})
-	if !errors.Is(err, ErrStoryHasAudio) {
-		t.Fatalf("transaction = %v, want ErrStoryHasAudio", err)
+	if !errors.Is(err, ErrDuplicateKey) {
+		t.Fatalf("transaction = %v, want ErrDuplicateKey", err)
 	}
-	saved, err := repo.GetByID(t.Context(), story.ID)
+	saved, err := repo.GetByID(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.AudioFile != "upload.wav" {
-		t.Fatalf("audio_file = %q, want upload.wav", saved.AudioFile)
+	if len(saved.Recordings) != 1 || saved.Recordings[0].AudioFile != "upload.wav" {
+		t.Fatalf("recordings = %+v, want upload.wav", saved.Recordings)
 	}
 }
 
 func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t).Begin()
-	if db.Error != nil {
-		t.Fatal(db.Error)
-	}
-	defer db.Rollback()
+	db := testutil.OpenIntegrationTx(t)
 	station := models.Station{Name: fmt.Sprintf("date-station-%d", time.Now().UnixNano())}
-	voice := models.Voice{Name: fmt.Sprintf("date-voice-%d", time.Now().UnixNano())}
+	voice := createIntegrationVoice(t, db)
 	if err := db.Create(&station).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&voice).Error; err != nil {
 		t.Fatal(err)
 	}
 	stationVoice := models.StationVoice{StationID: station.ID, VoiceID: voice.ID}
@@ -183,8 +97,8 @@ func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.UpdateAudio(t.Context(), story.ID, StoryAudioUpdate{
-		Action: models.AuditActionAudio, AudioFile: "calendar.wav", DurationSeconds: 10,
+	if _, err := repo.SaveRecording(t.Context(), story.ID, RecordingUpdate{
+		Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "calendar.wav", DurationSeconds: 10,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +113,7 @@ func TestStoryRepositoryIntegration_CalendarDatesAndBulletinSelection(t *testing
 		{name: "after range", date: date.AddDate(0, 0, 7), want: 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			stories, err := repo.GetStoriesForBulletin(t.Context(), station.ID, tt.date, 5)
+			stories, err := repo.GetRecordingsForBulletin(t.Context(), station.ID, tt.date)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -411,6 +325,7 @@ func TestStoryRepositoryIntegration_RevisionCountsRecordedChanges(t *testing.T) 
 	db := testutil.OpenIntegrationDB(t)
 	repo := NewStoryRepository(db)
 	yesterday := models.Date(time.Now().AddDate(0, 0, -1))
+	voice := createIntegrationVoice(t, db)
 	id := createIntegrationStory(t, db)
 	checkRevision := func(want int64, err error) {
 		t.Helper()
@@ -425,24 +340,132 @@ func TestStoryRepositoryIntegration_RevisionCountsRecordedChanges(t *testing.T) 
 			t.Fatalf("revision = %d, want %d", saved.Revision, want)
 		}
 	}
-	// checkAudio also requires UpdateAudio to return the revision it left.
-	checkAudio := func(want int64, u StoryAudioUpdate) {
+	// checkAudio also requires SaveRecording to return the revision it left.
+	checkAudio := func(want int64, u RecordingUpdate) {
 		t.Helper()
-		revision, err := repo.UpdateAudio(t.Context(), id, u)
+		revision, err := repo.SaveRecording(t.Context(), id, u)
 		checkRevision(want, err)
 		if revision != want {
-			t.Fatalf("UpdateAudio() = %d, want %d", revision, want)
+			t.Fatalf("SaveRecording() = %d, want %d", revision, want)
 		}
 	}
 
 	active := string(models.StoryStatusActive)
 	checkRevision(2, repo.Update(t.Context(), id, &StoryUpdate{Status: &active, StartDate: &yesterday, EndDate: &yesterday}))
 	checkRevision(2, repo.Update(t.Context(), id, &StoryUpdate{Status: &active}))
-	audio := StoryAudioUpdate{Action: models.AuditActionAudio, AudioFile: "story.wav", DurationSeconds: 2}
+	audio := RecordingUpdate{Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "story.wav", DurationSeconds: 2}
 	checkAudio(3, audio)
 	checkAudio(4, audio)
 	audio.Action = models.AuditActionTTS
 	checkAudio(5, audio)
 	_, err := repo.ExpireStoriesPastEndDate(t.Context())
 	checkRevision(6, err)
+}
+
+// A bulletin may play each recording by a voice of the station, and the
+// monitoring counts the stories of the voice with the most of them.
+func TestStoryRepositoryIntegration_BulletinRecordingsPerVoice(t *testing.T) {
+	db := testutil.OpenIntegrationTx(t)
+	station := models.Station{Name: t.Name()}
+	if err := db.Create(&station).Error; err != nil {
+		t.Fatal(err)
+	}
+	anna, bart, unlinked := createIntegrationVoice(t, db), createIntegrationVoice(t, db), createIntegrationVoice(t, db)
+	for _, voice := range []models.Voice{anna, bart} {
+		if err := db.Create(&models.StationVoice{StationID: station.ID, VoiceID: voice.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	both, one := createRecordedStory(t, db, anna, bart, unlinked), createRecordedStory(t, db, anna)
+
+	recordings, err := NewStoryRepository(db).GetRecordingsForBulletin(t.Context(), station.ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, recording := range recordings {
+		got = append(got, recording.AudioFile)
+	}
+	slices.Sort(got)
+	want := []string{recordingFile(both, anna), recordingFile(both, bart), recordingFile(one, anna)}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("recordings = %v, want %v", got, want)
+	}
+	// Four stories, three by Anna and two by Bart.
+	createRecordedStory(t, db, anna)
+	createRecordedStory(t, db, bart)
+	if counted := eligibleStories(t, db, station.ID, time.Now()); counted != 3 {
+		t.Errorf("eligible = %d, want Anna's 3 stories", counted)
+	}
+}
+
+func TestStoryRepositoryIntegration_ListByRecordingVoice(t *testing.T) {
+	db := testutil.OpenIntegrationTx(t)
+	anna, bart := createIntegrationVoice(t, db), createIntegrationVoice(t, db)
+	both, one := createRecordedStory(t, db, bart, anna), createRecordedStory(t, db, anna)
+	list := func(operator FilterOperator) models.Story {
+		t.Helper()
+		result, err := NewStoryRepository(db).List(t.Context(), &ListQuery{Filters: []FilterCondition{
+			{Field: "recorded_by", Operator: operator, Values: []string{fmt.Sprint(bart.ID)}},
+			{Field: "title", Operator: FilterEquals, Values: []string{t.Name()}},
+		}})
+		if err != nil || len(result.Data) != 1 {
+			t.Fatalf("recorded_by %s = %+v, %v; want one story", operator, result, err)
+		}
+		return result.Data[0]
+	}
+
+	recorded := list(FilterEquals)
+	if got := recorded.Recordings; recorded.ID != both || len(got) != 2 || got[0].VoiceName != anna.Name || got[1].VoiceName != bart.Name ||
+		got[0].AudioURL != fmt.Sprintf("/stories/%d/audio/%d", both, anna.ID) {
+		t.Errorf("recorded by voice %d = %+v, want story %d with both recordings", bart.ID, recorded, both)
+	}
+	if missing := list(FilterNotEquals); missing.ID != one {
+		t.Errorf("still to record by voice %d = story %d, want %d", bart.ID, missing.ID, one)
+	}
+}
+
+// createRecordedStory creates a story for today, titled after the test, with
+// a recording by each voice, and returns its ID.
+func createRecordedStory(t *testing.T, db *gorm.DB, voices ...models.Voice) int64 {
+	t.Helper()
+	repo, today := NewStoryRepository(db), time.Now()
+	story, err := repo.Create(t.Context(), &StoryCreateData{
+		Title: t.Name(), Text: "News", Status: "active", StartDate: today, EndDate: today, Weekdays: models.WeekdaysAll,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, voice := range voices {
+		if _, err := repo.SaveRecording(t.Context(), story.ID, RecordingUpdate{
+			Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: recordingFile(story.ID, voice), DurationSeconds: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return story.ID
+}
+
+func recordingFile(storyID int64, voice models.Voice) string {
+	return fmt.Sprintf("%d_%d.wav", storyID, voice.ID)
+}
+
+// createIntegrationVoice creates a voice and removes it on cleanup, after
+// stories created later.
+func createIntegrationVoice(t *testing.T, db *gorm.DB) models.Voice {
+	t.Helper()
+	voice := models.Voice{Name: fmt.Sprintf("%s-%d", t.Name(), time.Now().UnixNano())}
+	if err := db.Create(&voice).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); inTx {
+		return voice // The test rolls back the transaction.
+	}
+	t.Cleanup(func() {
+		if err := db.Delete(&voice).Error; err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+	return voice
 }

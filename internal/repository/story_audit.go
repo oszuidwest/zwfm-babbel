@@ -14,10 +14,10 @@ import (
 // withAudit runs write in a transaction with the story row locked and records
 // the before/after difference as one story audit event, which raises the
 // story's revision. Writes that change nothing are not recorded, except audio
-// and TTS writes. Both reads are locking reads, so a transaction with an older
-// snapshot compares current values too. A non-nil ifMatch lists the entity
-// tags of which the story must have one for write to run; otherwise it
-// returns ErrModified. It returns the revision a recorded write made.
+// and TTS writes. Both reads lock the story row, so a transaction with an older
+// snapshot compares its current values too. A non-nil ifMatch lists the entity
+// tags of which the story must have one for write to run; otherwise it returns
+// ErrModified. It returns the revision a recorded write made.
 func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, ifMatch []string, write func(context.Context, *storyAuditRow) error) (revision int64, err error) {
 	err = r.inTx(ctx, func(ctx context.Context) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
@@ -41,7 +41,7 @@ func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models
 			return err
 		}
 		if changes == nil {
-			// New audio overwrites story_{id}.wav, so a publish with the same
+			// New audio overwrites the voice's file, so a publish with the same
 			// duration changes no column but still replaces what listeners hear.
 			if action != models.AuditActionAudio && action != models.AuditActionTTS {
 				return nil
@@ -66,47 +66,45 @@ func (r *StoryRepository) inTx(ctx context.Context, fn func(context.Context) err
 // storyAuditRow keeps stored values, including NULLs and the deletion time.
 // GORM reads it without applying Story.AfterFind or filtering deleted rows.
 type storyAuditRow struct {
-	Title           string
-	Text            string
-	VoiceID         *int64
-	AudioFile       *string
-	DurationSeconds *float64
-	Status          *string
-	StartDate       models.Date
-	EndDate         models.Date
-	Weekdays        models.Weekdays
-	IsBreaking      bool
-	Metadata        *datatypes.JSONMap
-	DeletedAt       *time.Time
-	Revision        int64
+	Title      string
+	Text       string
+	VoiceID    *int64
+	Status     *string
+	StartDate  models.Date
+	EndDate    models.Date
+	Weekdays   models.Weekdays
+	IsBreaking bool
+	Metadata   *datatypes.JSONMap
+	DeletedAt  *time.Time
+	Revision   int64
+	// Recordings maps the voices that recorded the story to durations.
+	Recordings datatypes.JSON
 }
 
 func readStoryAuditRow(db *gorm.DB, id int64) (*storyAuditRow, error) {
 	var story storyAuditRow
-	if err := db.Table("stories").Where("id = ?", id).Take(&story).Error; err != nil {
+	// The subquery reads the recordings from the snapshot, which has this
+	// transaction's own change: its gap locks could deadlock two new recordings.
+	if err := db.Table("stories").
+		Select("stories.*, (SELECT JSON_OBJECTAGG(r.voice_id, r.duration_seconds) FROM story_recordings r WHERE r.story_id = stories.id) AS recordings").
+		Where("id = ?", id).Take(&story).Error; err != nil {
 		return nil, ParseDBError(err)
 	}
 	return &story, nil
 }
 
-// hasAudio reports whether a live story has audio.
-func (story *storyAuditRow) hasAudio() bool {
-	return story.DeletedAt == nil && story.AudioFile != nil && *story.AudioFile != ""
-}
-
 func (story *storyAuditRow) values() map[string]any {
 	return map[string]any{
-		"title":            story.Title,
-		"text":             story.Text,
-		"voice_id":         story.VoiceID,
-		"audio_file":       story.AudioFile,
-		"duration_seconds": story.DurationSeconds,
-		"status":           story.Status,
-		"start_date":       story.StartDate,
-		"end_date":         story.EndDate,
-		"weekdays":         story.Weekdays,
-		"is_breaking":      story.IsBreaking,
-		"metadata":         story.Metadata,
-		"deleted_at":       story.DeletedAt,
+		"title":       story.Title,
+		"text":        story.Text,
+		"voice_id":    story.VoiceID,
+		"recordings":  story.Recordings,
+		"status":      story.Status,
+		"start_date":  story.StartDate,
+		"end_date":    story.EndDate,
+		"weekdays":    story.Weekdays,
+		"is_breaking": story.IsBreaking,
+		"metadata":    story.Metadata,
+		"deleted_at":  story.DeletedAt,
 	}
 }

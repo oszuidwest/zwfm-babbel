@@ -41,7 +41,7 @@ Refer to [QUICKSTART.md](QUICKSTART.md) for the installation instructions.
 
 ## Story Selection
 
-Babbel selects stories with breaking-news priority and fair rotation. Babbel always includes breaking news when slots are open. Babbel fills the other slots with the rotation. The rotation gives each story an equal quantity of airtime.
+Babbel selects stories with breaking-news priority and fair rotation, from the recordings of the newsreader of the bulletin. Babbel fills the slots that breaking news leaves open with the rotation. The rotation divides the airtime across the stories that the newsreader recorded.
 
 ### How it works
 
@@ -52,13 +52,22 @@ Babbel selects the stories for a bulletin in this sequence:
 3. **Least-recently-used fallback** - If all stories aired today, Babbel selects the stories that aired the longest time ago.
 4. **Random tiebreaker** - If stories have the same priority, Babbel makes a random selection.
 
+One newsreader reads the full bulletin. Each voice can have its own recording of a story, and Babbel selects the stories for each voice of the station from the recordings of that voice. Then Babbel selects the voice:
+
+1. The voice with the most stories for the `story` blocks, so a voice that can fill all blocks comes first.
+2. The voice with the most breaking stories in its selection.
+3. The voice with the most stories in its selection that did not air today.
+4. If voices are equal, Babbel makes a random selection.
+
+If no voice can fill all blocks, Babbel does not make a bulletin. A breaking story is only in the bulletins of the voices that recorded it.
+
 After the selection, Babbel puts the stories in a random sequence. This gives a natural radio flow. The breaking-news priority controls which stories are in the bulletin. It does not control their position in the audio.
 
 ### Key characteristics
 
 - **Daily reset** - The rotation starts again at midnight (the local timezone of the server).
 - **Per-station isolation** - Each station has its own rotation. The airtime of a story on station A has no effect on its priority for station B.
-- **Automatic balance** - Manual work is not necessary. Babbel divides the airtime across all stories that are not breaking news.
+- **Automatic balance** - Manual work is not necessary. Babbel divides the airtime of a newsreader across their stories that are not breaking news. A story that more newsreaders recorded can air more often.
 - **Breaking stories use slots** - The `story` blocks in the format of a station hold all stories. If breaking stories fill all blocks, Babbel does not include the other stories.
 
 ### Example (fair rotation for non-breaking stories)
@@ -232,8 +241,10 @@ Babbel 1.1 recorded no migrations. Update a database of Babbel 1.1 with Babbel 1
 Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with formats and assets.
 
 - Voice names are unique in the database. Migration 4 adds the key and fails when two voices share a name. Stop Babbel 1.x, rename voices until `SELECT name, COUNT(*) FROM voices GROUP BY name HAVING COUNT(*) > 1` returns nothing, then start 2.0.
+- Each voice has its own recording of a story. The upgrade turns the audio of every story into a recording by the story's voice. Audio of a story without a voice is not in any bulletin and is not moved: assign a voice first to keep it.
+- In story responses, `recordings` replaces `audio_file`, `audio_url` and `duration_seconds`. The list filters and sort keys `audio_url` and `duration_seconds` are gone; filter with `has_audio` or `recorded_by`. A recording is at `/api/v1/stories/{id}/audio/{voice_id}`, the `audio_url` in `recordings`; `GET /api/v1/stories/{id}/audio` is gone. The `voice_id` of a story is now the voice of new audio that names none: a change keeps the recordings, and an upload or TTS request for another voice adds a recording and does not change `voice_id`.
 - Formats are required. The upgrade creates none, so a station makes no bulletins until staff set its format. Until then, generation fails with `bulletin.no_format` and automation returns 409 when it has to generate. At startup the worker resumes queued and interrupted bulletin jobs, so resubmit any that fail with `bulletin.no_format` once the station has a format.
-- The number of `story` blocks replaces `max_stories_per_block`, which is gone from the station API. A format with five story blocks needs five playable stories for every bulletin.
+- The number of `story` blocks replaces `max_stories_per_block`, which is gone from the station API. A format with five story blocks needs five playable stories that one voice recorded; Babbel 1.x mixed voices.
 - `pause_seconds` is gone from the station API too, and the upgrade drops it: note each station's pause first if you want to keep its spacing. A format places every pause, with a `gap` block or a positive `offset`; spoken blocks without one play back to back.
 - The upgrade imports the jingle, intro and outro of every station-voice as its assets `jingle`, `intro` and `outro`, with the mix point, loop and fade-out of the jingle, so nothing has to be uploaded again. Copy the old behaviour with a format that uses them: the intro and outro as `voice` blocks, the jingle as the bed and the station's old pause as the offset of every spoken block after the first. When an optional intro is missing, the first story still waits its offset.
 - `DELETE /api/v1/stations/{id}` refuses a station that still has assets with 409 `station.has_dependencies`, as it already did for station-voices and bulletins. A station with bulletins cannot be deleted at all; otherwise remove its assets with `DELETE /api/v1/stations/{id}/assets/{slot}` and its station-voices first.
@@ -334,7 +345,7 @@ Babbel sends alerts for these conditions only. Zabbix, `/health` and the alert l
 | `database` | The database ping that Babbel does every minute fails. | Thresholded | The next ping that succeeds. |
 | `bulletin:station:<id>` | A bulletin for the station cannot be made: a database or audio step fails or times out, a required asset is missing (`bulletin.missing_asset`) or the format does not fit its audio (`bulletin.invalid_timing`). Or the radio automation endpoint cannot find or read the bulletin file it serves. | Immediate | The next bulletin that is stored or served to the radio automation. |
 | `bulletin_format:<id>` | The station has no format, so generation fails with `bulletin.no_format`. | Immediate | The next bulletin that is stored. |
-| `bulletin_shortage:<id>` | The station has fewer playable stories than story blocks, for example "2 playable stories for 3 story blocks". | Immediate | The next selection that fills every story block. |
+| `bulletin_shortage:<id>` | No voice of the station can fill all story blocks, for example "2 playable stories for 3 story blocks", or the audio file of a selected story is missing. | Immediate | The next selection that fills every story block. |
 | `tts` | ElevenLabs fails, rate limits or cannot be reached. | Thresholded | The next TTS generation that succeeds. |
 | `tts:credentials` | ElevenLabs rejects the credentials. | Immediate | The next TTS generation that succeeds. |
 | `mail` | An alert e-mail cannot be sent. | No e-mail; only Zabbix, `/health` and the alert log show it. | The next alert e-mail that is sent. |
@@ -343,7 +354,7 @@ An immediate condition becomes active the first time it occurs, a thresholded on
 
 Babbel also sends an e-mail straight away when it cannot start, when the HTTP server stops unexpectedly, or when a part of it does not shut down cleanly. These e-mails have no recovery and do not show in Zabbix or the alert log.
 
-Everything else only goes to the log, for example a missing story audio file, a bulletin with stories of different voices, a failed scheduler job, a broken transfer to the radio automation, a bad automation key and a locked user account. These log at warn or error level.
+Everything else only goes to the log, for example a missing story audio file, a failed scheduler job, a broken transfer to the radio automation, a bad automation key and a locked user account. These log at warn or error level.
 
 ### Alert log
 
@@ -393,7 +404,7 @@ Every minute Babbel sends one JSON snapshot to the trapper item `babbel.status`.
 | Item key | Value |
 |---|---|
 | `babbel.status` | the snapshot |
-| `babbel.station.eligible[<id>]` | stories a bulletin generated now could choose from |
+| `babbel.station.eligible[<id>]` | the most stories that one newsreader of the station can choose from for a bulletin generated now |
 | `babbel.station.last_bulletin_age[<id>]` | seconds since the latest bulletin, `-1` when there is none |
 | `babbel.alert["<key>"]` | `1` while the alert condition is active, `0` after its recovery |
 
@@ -438,7 +449,9 @@ PUT    /api/v1/stations/{id}         # Update station
 # Story Management
 GET    /api/v1/stories               # List stories (with filters)
 POST   /api/v1/stories               # Create story
-GET    /api/v1/stories/{id}/audio    # Download story audio
+POST   /api/v1/stories/{id}/audio    # Upload or replace a voice's recording (?voice_id=)
+GET    /api/v1/stories/{id}/audio/{voice_id}  # Download a voice's recording
+DELETE /api/v1/stories/{id}/audio/{voice_id}  # Delete a voice's recording
 POST   /api/v1/stories/{id}/tts     # Generate audio via ElevenLabs TTS
 
 # Settings

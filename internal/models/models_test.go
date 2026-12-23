@@ -11,44 +11,29 @@ func TestStoryAfterFind(t *testing.T) {
 		wantTitle     string
 		wantText      string
 		wantVoiceName string
-		wantAudioURL  string
 	}{
 		{
-			name:         "decodes named HTML entities",
-			story:        Story{ID: 1, Title: "Tom &amp; Jerry", Text: "Use &lt;b&gt; tags"},
-			wantTitle:    "Tom & Jerry",
-			wantText:     "Use <b> tags",
-			wantAudioURL: "/stories/1/audio",
+			name:      "decodes named HTML entities",
+			story:     Story{ID: 1, Title: "Tom &amp; Jerry", Text: "Use &lt;b&gt; tags"},
+			wantTitle: "Tom & Jerry",
+			wantText:  "Use <b> tags",
 		},
 		{
-			name:         "decodes numeric HTML entities",
-			story:        Story{ID: 1, Title: "caf&#233;", Text: "&#169; 2024"},
-			wantTitle:    "café",
-			wantText:     "© 2024",
-			wantAudioURL: "/stories/1/audio",
+			name:      "decodes numeric HTML entities",
+			story:     Story{ID: 1, Title: "caf&#233;", Text: "&#169; 2024"},
+			wantTitle: "café",
+			wantText:  "© 2024",
 		},
 		{
-			name:         "leaves literal ampersands and angle brackets unchanged",
-			story:        Story{ID: 1, Title: "Tom & Jerry", Text: "Text with < and > symbols"},
-			wantTitle:    "Tom & Jerry",
-			wantText:     "Text with < and > symbols",
-			wantAudioURL: "/stories/1/audio",
+			name:      "leaves literal ampersands and angle brackets unchanged",
+			story:     Story{ID: 1, Title: "Tom & Jerry", Text: "Text with < and > symbols"},
+			wantTitle: "Tom & Jerry",
+			wantText:  "Text with < and > symbols",
 		},
 		{
 			name:          "populates VoiceName from Voice relation",
 			story:         Story{ID: 1, Voice: &Voice{Name: "Test Voice"}},
 			wantVoiceName: "Test Voice",
-			wantAudioURL:  "/stories/1/audio",
-		},
-		{
-			name:         "leaves VoiceName empty when Voice is nil",
-			story:        Story{ID: 1, Voice: nil},
-			wantAudioURL: "/stories/1/audio",
-		},
-		{
-			name:         "generates audio URL from ID",
-			story:        Story{ID: 42},
-			wantAudioURL: "/stories/42/audio",
 		},
 	}
 
@@ -67,9 +52,6 @@ func TestStoryAfterFind(t *testing.T) {
 			}
 			if s.VoiceName != tt.wantVoiceName {
 				t.Errorf("VoiceName = %q, want %q", s.VoiceName, tt.wantVoiceName)
-			}
-			if s.AudioURL != tt.wantAudioURL {
-				t.Errorf("AudioURL = %q, want %q", s.AudioURL, tt.wantAudioURL)
 			}
 		})
 	}
