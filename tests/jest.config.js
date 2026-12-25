@@ -11,7 +11,7 @@ module.exports = {
     '<rootDir>/lib/.*\\.test\\.js$'
   ],
 
-  // Shared database state requires serial execution and explicit ordering.
+  // The suites share one database, so they run one at a time, in a fixed order.
   maxWorkers: 1,
   testSequencer: './jest.testSequencer.js',
 

@@ -109,25 +109,16 @@ docker:
 	docker build -t babbel:latest .
 
 docker-run:
-	@if ! command -v docker-compose >/dev/null 2>&1; then \
-		echo "docker-compose not installed"; \
-		exit 1; \
-	fi
-	docker-compose up -d
+	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+	docker compose up -d
 
 docker-stop:
-	@if ! command -v docker-compose >/dev/null 2>&1; then \
-		echo "docker-compose not installed"; \
-		exit 1; \
-	fi
-	docker-compose down
+	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+	docker compose down
 
 docker-logs:
-	@if ! command -v docker-compose >/dev/null 2>&1; then \
-		echo "docker-compose not installed"; \
-		exit 1; \
-	fi
-	docker-compose logs -f
+	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+	docker compose logs -f
 
 db-reset:
 	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }

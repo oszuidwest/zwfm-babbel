@@ -8,7 +8,7 @@ Comprehensive Jest-based integration test suite for the Babbel API, providing fu
 # Install dependencies
 npm install
 
-# Run all tests (starts Docker, runs tests, cleans up)
+# Run all API tests with Docker setup (the containers keep running)
 npm test
 
 # Run tests without Docker setup (containers already running)
@@ -31,7 +31,7 @@ npm run test:quick -- --verbose
 # Full test suite with Docker orchestration
 npm test
 
-# Individual suites (requires running containers)
+# Individual suites (same Docker setup as npm test)
 npm run test:auth          # Authentication tests
 npm run test:permissions   # Permission/RBAC tests
 npm run test:stations      # Station CRUD tests
@@ -45,7 +45,6 @@ npm run test:cleanup       # Bulletin file cleanup tests
 npm run test:automation    # Public automation endpoint tests
 npm run test:users         # User management tests
 npm run test:validation    # Input validation and security tests
-npm run test:unit          # Offline unit tests for tests/lib helpers
 
 # Skip Docker setup (alias for test:quick)
 npm run test:no-docker
@@ -111,15 +110,9 @@ tests/
 
 ## Test Execution Order
 
-Tests run sequentially (`maxWorkers: 1`) in dependency order enforced by a custom sequencer:
+Every suite can run on its own. Within a job, the suites share one database and run one at a time, in the order of [jest.testSequencer.js](jest.testSequencer.js). CI runs two jobs in parallel, each with its own MySQL and API.
 
-```
-auth → permissions → lockout → stations → voices → station-voices →
-stories → tts → settings → bulletins → bulletin-cleanup → automation →
-users → openapi-contract → validation
-```
-
-Integration tests exclude `tests/lib/*.test.js`; those helper and validator unit tests run offline through `npm run test:unit`. Later integration tests depend on data created by earlier ones. Individual suites can be run in isolation when Docker is already running.
+The unit tests in `tests/lib/` run separately and offline, with `npm run test:unit`.
 
 ## Test Generators
 
@@ -182,7 +175,7 @@ MYSQL_PASSWORD=babbel
 MYSQL_DATABASE=babbel
 
 # Docker Control
-JEST_SKIP_DOCKER=true            # Skip Docker setup/teardown
+JEST_SKIP_DOCKER=true            # Skip Docker setup
 JEST_STOP_DOCKER=true            # Stop containers after tests
 
 # TTS Testing
