@@ -24,11 +24,12 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install FFmpeg
-        # The runner image also lists packages.microsoft.com, which sometimes
-        # answers 403 and then fails apt-get update. FFmpeg comes from Ubuntu.
+        # packages.microsoft.com, also a source on the runner image, sometimes
+        # answers 403 and fails the update. FFmpeg comes from Ubuntu; without
+        # a usable package list the install still fails.
         run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          sudo apt-get update || true
+          sudo apt-get install -y ffmpeg
 
       - name: Setup docker-compose compatibility
         # Symlink for docker-compose v1 callers.
