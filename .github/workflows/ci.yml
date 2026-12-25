@@ -47,7 +47,12 @@ jobs:
           docker compose pull mysql > /dev/null 2>&1 &
 
       - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        # packages.microsoft.com, also a source on the runner image, sometimes
+        # answers 403 and fails the update. FFmpeg comes from Ubuntu; without
+        # a usable package list the install still fails.
+        run: |
+          sudo apt-get update || true
+          sudo apt-get install -y ffmpeg
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
