@@ -6,20 +6,19 @@ import (
 )
 
 const (
-	// maxOpenStmts limits the open statements of one connection. MySQL and
-	// MariaDB allow 16,382 on the whole server by default.
-	maxOpenStmts = 50
-	// maxOpenStmtLength keeps a filter with thousands of values from holding
-	// megabytes on the server. Other statements stay below 1,000 bytes.
-	maxOpenStmtLength = 2048
+	// maxIdleStmts limits the statements that one connection keeps open. MySQL
+	// and MariaDB allow 16,382 on the whole server by default.
+	maxIdleStmts = 50
+	// maxIdleStmtValues limits the memory that a kept statement holds on the
+	// server: about 100 KB for this many values.
+	maxIdleStmtValues = 100
 )
 
 // stmtCacheConnector opens connections that keep their prepared statements.
 //
 // The driver prepares, runs and closes every statement with parameters, which
 // takes two round trips. A statement that stays open takes one from its second
-// use. The values are sent apart from the SQL text, so the server cannot keep
-// them with the text, as it can with interpolateParams.
+// use. The values stay out of the SQL text, unlike with interpolateParams.
 type stmtCacheConnector struct{ driver.Connector }
 
 func (c stmtCacheConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -27,7 +26,7 @@ func (c stmtCacheConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &stmtCacheConn{conn.(mysqlConn), map[string]openStmt{}}, nil
+	return &stmtCacheConn{conn.(mysqlConn), map[string]*cachedStmt{}}, nil
 }
 
 // mysqlConn lists the optional interfaces that database/sql looks for.
@@ -45,29 +44,20 @@ type mysqlConn interface {
 
 type stmtCacheConn struct {
 	mysqlConn
-	stmts map[string]openStmt
+	idle map[string]*cachedStmt
 }
 
-// PrepareContext returns the open statement for query, or prepares it. At the
-// limit, it closes an arbitrary other statement.
+// PrepareContext takes the idle statement for query, or prepares one.
 func (c *stmtCacheConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
-	if stmt, ok := c.stmts[query]; ok {
+	if stmt, ok := c.idle[query]; ok {
+		delete(c.idle, query)
 		return stmt, nil
 	}
-	prepared, err := c.mysqlConn.PrepareContext(ctx, query)
-	if err != nil || len(query) > maxOpenStmtLength {
-		return prepared, err
+	stmt, err := c.mysqlConn.PrepareContext(ctx, query)
+	if err != nil || stmt.NumInput() > maxIdleStmtValues {
+		return stmt, err
 	}
-	if len(c.stmts) == maxOpenStmts {
-		for other, stmt := range c.stmts {
-			_ = stmt.mysqlStmt.Close()
-			delete(c.stmts, other)
-			break
-		}
-	}
-	stmt := openStmt{prepared.(mysqlStmt)}
-	c.stmts[query] = stmt
-	return stmt, nil
+	return &cachedStmt{stmt.(mysqlStmt), c, query}, nil
 }
 
 type mysqlStmt interface {
@@ -77,7 +67,25 @@ type mysqlStmt interface {
 	driver.StmtQueryContext
 }
 
-// openStmt ignores the Close that database/sql sends after each use.
-type openStmt struct{ mysqlStmt }
+type cachedStmt struct {
+	mysqlStmt
+	conn  *stmtCacheConn
+	query string
+}
 
-func (openStmt) Close() error { return nil }
+// Close keeps the statement open for the next use of its query. Above the
+// limit, it closes an arbitrary idle statement.
+func (s *cachedStmt) Close() error {
+	idle := s.conn.idle
+	if _, ok := idle[s.query]; ok {
+		return s.mysqlStmt.Close()
+	}
+	idle[s.query] = s
+	if len(idle) > maxIdleStmts {
+		for query, stmt := range idle {
+			delete(idle, query)
+			return stmt.mysqlStmt.Close()
+		}
+	}
+	return nil
+}
