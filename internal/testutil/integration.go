@@ -8,6 +8,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/go-sql-driver/mysql"
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -33,7 +34,12 @@ func IntegrationDSN(t *testing.T) string {
 func OpenIntegrationDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	db, err := gorm.Open(gormmysql.Open(IntegrationDSN(t)+"&interpolateParams=true"), &gorm.Config{SkipDefaultTransaction: true})
+	cfg, err := mysql.ParseDSN(IntegrationDSN(t))
+	if err != nil {
+		t.Fatalf("parse BABBEL_TEST_DB_DSN: %v", err)
+	}
+	cfg.InterpolateParams = true
+	db, err := gorm.Open(gormmysql.Open(cfg.FormatDSN()), &gorm.Config{SkipDefaultTransaction: true})
 	if err != nil {
 		t.Fatalf("gorm.Open(): %v", err)
 	}
