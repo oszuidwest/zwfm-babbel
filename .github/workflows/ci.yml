@@ -39,6 +39,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Start building the image and pulling MySQL
+        # Both run on while the next steps install the tools. The Jest setup
+        # joins them when they still run, and tries again when one failed.
+        run: |
+          docker compose build > /dev/null 2>&1 &
+          docker compose pull mysql > /dev/null 2>&1 &
+
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
