@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -140,14 +141,15 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 		name       string
 		bulletinID int64
 		query      string
+		offset     int
 		rows       int
 		total      int64
 		queries    int
 	}{
 		{name: "all stories", bulletinID: three, rows: 3, total: 3, queries: 1},
 		{name: "first page", bulletinID: three, query: "?limit=2", rows: 2, total: 3, queries: 1},
-		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", rows: 1, total: 3, queries: 1},
-		{name: "offset past the end", bulletinID: three, query: "?offset=9223372036854775807", total: 3, queries: 1},
+		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", offset: 2, rows: 1, total: 3, queries: 1},
+		{name: "offset past the end", bulletinID: three, query: "?offset=9223372036854775807", offset: math.MaxInt64, total: 3, queries: 1},
 		{name: "no stories", bulletinID: none, queries: 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -158,13 +160,15 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 			if recorder.Code != http.StatusOK || queries != test.queries {
 				t.Fatalf("status = %d after %d queries, want 200 after %d; body=%s", recorder.Code, queries, test.queries, recorder.Body)
 			}
-			var page struct {
-				Data  []models.BulletinStory `json:"data"`
-				Total int64                  `json:"total"`
-			}
+			var page repository.ListResult[models.BulletinStory]
 			decodeHandlerJSON(t, recorder, &page)
-			if page.Data == nil || len(page.Data) != test.rows || page.Total != test.total {
-				t.Fatalf("body = %s, want %d rows of %d", recorder.Body, test.rows, test.total)
+			if page.Data == nil || len(page.Data) != test.rows || page.Total != test.total || page.Offset != test.offset {
+				t.Fatalf("body = %s, want %d rows of %d from %d", recorder.Body, test.rows, test.total, test.offset)
+			}
+			for i, row := range page.Data {
+				if want := stories[test.offset+i].ID; row.StoryID != want {
+					t.Errorf("row %d = story %d, want %d", i, row.StoryID, want)
+				}
 			}
 		})
 	}
