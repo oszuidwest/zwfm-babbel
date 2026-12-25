@@ -1,5 +1,5 @@
 // Starts the integration environment and waits for API readiness.
-const { execFileSync, spawn } = require('child_process');
+const { execFileSync } = require('child_process');
 const axios = require('axios');
 const path = require('path');
 
@@ -17,30 +17,6 @@ function describeRequestError(error) {
     return `${error.code}: ${error.message}`;
   }
   return error.message || String(error);
-}
-
-function compose(...args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn('docker', ['compose', ...args], { cwd: PROJECT_ROOT, stdio: 'inherit' });
-    child.on('error', reject);
-    child.on('close', (code, signal) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`docker compose ${args.join(' ')} failed (${signal || `exit code ${code}`})`));
-      }
-    });
-  });
-}
-
-// Waits for every command, also after a failure, so none is still running when
-// setup reports the first error.
-async function runTogether(...commands) {
-  const results = await Promise.allSettled(commands);
-  const failed = results.find(({ status }) => status === 'rejected');
-  if (failed) {
-    throw failed.reason;
-  }
 }
 
 async function waitForApi(maxRetries = 30, retryDelay = 2000) {
@@ -86,11 +62,15 @@ async function globalSetup() {
       stdio: 'inherit'
     });
 
-    console.log('\nStep 2/4: Building Docker images while MySQL starts...');
-    await runTogether(compose('build'), compose('up', '-d', 'mysql'));
+    // Returns before MySQL is ready, so MySQL initializes during the build.
+    console.log('\nStep 2/4: Starting MySQL...');
+    execFileSync('docker', ['compose', 'up', '-d', 'mysql'], {
+      cwd: PROJECT_ROOT,
+      stdio: 'inherit'
+    });
 
-    console.log('\nStep 3/4: Starting the API...');
-    execFileSync('docker', ['compose', 'up', '-d', 'babbel'], {
+    console.log('\nStep 3/4: Building and starting the API...');
+    execFileSync('docker', ['compose', 'up', '-d', '--build', 'babbel'], {
       cwd: PROJECT_ROOT,
       stdio: 'inherit'
     });
