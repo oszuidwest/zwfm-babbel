@@ -1,0 +1,21 @@
+---
+# Saves the Go cache of the `go` job on main. Pull requests and the merge queue
+# can restore caches from main, but not from each other. The cache key changes
+# with the Go version and go.sum, so those are the only pushes that need a run.
+name: Go Cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - go.mod
+      - go.sum
+      - .github/workflows/go-cache.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    uses: oszuidwest/.github-templates/.github/workflows/go-ci.yml@v3

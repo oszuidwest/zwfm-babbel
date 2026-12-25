@@ -39,11 +39,6 @@ jobs:
           node-version: '26.x'
           cache: 'npm'
 
-      - name: Setup Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
       - name: Install Node.js dependencies
         run: npm ci
 
