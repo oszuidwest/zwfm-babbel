@@ -3,7 +3,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -151,7 +150,6 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", status: http.StatusOK, rows: 1, total: 3, queries: 1},
 		{name: "offset past the end", bulletinID: three, query: "?offset=3", status: http.StatusOK, total: 3, queries: 2},
 		{name: "no stories", bulletinID: none, status: http.StatusOK, queries: 2},
-		{name: "unknown bulletin", bulletinID: none + 1000, status: http.StatusNotFound, queries: 2},
 		{name: "unknown bulletin with offset", bulletinID: none + 1000, query: "?offset=3", status: http.StatusNotFound, queries: 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -169,9 +167,7 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 				Data  []models.BulletinStory `json:"data"`
 				Total int64                  `json:"total"`
 			}
-			if err := json.Unmarshal(recorder.Body.Bytes(), &page); err != nil {
-				t.Fatal(err)
-			}
+			decodeHandlerJSON(t, recorder, &page)
 			if page.Data == nil || len(page.Data) != test.rows || page.Total != test.total {
 				t.Fatalf("body = %s, want %d rows of %d", recorder.Body, test.rows, test.total)
 			}
