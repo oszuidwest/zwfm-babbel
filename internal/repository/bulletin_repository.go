@@ -143,15 +143,6 @@ func (r *BulletinRepository) GetBulletinStories(
 	ctx context.Context, bulletinID int64, limit, offset int,
 ) ([]models.BulletinStory, int64, error) {
 	var bulletinStories []models.BulletinStory
-	var total int64
-
-	db := r.db.WithContext(ctx).
-		Model(&models.BulletinStory{}).
-		Where("bulletin_id = ?", bulletinID)
-
-	if err := db.Count(&total).Error; err != nil {
-		return nil, 0, ParseDBError(err)
-	}
 
 	query := r.db.WithContext(ctx).
 		Where("bulletin_id = ?", bulletinID).
@@ -159,6 +150,20 @@ func (r *BulletinRepository) GetBulletinStories(
 	query = applyPagination(query, limit, offset)
 
 	if err := query.Find(&bulletinStories).Error; err != nil {
+		return nil, 0, ParseDBError(err)
+	}
+
+	// A page that is not full ends the list and gives the total. An empty page
+	// after an offset does not: the offset can be past the end.
+	if n := len(bulletinStories); n < limit && (n > 0 || offset == 0) {
+		return bulletinStories, int64(offset + n), nil
+	}
+
+	var total int64
+	if err := r.db.WithContext(ctx).
+		Model(&models.BulletinStory{}).
+		Where("bulletin_id = ?", bulletinID).
+		Count(&total).Error; err != nil {
 		return nil, 0, ParseDBError(err)
 	}
 

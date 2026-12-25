@@ -37,16 +37,24 @@ func TestNestedListsLookUpParentForValidQuery(t *testing.T) {
 	}
 	// TestSingleResourceGETsRejectQueryKeysBeforeCallingService covers invalid
 	// queries; a valid one still looks up the parent once and reports 404.
-	for name, handler := range map[string]gin.HandlerFunc{"station": h.GetStationBulletins, "bulletin": h.GetBulletinStories, "story": h.GetStoryBulletinHistory} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		handler gin.HandlerFunc
+		queries int
+	}{
+		{name: "station", handler: h.GetStationBulletins, queries: 1},
+		{name: "bulletin", handler: h.GetBulletinStories, queries: 2}, // The stories come first.
+		{name: "story", handler: h.GetStoryBulletinHistory, queries: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			queries = 0
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x/999?limit=1", nil)
 			c.Params = gin.Params{{Key: "id", Value: "999"}}
-			handler(c)
-			if rec.Code != http.StatusNotFound || queries != 1 {
-				t.Fatalf("status = %d, queries = %d; want 404 after one lookup", rec.Code, queries)
+			test.handler(c)
+			if rec.Code != http.StatusNotFound || queries != test.queries {
+				t.Fatalf("status = %d, queries = %d; want 404 after %d", rec.Code, queries, test.queries)
 			}
 		})
 	}

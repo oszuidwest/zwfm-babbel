@@ -205,20 +205,22 @@ func (h *Handlers) GetBulletinStories(c *gin.Context) {
 		return
 	}
 
-	exists, err := h.bulletinSvc.Exists(c.Request.Context(), bulletinID)
-	if err != nil {
-		handleServiceError(c, err, "Bulletin")
-		return
-	}
-	if !exists {
-		utils.ProblemNotFound(c, "Bulletin")
-		return
-	}
-
 	stories, total, err := h.bulletinSvc.GetBulletinStories(c.Request.Context(), bulletinID, limit, offset)
 	if err != nil {
 		handleServiceError(c, err, "Bulletin")
 		return
+	}
+	// Any story proves that the bulletin exists.
+	if total == 0 {
+		exists, err := h.bulletinSvc.Exists(c.Request.Context(), bulletinID)
+		if err != nil {
+			handleServiceError(c, err, "Bulletin")
+			return
+		}
+		if !exists {
+			utils.ProblemNotFound(c, "Bulletin")
+			return
+		}
 	}
 
 	utils.PaginatedResponse(c, stories, total, limit, offset)
