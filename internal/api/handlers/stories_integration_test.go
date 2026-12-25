@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -142,13 +143,13 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 		bulletinID int64
 		query      string
 		offset     int
-		rows       int
+		want       []models.Story
 		total      int64
 		queries    int
 	}{
-		{name: "all stories", bulletinID: three, rows: 3, total: 3, queries: 1},
-		{name: "first page", bulletinID: three, query: "?limit=2", rows: 2, total: 3, queries: 1},
-		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", offset: 2, rows: 1, total: 3, queries: 1},
+		{name: "all stories", bulletinID: three, want: stories, total: 3, queries: 1},
+		{name: "first page", bulletinID: three, query: "?limit=2", want: stories[:2], total: 3, queries: 1},
+		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", offset: 2, want: stories[2:], total: 3, queries: 1},
 		{name: "offset past the end", bulletinID: three, query: "?offset=9223372036854775807", offset: math.MaxInt64, total: 3, queries: 1},
 		{name: "no stories", bulletinID: none, queries: 2},
 	} {
@@ -162,13 +163,9 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 			}
 			var page repository.ListResult[models.BulletinStory]
 			decodeHandlerJSON(t, recorder, &page)
-			if page.Data == nil || len(page.Data) != test.rows || page.Total != test.total || page.Offset != test.offset {
-				t.Fatalf("body = %s, want %d rows of %d from %d", recorder.Body, test.rows, test.total, test.offset)
-			}
-			for i, row := range page.Data {
-				if want := stories[test.offset+i].ID; row.StoryID != want {
-					t.Errorf("row %d = story %d, want %d", i, row.StoryID, want)
-				}
+			sameStory := func(row models.BulletinStory, story models.Story) bool { return row.StoryID == story.ID }
+			if page.Data == nil || !slices.EqualFunc(page.Data, test.want, sameStory) || page.Total != test.total || page.Offset != test.offset {
+				t.Fatalf("body = %s, want stories %+v of %d from %d", recorder.Body, test.want, test.total, test.offset)
 			}
 		})
 	}
