@@ -4,6 +4,7 @@ package repository
 
 import (
 	"fmt"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -72,6 +73,49 @@ func TestStoryReadsIntegration_GetByIDJoinsVoice(t *testing.T) {
 	}
 }
 
+// Stories and voices both have id, created_at and updated_at columns, so
+// filtering and sorting on them must name the stories table.
+func TestStoryReadsIntegration_ListJoinsVoice(t *testing.T) {
+	f := newJoinedReadFixture(t)
+	repo := NewStoryRepository(f.tx)
+	first, second := f.stories[0].ID, f.stories[1].ID
+	now := time.Now().Truncate(time.Second)
+	for i, story := range f.stories {
+		at := now.Add(time.Duration(i-1) * time.Hour)
+		if err := f.tx.Model(&story).UpdateColumns(map[string]any{"created_at": at, "updated_at": at}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for field, since := range map[string]string{
+		"id":         strconv.FormatInt(first, 10),
+		"created_at": now.Add(-time.Hour).Format(time.RFC3339),
+		"updated_at": now.Add(-time.Hour).Format(time.RFC3339),
+	} {
+		t.Run(field, func(t *testing.T) {
+			f.queries.Store(0)
+			result, err := repo.List(t.Context(), &ListQuery{
+				Limit: 20,
+				Sort:  []SortField{{Field: field, Direction: SortDesc}},
+				Filters: []FilterCondition{
+					{Field: field, Operator: FilterGreaterOrEq, Values: []string{since}},
+					{Field: "id", Operator: FilterIn, Values: []string{strconv.FormatInt(first, 10), strconv.FormatInt(second, 10)}},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if count := f.queries.Load(); count != 2 {
+				t.Errorf("List queries = %d, want the count and the page", count)
+			}
+			if result.Total != 2 || len(result.Data) != 2 {
+				t.Fatalf("total = %d, rows = %d, want 2 each", result.Total, len(result.Data))
+			}
+			assertJoinedStory(t, &result.Data[0], second, false, f.voice)
+			assertJoinedStory(t, &result.Data[1], first, true, f.voice)
+		})
+	}
+}
+
 func TestStoryReadsIntegration_BulletinStoriesInOrder(t *testing.T) {
 	f := newJoinedReadFixture(t)
 	station := models.Station{Name: f.name}
@@ -125,8 +169,8 @@ func assertJoinedStory(t *testing.T, story *models.Story, id int64, hasVoice boo
 }
 
 // TestStoryReadsIntegration_ConcurrentListOutsideTransaction runs the count and
-// the page on separate connections, with the voice preload and soft-delete
-// scope each statement adds.
+// the page on separate connections, with the soft-delete scope each statement
+// adds and the voice join of the page.
 func TestStoryReadsIntegration_ConcurrentListOutsideTransaction(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	name := fmt.Sprintf("concurrent-list-%d", time.Now().UnixNano())

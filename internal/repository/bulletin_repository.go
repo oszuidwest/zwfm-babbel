@@ -129,12 +129,10 @@ var bulletinDefaultSort = []SortField{{Field: "created_at", Direction: SortDesc}
 
 // List retrieves bulletins with pagination, filtering, and sorting.
 func (r *BulletinRepository) List(ctx context.Context, query *ListQuery) (*ListResult[models.Bulletin], error) {
-	db := r.db.WithContext(ctx).
-		Model(&models.Bulletin{}).
-		Joins("Station")
+	db := r.db.WithContext(ctx).Model(&models.Bulletin{})
 
 	return ApplyListQuery[models.Bulletin](
-		db, query, bulletinFieldMapping, bulletinSearchFields, bulletinDefaultSort,
+		db, query, bulletinFieldMapping, bulletinSearchFields, bulletinDefaultSort, "Station",
 	)
 }
 
@@ -176,11 +174,10 @@ func (r *BulletinRepository) GetStationBulletins(
 ) (*ListResult[models.Bulletin], error) {
 	db := r.db.WithContext(ctx).
 		Model(&models.Bulletin{}).
-		Joins("Station").
 		Where("bulletins.station_id = ?", stationID)
 
 	return ApplyListQuery[models.Bulletin](
-		db, query, bulletinFieldMapping, bulletinSearchFields, bulletinDefaultSort,
+		db, query, bulletinFieldMapping, bulletinSearchFields, bulletinDefaultSort, "Station",
 	)
 }
 
@@ -190,12 +187,11 @@ func (r *BulletinRepository) GetStoryBulletinHistory(
 ) (*ListResult[models.Bulletin], error) {
 	db := r.db.WithContext(ctx).
 		Model(&models.Bulletin{}).
-		Joins("Station").
 		Joins("JOIN bulletin_stories ON bulletins.id = bulletin_stories.bulletin_id").
 		Where("bulletin_stories.story_id = ?", storyID)
 
 	return ApplyListQuery[models.Bulletin](
-		db, query, bulletinFieldMapping, bulletinSearchFields, bulletinDefaultSort,
+		db, query, bulletinFieldMapping, bulletinSearchFields, bulletinDefaultSort, "Station",
 	)
 }
 
