@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -41,7 +43,8 @@ func TestAuthSingletonGETsRejectQueryBeforeReadingSession(t *testing.T) {
 
 // Health checks may carry arbitrary probe parameters, so /health on the real
 // engine answers them instead of failing query validation. An active alert
-// is counted and keeps the 200.
+// is counted and keeps the 200. The access log leaves out a check that passes
+// and keeps one that fails.
 func TestHealthStillIgnoresQueryKeys(t *testing.T) {
 	cfg := &config.Config{Auth: config.AuthConfig{Method: config.AuthMethodLocal}}
 	authService, err := auth.NewService(buildAuthConfig(cfg), nil)
@@ -49,6 +52,10 @@ func TestHealthStillIgnoresQueryKeys(t *testing.T) {
 		t.Fatalf("auth.NewService: %v", err)
 	}
 	gin.SetMode(gin.TestMode)
+	var accessLog bytes.Buffer
+	defaultWriter := gin.DefaultWriter
+	gin.DefaultWriter = &accessLog
+	t.Cleanup(func() { gin.DefaultWriter = defaultWriter })
 	router := setupEngine(cfg, authService)
 	sqlDB := sql.OpenDB(pingableConnector{})
 	t.Cleanup(func() { _ = sqlDB.Close() })
@@ -62,6 +69,17 @@ func TestHealthStillIgnoresQueryKeys(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil ||
 		body.Status != "ok" || body.Service != "babbel-api" || body.Alerts != 1 {
 		t.Fatalf("response = %d %s, want the health check's 200 ok", rec.Code, rec.Body)
+	}
+	if accessLog.Len() != 0 {
+		t.Fatalf("access log = %q, want no line for a passed health check", accessLog.String())
+	}
+
+	_ = sqlDB.Close() // Every ping now fails.
+	for _, path := range []string{"/health", "/missing"} {
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+	}
+	if got := accessLog.String(); strings.Count(got, "\n") != 2 || !strings.Contains(got, "| 503 |") || !strings.Contains(got, "| 404 |") {
+		t.Fatalf("access log = %q, want a line for the failed health check and one for the unknown path", got)
 	}
 }
 
