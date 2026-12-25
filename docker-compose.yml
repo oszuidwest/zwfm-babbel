@@ -17,6 +17,10 @@ services:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       timeout: 20s
       retries: 10
+      # Check every second until MySQL is up. Without this, the first check
+      # runs after Docker's default interval of 30 s.
+      start_period: 60s
+      start_interval: 1s
     # Docker rotates the log files. Docker keeps a maximum of 3 files of 10 MB.
     logging:
       driver: "json-file"
