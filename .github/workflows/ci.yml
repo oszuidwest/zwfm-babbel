@@ -1,5 +1,5 @@
 ---
-# Hybrid: `go` delegates to go-ci.yml; `integration` stays inline (Node + compose + MySQL).
+# Hybrid: `go` delegates to go-ci.yml; the integration tests stay inline (Node + compose + MySQL).
 name: CI
 permissions:
   contents: read
@@ -14,9 +14,16 @@ jobs:
   go:
     uses: oszuidwest/.github-templates/.github/workflows/go-ci.yml@v3
 
-  integration:
-    name: Integration
+  # Each shard has its own MySQL and API, so suites in different shards share no
+  # state. tests/jest.testSequencer.js divides the suites.
+  api-tests:
+    name: API tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
       TZ: Europe/Amsterdam
 
@@ -39,24 +46,21 @@ jobs:
           node-version: '26.x'
           cache: 'npm'
 
-      - name: Setup Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
       - name: Install Node.js dependencies
         run: npm ci
 
       - name: Validate OpenAPI specification
+        if: matrix.shard == 1
         run: make validate-spec
 
       - name: Run unit tests (offline, no Docker)
+        if: matrix.shard == 1
         run: npm run test:unit
 
-      - name: Run complete tests
+      - name: Run API tests
         run: |
           mkdir -p audio/{processed,output,temp,voices,stories}
-          npm test || {
+          npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} || {
             echo "Test failed, showing debug info:"
             echo "Audio directory contents:"
             find audio -type f -ls || true
@@ -66,8 +70,32 @@ jobs:
             exit 1
           }
 
-      - name: Stop API before repository integration tests
-        run: docker compose stop babbel
+  go-integration:
+    name: Go integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Europe/Amsterdam
+
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Run Go integration tests
         run: make test-integration
+
+  # The ruleset on main requires a check with this name. It fails unless every
+  # job in `needs` succeeded, so a skipped or cancelled job also blocks a merge.
+  integration:
+    name: Integration
+    if: always()
+    needs: [api-tests, go-integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the integration jobs
+        env:
+          FAILED: ${{ needs.api-tests.result != 'success' || needs.go-integration.result != 'success' }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          [ "$FAILED" = "false" ]

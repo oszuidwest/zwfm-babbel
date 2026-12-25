@@ -119,7 +119,9 @@ stories → tts → settings → bulletins → bulletin-cleanup → automation �
 users → openapi-contract → validation
 ```
 
-Integration tests exclude `tests/lib/*.test.js`; those helper and validator unit tests run offline through `npm run test:unit`. Later integration tests depend on data created by earlier ones. Individual suites can be run in isolation when Docker is already running.
+Integration tests exclude `tests/lib/*.test.js`; those helper and validator unit tests run offline through `npm run test:unit`. Every suite creates its own data, so a suite also passes on its own.
+
+CI divides the suites over parallel jobs with Jest's `--shard`. Each job has its own MySQL and API. The `shard` method of the sequencer divides the suites by the durations in its `SECONDS` list.
 
 ## Test Generators
 
@@ -200,7 +202,7 @@ When adding new tests:
 3. Use `global.api`, `global.helpers`, and `global.resources` for shared functionality
 4. Track created resources with `global.resources.track()` for automatic cleanup
 5. For new resources, create a schema in `tests/lib/schemas/` and use generators
-6. Add the test file to `jest.testSequencer.js` in the correct position
+6. Add the test file to `ORDER` in `jest.testSequencer.js` in the correct position, and to `SECONDS` when it takes more than a second or two
 7. Add an npm script in `package.json`
 
 ## License
