@@ -287,7 +287,7 @@ Use this environment variable to set the log level:
 |---|---|---|
 | `BABBEL_LOG_LEVEL` | `4` | The value 5 or higher enables debug logs. Lower values set the info level. |
 
-Babbel writes one access log line for each request. The line does not include the query string. `BABBEL_LOG_LEVEL` does not change the access log.
+Babbel writes one access log line for each request, except for a `GET /health` that succeeds. The line does not include the query string. `BABBEL_LOG_LEVEL` does not change the access log.
 
 When Babbel maps a service error to an error response, or a bulletin job fails, the log level depends on the class of the error:
 
