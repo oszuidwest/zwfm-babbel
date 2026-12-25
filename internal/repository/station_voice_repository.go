@@ -40,10 +40,7 @@ var stationVoiceFieldMapping = FieldMapping{
 // List retrieves a paginated list of station-voice relationships with their
 // associated stations and voices.
 func (r *StationVoiceRepository) List(ctx context.Context, query *ListQuery) (*ListResult[models.StationVoice], error) {
-	db := r.db.WithContext(ctx).
-		Model(&models.StationVoice{}).
-		Joins("Station").
-		Joins("Voice")
+	db := r.db.WithContext(ctx).Model(&models.StationVoice{})
 
-	return ApplyListQuery[models.StationVoice](db, query, stationVoiceFieldMapping, nil, []SortField{{Field: "id", Direction: SortAsc}})
+	return ApplyListQuery[models.StationVoice](db, query, stationVoiceFieldMapping, nil, []SortField{{Field: "id", Direction: SortAsc}}, "Station", "Voice")
 }

@@ -302,22 +302,22 @@ func (r *StoryRepository) ExpireStoriesPastEndDate(ctx context.Context) (int64, 
 }
 
 var storyFieldMapping = FieldMapping{
-	"id":               {Column: "id", Type: filterInteger},
-	"title":            {Column: "title", Type: filterString},
-	"text":             {Column: "text", Type: filterString},
-	"voice_id":         {Column: "voice_id", Type: filterInteger, Nullable: true},
-	"audio_url":        {Column: "audio_file", Type: filterString},
-	"has_audio":        {Column: "(COALESCE(audio_file, '') != '')", Type: filterPresence},
-	"status":           {Column: "status", Type: filterEnum, Enum: []string{string(models.StoryStatusDraft), string(models.StoryStatusActive), string(models.StoryStatusExpired)}},
-	"start_date":       {Column: "start_date", Type: filterDate},
-	"end_date":         {Column: "end_date", Type: filterDate},
-	"duration_seconds": {Column: "duration_seconds", Type: filterNumber, Nullable: true},
-	"weekdays":         {Column: "weekdays", Type: filterBitmask},
-	"is_breaking":      {Column: "is_breaking", Type: filterBoolean},
-	"external_id":      {Column: "external_id", Type: filterString, Nullable: true},
-	"created_at":       {Column: "created_at", Type: filterDateTime},
-	"updated_at":       {Column: "updated_at", Type: filterDateTime},
-	"deleted_at":       {Column: "deleted_at", Type: filterDateTime, Nullable: true},
+	"id":               {Column: "stories.id", Type: filterInteger},
+	"title":            {Column: "stories.title", Type: filterString},
+	"text":             {Column: "stories.text", Type: filterString},
+	"voice_id":         {Column: "stories.voice_id", Type: filterInteger, Nullable: true},
+	"audio_url":        {Column: "stories.audio_file", Type: filterString},
+	"has_audio":        {Column: "(COALESCE(stories.audio_file, '') != '')", Type: filterPresence},
+	"status":           {Column: "stories.status", Type: filterEnum, Enum: []string{string(models.StoryStatusDraft), string(models.StoryStatusActive), string(models.StoryStatusExpired)}},
+	"start_date":       {Column: "stories.start_date", Type: filterDate},
+	"end_date":         {Column: "stories.end_date", Type: filterDate},
+	"duration_seconds": {Column: "stories.duration_seconds", Type: filterNumber, Nullable: true},
+	"weekdays":         {Column: "stories.weekdays", Type: filterBitmask},
+	"is_breaking":      {Column: "stories.is_breaking", Type: filterBoolean},
+	"external_id":      {Column: "stories.external_id", Type: filterString, Nullable: true},
+	"created_at":       {Column: "stories.created_at", Type: filterDateTime},
+	"updated_at":       {Column: "stories.updated_at", Type: filterDateTime},
+	"deleted_at":       {Column: "stories.deleted_at", Type: filterDateTime, Nullable: true},
 }
 
 var storySearchFields = []string{"title", "text"}
@@ -325,10 +325,10 @@ var storySearchFields = []string{"title", "text"}
 // List retrieves stories with filtering, sorting, and pagination.
 // query.Trashed controls inclusion of soft-deleted stories.
 func (r *StoryRepository) List(ctx context.Context, query *ListQuery) (*ListResult[models.Story], error) {
-	db := r.db.WithContext(ctx).Model(&models.Story{}).Preload("Voice")
+	db := r.db.WithContext(ctx).Model(&models.Story{})
 	db = ApplySoftDeleteFilter(db, query.Trashed)
 
-	return ApplyListQuery[models.Story](db, query, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}})
+	return ApplyListQuery[models.Story](db, query, storyFieldMapping, storySearchFields, []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}}, "Voice")
 }
 
 // BulletinStoryData contains a story selected for a bulletin and the
