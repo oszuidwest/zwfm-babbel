@@ -64,7 +64,7 @@ async function globalSetup() {
     compose('down', '-v');
 
     console.log('\nStep 2/4: Starting MySQL...');
-    // Returns before MySQL is ready, so MySQL initializes during the build.
+    // MySQL initializes during the build; depends_on makes the API wait for it.
     compose('up', '-d', 'mysql');
 
     console.log('\nStep 3/4: Building and starting the API...');
