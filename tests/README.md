@@ -8,7 +8,7 @@ Comprehensive Jest-based integration test suite for the Babbel API, providing fu
 # Install dependencies
 npm install
 
-# Run all tests (starts Docker, runs tests, cleans up)
+# Run all API tests in Docker (the containers keep running)
 npm test
 
 # Run tests without Docker setup (containers already running)
@@ -175,7 +175,7 @@ MYSQL_PASSWORD=babbel
 MYSQL_DATABASE=babbel
 
 # Docker Control
-JEST_SKIP_DOCKER=true            # Skip Docker setup/teardown
+JEST_SKIP_DOCKER=true            # Skip Docker setup
 JEST_STOP_DOCKER=true            # Stop containers after tests
 
 # TTS Testing

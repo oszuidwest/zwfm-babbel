@@ -40,8 +40,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Start building the image and pulling MySQL
-        # Both run on while the next steps install the tools. The Jest setup
-        # joins them when they still run, and tries again when one failed.
+        # Best effort: the Jest setup also builds the image and pulls MySQL.
         run: |
           docker compose build > /dev/null 2>&1 &
           docker compose pull mysql > /dev/null 2>&1 &
@@ -71,14 +70,13 @@ jobs:
 
       - name: Run API tests
         run: |
-          mkdir -p audio/{processed,output,temp,voices,stories}
+          mkdir -p audio
           npm test -- --testPathPatterns='${{ matrix.pattern }}' || {
             echo "Test failed, showing debug info:"
             echo "Audio directory contents:"
             find audio -type f -ls || true
             echo "Docker logs:"
-            docker compose logs babbel || true
-            docker compose logs mysql || true
+            docker compose logs babbel mysql || true
             exit 1
           }
 
