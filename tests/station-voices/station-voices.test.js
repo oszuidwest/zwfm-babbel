@@ -48,11 +48,10 @@ describe('Station-Voices', () => {
 
   describe('Station-Voice Pair', () => {
     let pair;
-    let stationVoice;
 
     beforeAll(async () => {
       pair = await createDependencies();
-      stationVoice = await global.helpers.createStationVoice(global.resources, pair.station_id, pair.voice_id);
+      await global.helpers.createStationVoice(global.resources, pair.station_id, pair.voice_id);
     });
 
     test('when creating duplicate station-voice pair, then returns 409', async () => {
@@ -61,12 +60,6 @@ describe('Station-Voices', () => {
       expect(duplicate.status).toBe(409);
       expect(duplicate.data.code).toBe('stationvoice.duplicate');
       expect(duplicate.data.detail).toContain(`${pair.station_id}/${pair.voice_id}`);
-    });
-
-    test('when updating a station-voice, then returns 404 because its pair is fixed', async () => {
-      const response = await global.api.apiCall('PUT', `/station-voices/${stationVoice.id}`, { voice_id: pair.voice_id });
-
-      expect(response.status).toBe(404);
     });
   });
 

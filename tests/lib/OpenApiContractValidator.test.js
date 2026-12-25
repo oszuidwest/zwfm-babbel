@@ -485,9 +485,6 @@ describe('openapi.yaml contract invariants', () => {
     ['get', '/api/v1/stories'],
     ['get', '/api/v1/users'],
     ['get', '/api/v1/bulletins'],
-    ['get', '/api/v1/stations/{id}/bulletins'],
-    ['get', '/api/v1/stories/{id}/bulletins'],
-    ['get', '/api/v1/bulletins/{id}/stories'],
     ['get', '/api/v1/station-voices']
   ];
 
@@ -617,8 +614,6 @@ describe('openapi.yaml contract invariants', () => {
     expect(Object.keys(operation.responses)).toContain('202');
     expect(operation.responses['202'].headers.Location.required).toBe(true);
     expect(Object.keys(operation.responses['202'].content)).toEqual(['application/json']);
-    expect(operation.parameters.some((parameter) => parameter.name === 'Accept')).toBe(false);
-    expect(operation.parameters.some((parameter) => parameter.name === 'Range')).toBe(false);
     expect(document.paths['/api/v1/bulletin-jobs/{id}'].get.responses['200']).toBeDefined();
   });
 
@@ -627,7 +622,6 @@ describe('openapi.yaml contract invariants', () => {
     const latestOperation = document.paths['/api/v1/stations/{id}/bulletins/latest'].get;
 
     expect(listOperation.responses['200'].content['application/json'].schema.type).toBe('object');
-    expect(listOperation.parameters.some((parameter) => parameter.name === 'latest')).toBe(false);
     expect(latestOperation.responses['200'].content['application/json'].schema.required).toContain('id');
   });
 

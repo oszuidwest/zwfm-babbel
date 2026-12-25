@@ -13,7 +13,6 @@ module.exports = {
 
   query: {
     sortableFields: ['id', 'name', 'created_at', 'updated_at'],
-    filterableFields: ['id', 'name'],
     selectableFields: ['id', 'name', 'created_at', 'updated_at']
   }
 };

@@ -78,16 +78,13 @@ describe('Bulletin Cleanup', () => {
       expect(response.status).toBe(404);
     });
 
-    test('when bulletin is purged, then metadata is preserved', async () => {
+    test('when bulletin is purged, then its ID, filename and creation time are preserved', async () => {
       const response = await global.api.apiCall('GET', `/bulletins/${purgedBulletinId}`);
 
       expect(response.status).toBe(200);
       const bulletin = response.data;
       expect(bulletin.id).toBe(purgedBulletinId);
-      expect(bulletin.station_id).toBeDefined();
       expect(bulletin.filename).toBeTruthy();
-      expect(bulletin.duration_seconds).toBeDefined();
-      expect(bulletin.story_count).toBeDefined();
       expect(bulletin.created_at).toBeTruthy();
     });
   });

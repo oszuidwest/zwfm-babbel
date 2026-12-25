@@ -43,6 +43,15 @@ function getFilterContracts(endpoint) {
   }));
 }
 
+// Groups fields whose values the API parses in the same way. A presence filter
+// such as has_audio is a boolean without in.
+function filterType({ value, operators }) {
+  if (value.enum) return 'enum';
+  if (value.type === 'boolean' && !operators.in) return 'presence';
+  if (value.maximum !== undefined) return 'bitmask';
+  return value.format ?? value.type;
+}
+
 // Returns valid literals.
 function filterExamples({ value }) {
   if (value.enum) return value.enum.map(String);
@@ -72,20 +81,27 @@ function boundaryValues({ value }) {
   return [];
 }
 
-// Returns [operator, raw] pairs covering implicit equality ('') and every
-// documented operator, alias, and null value, plus each boundary value with
-// eq. Callers must URL-encode raw.
-function validFilterCases(contract) {
+// Operators that follow the same code as eq, gte or in, so only everyCase tests
+// them. Any other documented operator is tested for every field.
+const SHARED_OPERATORS = ['ne', 'not', 'gt', 'lt', 'lte', 'between'];
+
+// Returns [operator, raw] pairs. With everyCase they cover implicit equality
+// ('') and every documented operator, alias, null value and timestamp spelling.
+// Callers must URL-encode raw.
+function validFilterCases(contract, everyCase) {
   const examples = filterExamples(contract);
   const [first] = examples;
-  const cases = [['', first]];
+  const cases = everyCase ? [['', first]] : [];
   for (const operator of Object.keys(contract.operators)) {
-    if (operator === 'null') cases.push(['null', 'true'], ['null', 'false']);
+    if (!everyCase && SHARED_OPERATORS.includes(operator)) continue;
+    if (operator === 'null') cases.push(['null', 'true'], ...(everyCase ? [['null', 'false']] : []));
     else if (operator === 'in') cases.push(['in', examples.join(',')]);
     else if (operator === 'between') cases.push(['between', `${first},${examples.at(-1)}`]);
     else cases.push([operator, first]);
   }
-  for (const value of boundaryValues(contract)) cases.push(['eq', value]);
+  if (everyCase || contract.value.format !== 'date-time') {
+    for (const value of boundaryValues(contract)) cases.push(['eq', value]);
+  }
   return cases;
 }
 
@@ -101,7 +117,7 @@ function invalidFilterExample({ value }) {
   return undefined;
 }
 
-function invalidFilterCases(contract) {
+function invalidFilterCases(contract, everyCase) {
   const { operators } = contract;
   const [valid] = filterExamples(contract);
   const invalid = invalidFilterExample(contract);
@@ -113,9 +129,11 @@ function invalidFilterCases(contract) {
         ? 'out_of_range'
         : 'invalid_format';
     cases.push(['eq', invalid, code]);
-    if (operators.in) cases.push(['in', `${valid},${invalid}`, code]);
-    if (operators.between) cases.push(['between', `${valid},${invalid}`, code]);
-    if (operators.band) cases.push(['band', invalid, code]);
+    if (everyCase) {
+      if (operators.in) cases.push(['in', `${valid},${invalid}`, code]);
+      if (operators.between) cases.push(['between', `${valid},${invalid}`, code]);
+      if (operators.band) cases.push(['band', invalid, code]);
+    }
   }
   for (const [operator, raw] of [['like', '1'], ['in', `${valid},${valid}`], ['gte', valid], ['null', 'true']]) {
     if (!operators[operator]) cases.push([operator, raw, 'unsupported']);
@@ -128,6 +146,7 @@ module.exports = {
   declaresQueryParameter,
   getFilterContracts,
   getJsonRequestSchema,
+  filterType,
   validFilterCases,
   invalidFilterCases
 };

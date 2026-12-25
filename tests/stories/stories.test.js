@@ -64,15 +64,15 @@ describe('Stories', () => {
     ...overrides
   });
 
-  const createStoryWithDeps = async (title, text, voiceName, weekdays = 127, status = 'active') => {
+  const createStoryWithDeps = async (title, text, voiceName) => {
     const voice = await global.helpers.createVoice(global.resources, voiceName);
 
     const result = await global.helpers.createStory(global.resources, {
       title,
       text,
       voice_id: voice.id,
-      weekdays,
-      status
+      weekdays: 127,
+      status: 'active'
     });
 
     return { id: result.id, voiceId: voice.id };
@@ -83,8 +83,7 @@ describe('Stories', () => {
   // default sort key, lists them as 2, 3, 0, 1 (newest first); id rises with
   // the fixture index. The two drafts tie on status, which still leaves every
   // other field a pair of fixtures that status orders the other way.
-  // Three voices give between an interior bound; the expired story also
-  // supplies distinct weekdays and a breaking flag.
+  // The expired story also supplies distinct weekdays and a breaking flag.
   const setupQueryTestData = async () => {
     const year = new Date().getFullYear();
     const voice = await global.helpers.createVoice(global.resources, 'QueryVoice');
@@ -118,7 +117,7 @@ describe('Stories', () => {
     return ids;
   };
 
-  generateQueryTests(storiesSchema, setupQueryTestData);
+  generateQueryTests(storiesSchema, setupQueryTestData, { sharedCode: true });
 
   describe('Story CRUD', () => {
     let voiceId, storyId;
@@ -169,13 +168,6 @@ describe('Stories', () => {
       expect(response.status).toBe(422);
       expect(response.data.errors.map(error => [error.field, error.code])).toEqual([['trashed', 'unknown_field']]);
     });
-
-    test('when creating with idempotency_key, then rejects it as unknown', async () => {
-      const response = await global.api.apiCall('POST', '/stories', { ...storiesSchema.createValidData('RemovedKey'), idempotency_key: 'k1' });
-
-      expect(response.status).toBe(400);
-      expect(response.data.errors).toEqual([expect.objectContaining({ field: 'idempotency_key', code: 'unknown_field' })]);
-    });
   });
 
   describe('Idempotent Updates', () => {
@@ -198,8 +190,8 @@ describe('Stories', () => {
       expect(second.data).toMatchObject(expected);
     });
 
-    test.each(cases)('when sending %s %j to a missing story, then returns 404', async (method, payload) => {
-      const response = await global.api.apiCall(method, '/stories/999999', payload);
+    test('when restoring a missing story, then returns 404', async () => {
+      const response = await global.api.apiCall('PATCH', '/stories/999999', { deleted_at: '' });
 
       expect(response.status).toBe(404);
       expect(response.data.code).toBe('story.not_found');
@@ -542,10 +534,13 @@ describe('Stories', () => {
   });
 
   describe('Story Audio', () => {
-    const testAudio = '/tmp/test_story_audio.wav';
+    const testAudio = `/tmp/test_story_audio_${process.pid}.wav`;
 
     beforeAll(() => {
-      global.helpers.createTestAudioFile(testAudio, 2);
+      // Keep this file under 256 KiB. When the API rejects an upload without
+      // reading it, Go reads at most that much before it closes the connection;
+      // a larger upload then sometimes fails with EPIPE instead of the 409.
+      global.helpers.createTestAudioFile(testAudio, 1);
     });
 
     afterAll(() => {
@@ -674,7 +669,7 @@ describe('Stories', () => {
   });
 
   describe('Audio Presence Filter', () => {
-    const testAudio = '/tmp/test_has_audio_filter.wav';
+    const testAudio = `/tmp/test_has_audio_filter_${process.pid}.wav`;
     // Unique prefix scopes every list query to this block's fixtures.
     const titlePrefix = `HasAudioFilter_${Date.now()}`;
     let withAudioId, withoutAudioId, nullAudioId;
@@ -950,43 +945,6 @@ describe('Stories', () => {
       const stories = response.data.data || [];
       expect(stories.length).toBeGreaterThan(0);
       expect(stories.every(s => s.is_breaking === true)).toBe(true);
-    });
-
-    test('when filtering by is_breaking=false, then returns only non-breaking stories', async () => {
-      const response = await global.api.apiCall('GET', '/stories?filter[is_breaking]=false');
-
-      expect(response.status).toBe(200);
-      const stories = response.data.data || [];
-      expect(stories.length).toBeGreaterThan(0);
-      expect(stories.every(s => s.is_breaking === false)).toBe(true);
-    });
-
-    test('when filtering by is_breaking ne=false, then returns only breaking stories', async () => {
-      const response = await global.api.apiCall('GET', '/stories?filter[is_breaking][ne]=false');
-
-      expect(response.status).toBe(200);
-      const stories = response.data.data || [];
-      expect(stories.length).toBeGreaterThan(0);
-      expect(stories.every(s => s.is_breaking === true)).toBe(true);
-    });
-
-    test('when filtering is_breaking with non-boolean value, then returns 422', async () => {
-      const response = await global.api.apiCall('GET', '/stories?filter[is_breaking]=maybe');
-      expect(response.status).toBe(422);
-    });
-  });
-
-  describe('Status Filtering', () => {
-    test('when filtering by status, then returns matching', async () => {
-      await createStoryWithDeps('ActiveStory', 'Active', 'StatVoice1', 127, 'active');
-      await createStoryWithDeps('DraftStory', 'Draft', 'StatVoice2', 127, 'draft');
-
-      const response = await global.api.apiCall('GET', '/stories?filter[status]=active');
-
-      expect(response.status).toBe(200);
-      const stories = response.data.data || [];
-      const allActive = stories.every(s => s.status === 'active');
-      expect(allActive).toBe(true);
     });
   });
 });

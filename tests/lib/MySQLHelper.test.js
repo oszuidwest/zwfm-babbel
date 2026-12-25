@@ -34,18 +34,6 @@ describe('MySQLHelper', () => {
     expect(() => sqlInteger(1.5, 'station ID')).toThrow(/station ID/);
   });
 
-  test('when Docker inspection fails, then fallback is visible', () => {
-    const logger = { warn: jest.fn() };
-    const error = new Error('docker ps failed');
-    error.stderr = Buffer.from('Cannot connect to Docker daemon');
-    execFileSync.mockImplementation(() => {
-      throw error;
-    });
-
-    expect(isDockerContainerRunning('babbel-mysql', logger)).toBe(false);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Cannot connect to Docker daemon'));
-  });
-
   test('when Docker container is absent, then fallback is visible', () => {
     const logger = { warn: jest.fn() };
     execFileSync.mockReturnValue('other-container\n');

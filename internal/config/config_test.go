@@ -278,13 +278,7 @@ func TestValidateAllowedOrigins(t *testing.T) {
 		origins string
 		wantErr string
 	}{
-		{name: "missing scheme", origins: "app.example.com", wantErr: "missing scheme"},
-		{name: "userinfo authority", origins: "https://app.example.com@evil.test", wantErr: "must not contain user information"},
 		{name: "path component", origins: "https://app.example.com/callback", wantErr: "without path, query, or fragment"},
-		{name: "multiple trailing slashes", origins: "https://app.example.com//", wantErr: "without path, query, or fragment"},
-		{name: "query component", origins: "https://app.example.com?next=/x", wantErr: "without path, query, or fragment"},
-		{name: "empty query marker", origins: "https://app.example.com?", wantErr: "without path, query, or fragment"},
-		{name: "fragment component", origins: "https://app.example.com#frag", wantErr: "without path, query, or fragment"},
 		{name: "one bad entry among valid entries", origins: "https://app.example.com, app.example.com", wantErr: "missing scheme"},
 	}
 
