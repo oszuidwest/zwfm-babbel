@@ -15,8 +15,12 @@ import (
 // mysqlDSN runs the session in UTC. MySQL then sends and reads TIMESTAMP
 // values as UTC; local wall-clock time would repeat an hour at the autumn
 // clock change and shift values written in that hour.
+//
+// interpolateParams puts the values into the SQL text, so a statement takes
+// one round trip instead of a prepare and an execute. The driver's escaping is
+// safe with utf8mb4, but not with every multibyte charset.
 func mysqlDSN(cfg *config.Config) string {
-	return fmt.Sprintf("%s:%s@tcp(%s)/%s?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%%27%%2B00%%3A00%%27&clientFoundRows=true&timeout=%s&readTimeout=%s&writeTimeout=%s",
+	return fmt.Sprintf("%s:%s@tcp(%s)/%s?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%%27%%2B00%%3A00%%27&clientFoundRows=true&interpolateParams=true&timeout=%s&readTimeout=%s&writeTimeout=%s",
 		cfg.Database.User,
 		cfg.Database.Password,
 		cfg.Database.Host,

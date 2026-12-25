@@ -3,6 +3,7 @@
 package database
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/config"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
+	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
 )
 
@@ -55,6 +58,33 @@ func TestNewGormDBKeepsTimestampsInTheRepeatedHour(t *testing.T) {
 		if got[i].Epoch != want[i].Unix() || !got[i].At.Equal(want[i]) {
 			t.Errorf("row %d = %s (epoch %d), want %s (epoch %d)", i,
 				got[i].At.UTC().Format(time.RFC3339), got[i].Epoch, want[i].Format(time.RFC3339), want[i].Unix())
+		}
+	}
+}
+
+// A date-time filter accepts these two values, the first and the last instant.
+// Bound as time.Time, MySQL refuses both in interpolated SQL (error 1525).
+func TestNewGormDBFiltersOnTheFirstAndLastDateTime(t *testing.T) {
+	tx := openAppDB(t).Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	t.Cleanup(func() { tx.Rollback() })
+	station := models.Station{Name: "edge date-times"}
+	if err := tx.Create(&station).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, filter := range []repository.FilterCondition{
+		{Field: "created_at", Operator: repository.FilterGreaterOrEq, Values: []string{"0001-01-01T00:00:00Z"}},
+		{Field: "created_at", Operator: repository.FilterLessOrEq, Values: []string{"9999-12-31T23:59:59.9999999Z"}},
+	} {
+		got, err := repository.NewStationRepository(tx).List(t.Context(), &repository.ListQuery{Limit: 1, Filters: []repository.FilterCondition{
+			{Field: "id", Operator: repository.FilterEquals, Values: []string{strconv.FormatInt(station.ID, 10)}}, filter,
+		}})
+		if err != nil {
+			t.Errorf("%s %s: %v", filter.Operator, filter.Values[0], err)
+		} else if got.Total != 1 || len(got.Data) != 1 {
+			t.Errorf("%s %s: total %d with %d rows, want the station", filter.Operator, filter.Values[0], got.Total, len(got.Data))
 		}
 	}
 }
