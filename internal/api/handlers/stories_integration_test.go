@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
+	"gorm.io/gorm"
 )
 
 // A client that sends the ETag it read in If-Match cannot overwrite a change
@@ -94,5 +96,85 @@ func TestStoryIfMatchIntegration(t *testing.T) {
 	}
 	if saved.Text != "Newsroom edit" || !saved.IsBreaking || saved.Status != models.StoryStatusActive || saved.Title != "Restored" {
 		t.Fatalf("saved story = %+v", saved)
+	}
+}
+
+// The total and the 404 stay right when the count and the lookup of the
+// bulletin are skipped.
+func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	queries := 0
+	if err := db.Callback().Query().Before("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }); err != nil {
+		t.Fatal(err)
+	}
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	t.Cleanup(func() { tx.Rollback() })
+	today := models.Date(time.Now())
+	station := models.Station{Name: t.Name()}
+	stories := []models.Story{
+		{Title: "First", StartDate: today, EndDate: today},
+		{Title: "Second", StartDate: today, EndDate: today},
+		{Title: "Third", StartDate: today, EndDate: today},
+	}
+	for _, record := range []any{&station, &stories} {
+		if err := tx.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	bulletins := []models.Bulletin{{StationID: station.ID, Filename: "three.wav"}, {StationID: station.ID, Filename: "none.wav"}}
+	if err := tx.Create(&bulletins).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewBulletinRepository(tx)
+	if err := repo.LinkStories(t.Context(), bulletins[0].ID, []int64{stories[0].ID, stories[1].ID, stories[2].ID}); err != nil {
+		t.Fatal(err)
+	}
+	three, none := bulletins[0].ID, bulletins[1].ID
+	h := NewHandlers(HandlersDeps{BulletinSvc: services.NewBulletinService(services.BulletinServiceDeps{BulletinRepo: repo})})
+	router := gin.New()
+	router.GET("/bulletins/:id/stories", h.GetBulletinStories)
+
+	for _, test := range []struct {
+		name       string
+		bulletinID int64
+		query      string
+		status     int
+		rows       int
+		total      int64
+		queries    int
+	}{
+		{name: "page not full", bulletinID: three, status: http.StatusOK, rows: 3, total: 3, queries: 1},
+		{name: "full page", bulletinID: three, query: "?limit=3", status: http.StatusOK, rows: 3, total: 3, queries: 2},
+		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", status: http.StatusOK, rows: 1, total: 3, queries: 1},
+		{name: "offset past the end", bulletinID: three, query: "?offset=3", status: http.StatusOK, total: 3, queries: 2},
+		{name: "no stories", bulletinID: none, status: http.StatusOK, queries: 2},
+		{name: "unknown bulletin", bulletinID: none + 1000, status: http.StatusNotFound, queries: 2},
+		{name: "unknown bulletin with offset", bulletinID: none + 1000, query: "?offset=3", status: http.StatusNotFound, queries: 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			queries = 0
+			recorder := httptest.NewRecorder()
+			path := "/bulletins/" + strconv.FormatInt(test.bulletinID, 10) + "/stories" + test.query
+			router.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+			if recorder.Code != test.status || queries != test.queries {
+				t.Fatalf("status = %d after %d queries, want %d after %d; body=%s", recorder.Code, queries, test.status, test.queries, recorder.Body)
+			}
+			if test.status != http.StatusOK {
+				return
+			}
+			var page struct {
+				Data  []models.BulletinStory `json:"data"`
+				Total int64                  `json:"total"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &page); err != nil {
+				t.Fatal(err)
+			}
+			if page.Data == nil || len(page.Data) != test.rows || page.Total != test.total {
+				t.Fatalf("body = %s, want %d rows of %d", recorder.Body, test.rows, test.total)
+			}
+		})
 	}
 }

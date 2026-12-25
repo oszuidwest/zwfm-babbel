@@ -91,8 +91,8 @@ func TestStoryReadsIntegration_BulletinStoriesInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count := f.queries.Load(); count != 2 {
-		t.Fatalf("GetBulletinStories queries = %d, want 2", count)
+	if count := f.queries.Load(); count != 1 {
+		t.Fatalf("GetBulletinStories queries = %d, want 1", count)
 	}
 	if total != 2 || len(got) != 2 {
 		t.Fatalf("total = %d, rows = %d, want 2 each", total, len(got))
