@@ -1,4 +1,4 @@
-// Shared database state requires dependency-ordered suites.
+// Runs the suites in a fixed order; unlisted suites run last.
 const Sequencer = require('@jest/test-sequencer').default;
 
 class CustomSequencer extends Sequencer {
