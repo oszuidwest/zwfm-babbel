@@ -474,8 +474,8 @@ func validLiteral(t filterType, raw string) bool {
 		return err == nil && !math.IsNaN(value) && !math.IsInf(value, 0) && !strings.ContainsAny(raw, "xX_")
 	case filterDate:
 		// MySQL has no leap year 0 and fails on 0000-02-29.
-		date, err := time.Parse(time.DateOnly, raw)
-		return err == nil && date.Year() > 0
+		_, err := time.Parse(time.DateOnly, raw)
+		return err == nil && raw != "0000-02-29"
 	}
 	return false
 }
