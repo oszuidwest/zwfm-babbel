@@ -473,15 +473,16 @@ func validLiteral(t filterType, raw string) bool {
 		// ParseFloat also accepts non-finite values and Go hex/underscore syntax.
 		return err == nil && !math.IsNaN(value) && !math.IsInf(value, 0) && !strings.ContainsAny(raw, "xX_")
 	case filterDate:
-		_, err := time.Parse(time.DateOnly, raw)
-		return err == nil
+		// MySQL has no leap year 0 and fails on 0000-02-29.
+		date, err := time.Parse(time.DateOnly, raw)
+		return err == nil && date.Year() > 0
 	}
 	return false
 }
 
 // parseDateTime parses raw, reading layouts without a zone in loc, and returns
-// the time as MySQL text in UTC, the session's zone. Only years 1 to 9999 can
-// be bound. A time.Time fails at both ends of that range: the driver writes
+// the time as MySQL text in UTC, the session's zone. Years outside 1 to 9999
+// are refused. A time.Time fails at both ends of that range: the driver writes
 // the first instant as '0000-00-00', and MySQL rounds nanoseconds in the last
 // second up to year 10000. The text therefore stops at microseconds.
 func parseDateTime(raw string, loc *time.Location) (string, error) {

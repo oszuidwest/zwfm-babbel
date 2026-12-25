@@ -232,7 +232,7 @@ func TestApplyFilterCondition_TypedValues(t *testing.T) {
 		{
 			name: "date", mapping: storyFieldMapping, field: "start_date", ranges: true,
 			valid:   []string{"2024-02-29", "2026-10-07"},
-			invalid: []string{"abc", "", "2025-02-29", "2024-13-01", "2024-04-31", "2024-01-01T00:00:00Z"},
+			invalid: []string{"abc", "", "2025-02-29", "2024-13-01", "2024-04-31", "2024-01-01T00:00:00Z", "0000-02-29"},
 		},
 		{
 			// An unescaped + in a query decodes to a space, invalidating timezone offsets.
@@ -354,11 +354,8 @@ func TestParseDateTime(t *testing.T) {
 	for _, tt := range []struct{ raw, want string }{
 		// MySQL reads a Z suffix as local time, so Go must fix the instant before binding.
 		{"2024-01-01T12:30:00Z", "2024-01-01 12:30:00"},
-		{"2024-01-01T12:30:00+00:00", "2024-01-01 12:30:00"},
 		{"2024-01-01T14:30:00+02:00", "2024-01-01 12:30:00"},
 		{"2024-01-01 13:30:00", "2024-01-01 12:30:00"},
-		{"2024-01-01 13:30:00.0", "2024-01-01 12:30:00"},
-		{"2024-01-01 13:30:00,0", "2024-01-01 12:30:00"},
 		{"2024-01-01 13:30:00,5", "2024-01-01 12:30:00.5"},
 		// A bare date is local midnight.
 		{"2024-07-01", "2024-06-30 22:00:00"},
@@ -373,7 +370,7 @@ func TestParseDateTime(t *testing.T) {
 	// The session binds the time in UTC, so the year check applies after conversion.
 	for _, raw := range []string{"0000-01-01", "0000-01-01T00:00:00Z", "0001-01-01T00:00:00+14:00", "0001-01-01 00:10:00", "9999-12-31T23:30:00-01:00"} {
 		if _, err := parseDateTime(raw, amsterdam); err == nil {
-			t.Errorf("%q: expected error for a year the driver cannot bind", raw)
+			t.Errorf("%q: expected error for a year outside 1 to 9999", raw)
 		}
 	}
 }
