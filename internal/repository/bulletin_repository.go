@@ -136,36 +136,16 @@ func (r *BulletinRepository) List(ctx context.Context, query *ListQuery) (*ListR
 	return listBulletins(r.db.WithContext(ctx), query)
 }
 
-// GetBulletinStories retrieves stories included in a specific bulletin with pagination.
-func (r *BulletinRepository) GetBulletinStories(
-	ctx context.Context, bulletinID int64, limit, offset int,
-) ([]models.BulletinStory, int64, error) {
-	var bulletinStories []models.BulletinStory
-
-	query := r.db.WithContext(ctx).
-		Where("bulletin_id = ?", bulletinID).
-		Order("story_order ASC")
-	query = applyPagination(query, limit, offset)
-
-	if err := query.Find(&bulletinStories).Error; err != nil {
-		return nil, 0, ParseDBError(err)
-	}
-
-	// A page that is not full ends the list and gives the total. An empty page
-	// after an offset does not: the offset can be past the end.
-	if n := len(bulletinStories); n < limit && (n > 0 || offset == 0) {
-		return bulletinStories, int64(offset + n), nil
-	}
-
-	var total int64
+// GetBulletinStories retrieves all stories of a bulletin in playback order.
+func (r *BulletinRepository) GetBulletinStories(ctx context.Context, bulletinID int64) ([]models.BulletinStory, error) {
+	var stories []models.BulletinStory
 	if err := r.db.WithContext(ctx).
-		Model(&models.BulletinStory{}).
 		Where("bulletin_id = ?", bulletinID).
-		Count(&total).Error; err != nil {
-		return nil, 0, ParseDBError(err)
+		Order("story_order ASC").
+		Find(&stories).Error; err != nil {
+		return nil, ParseDBError(err)
 	}
-
-	return bulletinStories, total, nil
+	return stories, nil
 }
 
 // GetStationBulletins retrieves bulletins for a specific station with pagination.

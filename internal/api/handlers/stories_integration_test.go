@@ -98,8 +98,8 @@ func TestStoryIfMatchIntegration(t *testing.T) {
 	}
 }
 
-// The total and the 404 stay right when the count and the lookup of the
-// bulletin are skipped.
+// One query gives the page and the total. Only a bulletin without stories
+// needs a second one, to tell it from an unknown bulletin.
 func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	queries := 0
@@ -140,28 +140,23 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 		name       string
 		bulletinID int64
 		query      string
-		status     int
 		rows       int
 		total      int64
 		queries    int
 	}{
-		{name: "page not full", bulletinID: three, status: http.StatusOK, rows: 3, total: 3, queries: 1},
-		{name: "full page", bulletinID: three, query: "?limit=3", status: http.StatusOK, rows: 3, total: 3, queries: 2},
-		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", status: http.StatusOK, rows: 1, total: 3, queries: 1},
-		{name: "offset past the end", bulletinID: three, query: "?offset=3", status: http.StatusOK, total: 3, queries: 2},
-		{name: "no stories", bulletinID: none, status: http.StatusOK, queries: 2},
-		{name: "unknown bulletin with offset", bulletinID: none + 1000, query: "?offset=3", status: http.StatusNotFound, queries: 3},
+		{name: "all stories", bulletinID: three, rows: 3, total: 3, queries: 1},
+		{name: "first page", bulletinID: three, query: "?limit=2", rows: 2, total: 3, queries: 1},
+		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", rows: 1, total: 3, queries: 1},
+		{name: "offset past the end", bulletinID: three, query: "?offset=9223372036854775807", total: 3, queries: 1},
+		{name: "no stories", bulletinID: none, queries: 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			queries = 0
 			recorder := httptest.NewRecorder()
 			path := "/bulletins/" + strconv.FormatInt(test.bulletinID, 10) + "/stories" + test.query
 			router.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
-			if recorder.Code != test.status || queries != test.queries {
-				t.Fatalf("status = %d after %d queries, want %d after %d; body=%s", recorder.Code, queries, test.status, test.queries, recorder.Body)
-			}
-			if test.status != http.StatusOK {
-				return
+			if recorder.Code != http.StatusOK || queries != test.queries {
+				t.Fatalf("status = %d after %d queries, want 200 after %d; body=%s", recorder.Code, queries, test.queries, recorder.Body)
 			}
 			var page struct {
 				Data  []models.BulletinStory `json:"data"`

@@ -207,17 +207,21 @@ func (h *Handlers) GetBulletinStories(c *gin.Context) {
 		return
 	}
 
-	stories, total, err := h.bulletinSvc.GetBulletinStories(c.Request.Context(), bulletinID, limit, offset)
+	// A bulletin has few stories (see models.MaxFormatStoryBlocks), so one query
+	// for all of them gives both the page and the total.
+	stories, err := h.bulletinSvc.GetBulletinStories(c.Request.Context(), bulletinID)
 	if err != nil {
 		handleServiceError(c, err, "Bulletin")
 		return
 	}
+	total := len(stories)
 	// Any story proves that the bulletin exists.
 	if total == 0 && !requireExists(c, "Bulletin", bulletinID, h.bulletinSvc.Exists) {
 		return
 	}
 
-	utils.PaginatedResponse(c, stories, total, limit, offset)
+	start := min(offset, total)
+	utils.PaginatedResponse(c, stories[start:min(start+limit, total)], int64(total), limit, offset)
 }
 
 // GetStationBulletins returns a paginated list of a station's bulletins.
