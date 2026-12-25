@@ -471,10 +471,12 @@ GET    /api/v1/bulletins/{id}/audio            # Download bulletin audio
 
 ### Quick Start
 
+The development setup needs Docker Engine 25 or later and Docker Compose 2.24 or later.
+
 ```bash
 git clone https://github.com/oszuidwest/zwfm-babbel.git
 cd zwfm-babbel
-docker-compose up -d     # Start services
+docker compose up -d    # Start services
 make db-reset           # Recreate all tables (deletes data)
 export BABBEL_ENV=development BABBEL_DB_PASSWORD=babbel  # The binary does not read .env
 make run                # Run development server
