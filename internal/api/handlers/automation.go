@@ -111,13 +111,7 @@ func (h *AutomationHandler) GetPublicBulletin(c *gin.Context) {
 		return
 	}
 
-	exists, err := h.stationSvc.Exists(c.Request.Context(), req.stationID)
-	if err != nil {
-		handleServiceError(c, err, "Station")
-		return
-	}
-	if !exists {
-		utils.ProblemNotFound(c, "Station")
+	if !requireExists(c, "Station", req.stationID, h.stationSvc.Exists) {
 		return
 	}
 

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -35,7 +36,7 @@ func (h *Handlers) GenerateBulletin(c *gin.Context) {
 		return
 	}
 
-	if !h.requireStation(c, stationID) {
+	if !requireExists(c, "Station", stationID, h.stationSvc.Exists) {
 		return
 	}
 
@@ -126,15 +127,16 @@ func parseQuality(value string) (float64, bool) {
 	return quality, err == nil
 }
 
-// requireStation writes an error response and returns false if lookup fails or the station is absent.
-func (h *Handlers) requireStation(c *gin.Context, stationID int64) bool {
-	exists, err := h.stationSvc.Exists(c.Request.Context(), stationID)
+// requireExists writes an error response and returns false if the lookup fails
+// or finds no resource with this ID.
+func requireExists(c *gin.Context, resource string, id int64, exists func(context.Context, int64) (bool, error)) bool {
+	found, err := exists(c.Request.Context(), id)
 	if err != nil {
-		handleServiceError(c, err, "Station")
+		handleServiceError(c, err, resource)
 		return false
 	}
-	if !exists {
-		utils.ProblemNotFound(c, "Station")
+	if !found {
+		utils.ProblemNotFound(c, resource)
 		return false
 	}
 	return true
@@ -205,25 +207,21 @@ func (h *Handlers) GetBulletinStories(c *gin.Context) {
 		return
 	}
 
-	stories, total, err := h.bulletinSvc.GetBulletinStories(c.Request.Context(), bulletinID, limit, offset)
+	// A bulletin has few stories (see models.MaxFormatStoryBlocks), so one query
+	// for all of them gives both the page and the total.
+	stories, err := h.bulletinSvc.GetBulletinStories(c.Request.Context(), bulletinID)
 	if err != nil {
 		handleServiceError(c, err, "Bulletin")
 		return
 	}
+	total := len(stories)
 	// Any story proves that the bulletin exists.
-	if total == 0 {
-		exists, err := h.bulletinSvc.Exists(c.Request.Context(), bulletinID)
-		if err != nil {
-			handleServiceError(c, err, "Bulletin")
-			return
-		}
-		if !exists {
-			utils.ProblemNotFound(c, "Bulletin")
-			return
-		}
+	if total == 0 && !requireExists(c, "Bulletin", bulletinID, h.bulletinSvc.Exists) {
+		return
 	}
 
-	utils.PaginatedResponse(c, stories, total, limit, offset)
+	start := min(offset, total)
+	utils.PaginatedResponse(c, stories[start:min(start+limit, total)], int64(total), limit, offset)
 }
 
 // GetStationBulletins returns a paginated list of a station's bulletins.
@@ -244,7 +242,7 @@ func (h *Handlers) GetStationBulletins(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !h.requireStation(c, stationID) {
+	if !requireExists(c, "Station", stationID, h.stationSvc.Exists) {
 		return
 	}
 
@@ -264,7 +262,7 @@ func (h *Handlers) GetLatestStationBulletin(c *gin.Context) {
 		return
 	}
 
-	if !h.requireStation(c, stationID) {
+	if !requireExists(c, "Station", stationID, h.stationSvc.Exists) {
 		return
 	}
 
@@ -323,13 +321,7 @@ func (h *Handlers) GetStoryBulletinHistory(c *gin.Context) {
 		return
 	}
 
-	exists, err := h.storySvc.Exists(c.Request.Context(), storyID)
-	if err != nil {
-		handleServiceError(c, err, "Story")
-		return
-	}
-	if !exists {
-		utils.ProblemNotFound(c, "Story")
+	if !requireExists(c, "Story", storyID, h.storySvc.Exists) {
 		return
 	}
 

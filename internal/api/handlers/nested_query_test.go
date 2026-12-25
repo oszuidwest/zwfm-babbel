@@ -50,7 +50,7 @@ func TestNestedListsLookUpParentForValidQuery(t *testing.T) {
 			queries = 0
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x/999?limit=1", nil)
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x/999?limit=1&offset=1", nil)
 			c.Params = gin.Params{{Key: "id", Value: "999"}}
 			test.handler(c)
 			if rec.Code != http.StatusNotFound || queries != test.queries {

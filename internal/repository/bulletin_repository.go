@@ -125,60 +125,34 @@ var bulletinFieldMapping = FieldMapping{
 
 var bulletinSearchFields = []string{"bulletins.filename"}
 
-var bulletinDefaultSort = []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}}
+// listBulletins lists the bulletins that db selects, with their station.
+func listBulletins(db *gorm.DB, query *ListQuery) (*ListResult[models.Bulletin], error) {
+	return ApplyListQuery[models.Bulletin](db.Model(&models.Bulletin{}), query, bulletinFieldMapping, bulletinSearchFields,
+		[]SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}}, "Station")
+}
 
 // List retrieves bulletins with pagination, filtering, and sorting.
 func (r *BulletinRepository) List(ctx context.Context, query *ListQuery) (*ListResult[models.Bulletin], error) {
-	db := r.db.WithContext(ctx).Model(&models.Bulletin{})
-
-	return ApplyListQuery[models.Bulletin](
-		db, query, bulletinFieldMapping, bulletinSearchFields, bulletinDefaultSort, "Station",
-	)
+	return listBulletins(r.db.WithContext(ctx), query)
 }
 
-// GetBulletinStories retrieves stories included in a specific bulletin with pagination.
-func (r *BulletinRepository) GetBulletinStories(
-	ctx context.Context, bulletinID int64, limit, offset int,
-) ([]models.BulletinStory, int64, error) {
-	var bulletinStories []models.BulletinStory
-
-	query := r.db.WithContext(ctx).
-		Where("bulletin_id = ?", bulletinID).
-		Order("story_order ASC")
-	query = applyPagination(query, limit, offset)
-
-	if err := query.Find(&bulletinStories).Error; err != nil {
-		return nil, 0, ParseDBError(err)
-	}
-
-	// A page that is not full ends the list and gives the total. An empty page
-	// after an offset does not: the offset can be past the end.
-	if n := len(bulletinStories); n < limit && (n > 0 || offset == 0) {
-		return bulletinStories, int64(offset + n), nil
-	}
-
-	var total int64
+// GetBulletinStories retrieves all stories of a bulletin in playback order.
+func (r *BulletinRepository) GetBulletinStories(ctx context.Context, bulletinID int64) ([]models.BulletinStory, error) {
+	var stories []models.BulletinStory
 	if err := r.db.WithContext(ctx).
-		Model(&models.BulletinStory{}).
 		Where("bulletin_id = ?", bulletinID).
-		Count(&total).Error; err != nil {
-		return nil, 0, ParseDBError(err)
+		Order("story_order ASC").
+		Find(&stories).Error; err != nil {
+		return nil, ParseDBError(err)
 	}
-
-	return bulletinStories, total, nil
+	return stories, nil
 }
 
 // GetStationBulletins retrieves bulletins for a specific station with pagination.
 func (r *BulletinRepository) GetStationBulletins(
 	ctx context.Context, stationID int64, query *ListQuery,
 ) (*ListResult[models.Bulletin], error) {
-	db := r.db.WithContext(ctx).
-		Model(&models.Bulletin{}).
-		Where("bulletins.station_id = ?", stationID)
-
-	return ApplyListQuery[models.Bulletin](
-		db, query, bulletinFieldMapping, bulletinSearchFields, bulletinDefaultSort, "Station",
-	)
+	return listBulletins(r.db.WithContext(ctx).Where("bulletins.station_id = ?", stationID), query)
 }
 
 // GetStoryBulletinHistory retrieves bulletins that included a specific story.
@@ -186,13 +160,10 @@ func (r *BulletinRepository) GetStoryBulletinHistory(
 	ctx context.Context, storyID int64, query *ListQuery,
 ) (*ListResult[models.Bulletin], error) {
 	db := r.db.WithContext(ctx).
-		Model(&models.Bulletin{}).
 		Joins("JOIN bulletin_stories ON bulletins.id = bulletin_stories.bulletin_id").
 		Where("bulletin_stories.story_id = ?", storyID)
 
-	return ApplyListQuery[models.Bulletin](
-		db, query, bulletinFieldMapping, bulletinSearchFields, bulletinDefaultSort, "Station",
-	)
+	return listBulletins(db, query)
 }
 
 // GetExpiredBulletins returns bulletins older than cutoff whose files haven't been purged yet,
