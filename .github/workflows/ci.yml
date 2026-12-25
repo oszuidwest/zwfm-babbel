@@ -8,8 +8,8 @@ on:
   pull_request:
     branches: [main]
   merge_group:
-  # Saves the Go cache on main: other runs can only restore caches from main or
-  # from their own ref. The cache key changes with go.mod.
+  # Saves the Go cache with -race packages on main, the only cache that pull
+  # requests and the merge queue share. Its key changes with go.mod.
   push:
     branches: [main]
     paths: [go.mod]
@@ -30,13 +30,6 @@ jobs:
 
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-
-      - name: Setup docker-compose compatibility
-        # Symlink for docker-compose v1 callers.
-        run: |
-          sudo ln -sf /usr/libexec/docker/cli-plugins/docker-compose /usr/local/bin/docker-compose
-          docker --version
-          docker-compose --version
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -61,8 +54,8 @@ jobs:
             echo "Audio directory contents:"
             find audio -type f -ls || true
             echo "Docker logs:"
-            docker-compose logs babbel || true
-            docker-compose logs mysql || true
+            docker compose logs babbel || true
+            docker compose logs mysql || true
             exit 1
           }
 
