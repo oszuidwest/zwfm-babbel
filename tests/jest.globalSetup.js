@@ -37,6 +37,10 @@ async function waitForApi(maxRetries = 30, retryDelay = 2000) {
   throw new Error(`API failed to start within timeout. Last error: ${describeRequestError(lastError)}`);
 }
 
+function compose(...args) {
+  execFileSync('docker', ['compose', ...args], { cwd: PROJECT_ROOT, stdio: 'inherit' });
+}
+
 async function globalSetup() {
   if (process.env.JEST_SKIP_DOCKER === 'true') {
     console.log('\nSkipping Docker setup (JEST_SKIP_DOCKER=true)');
@@ -57,32 +61,20 @@ async function globalSetup() {
 
   try {
     console.log('Step 1/4: Cleaning Docker environment...');
-    execFileSync('docker', ['compose', 'down', '-v'], {
-      cwd: PROJECT_ROOT,
-      stdio: 'inherit'
-    });
+    compose('down', '-v');
 
-    // Returns before MySQL is ready, so MySQL initializes during the build.
     console.log('\nStep 2/4: Starting MySQL...');
-    execFileSync('docker', ['compose', 'up', '-d', 'mysql'], {
-      cwd: PROJECT_ROOT,
-      stdio: 'inherit'
-    });
+    // Returns before MySQL is ready, so MySQL initializes during the build.
+    compose('up', '-d', 'mysql');
 
     console.log('\nStep 3/4: Building and starting the API...');
-    execFileSync('docker', ['compose', 'up', '-d', '--build', 'babbel'], {
-      cwd: PROJECT_ROOT,
-      stdio: 'inherit'
-    });
+    compose('up', '-d', '--build', 'babbel');
 
     console.log('\nStep 4/4: Waiting for API to be ready...');
     await waitForApi();
     // Babbel creates the tables before it answers; dev-admin then adds the
     // login. --no-deps skips the wait for the 30 s healthcheck.
-    execFileSync('docker', ['compose', 'run', '--rm', '--no-deps', '-T', 'dev-admin'], {
-      cwd: PROJECT_ROOT,
-      stdio: 'inherit'
-    });
+    compose('run', '--rm', '--no-deps', '-T', 'dev-admin');
 
     console.log('\n========================================');
     console.log('  Docker Setup Complete');
@@ -93,10 +85,7 @@ async function globalSetup() {
 
     try {
       console.log('\n--- Docker logs ---');
-      execFileSync('docker', ['compose', 'logs', '--tail=50'], {
-        cwd: PROJECT_ROOT,
-        stdio: 'inherit'
-      });
+      compose('logs', '--tail=50');
     } catch (logError) {
       console.error(`Failed to collect Docker logs: ${logError.message}`);
     }
