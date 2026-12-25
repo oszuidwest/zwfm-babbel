@@ -206,7 +206,7 @@ GET /api/v1/stations/{station_id}/bulletins/latest
 
 ### Database connection pool
 
-Babbel opens at most 100 database connections and can keep all of them idle in the pool. It reuses a database connection for at most 1 hour. The connect timeout is 10 seconds. The read and write timeouts are 2 minutes. These deadlines also bound queries and COMMIT when the database stops answering.
+Babbel opens at most 100 database connections and can keep all of them idle in the pool. It reuses a database connection for at most 7 hours. The connect timeout is 10 seconds. The read and write timeouts are 2 minutes. These deadlines also bound queries and COMMIT when the database stops answering.
 
 ### Database migrations
 

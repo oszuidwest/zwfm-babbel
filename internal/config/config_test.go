@@ -472,8 +472,8 @@ func TestLoadDatabaseSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := cfg.Database
-	if d.MaxOpenConns != 100 || d.ConnMaxLifetime != time.Hour {
-		t.Fatalf("open/lifetime = %d/%v, want 100/1h", d.MaxOpenConns, d.ConnMaxLifetime)
+	if d.MaxOpenConns != 100 || d.ConnMaxLifetime != 7*time.Hour {
+		t.Fatalf("open/lifetime = %d/%v, want 100/7h", d.MaxOpenConns, d.ConnMaxLifetime)
 	}
 	if d.ConnectTimeout != 10*time.Second || d.ReadTimeout != 2*time.Minute || d.WriteTimeout != 2*time.Minute {
 		t.Fatalf("timeouts = %v/%v/%v, want 10s/2m/2m", d.ConnectTimeout, d.ReadTimeout, d.WriteTimeout)
