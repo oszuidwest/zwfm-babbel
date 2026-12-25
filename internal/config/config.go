@@ -232,8 +232,10 @@ func fixedConfig() Config {
 		BulletinJobs:  BulletinJobConfig{GenerationTimeout: generationTimeout},
 		TTS:           TTSConfig{RequestTimeout: ttsRequestTimeout},
 		Database: DatabaseConfig{
-			MaxOpenConns:    100,
-			ConnMaxLifetime: time.Hour,
+			MaxOpenConns: 100,
+			// Stays below 8 hours, the default wait_timeout after which MySQL
+			// closes an idle connection.
+			ConnMaxLifetime: 7 * time.Hour,
 			// Transport deadlines also bound queries and COMMIT when the peer
 			// stops answering. Read and write allow long maintenance queries.
 			ConnectTimeout:   10 * time.Second,
