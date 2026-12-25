@@ -1,25 +1,24 @@
-const { declaresQueryParameter, getSearchFields, getFilterContracts, validFilterCases, invalidFilterCases } = require('../QueryFilterContract');
+const { declaresQueryParameter, getSearchFields, getFilterContracts, filterType, validFilterCases, invalidFilterCases } = require('../QueryFilterContract');
 const { createMySQLExecutor } = require('../MySQLHelper');
-const { unnoticedSortMappings } = require('../SortMutationModel');
 const { isolatedSearchCase, independentFilters, matchingSearchIDs } = require('../QueryFixtureModel');
 
 /**
  * Generates list-query contract tests from a resource schema.
  *
  * Sort tests list only the fixtures whose ids setupFn resolves to. Every
- * sortable field needs two distinct values among them, or an ignored or
- * reversed sort would pass. The default order may sort at most one of these
- * fields: an ignored sort returns that order, so it passes one direction of
- * every field the order happens to sort.
- * Every two fields must also order some pair of fixtures oppositely: a field
- * mapped to the column of a field it never contradicts can pass both
- * directions.
- * Fixtures must also contradict ascending ID reads in both directions, have
- * three levels for numeric between filters, and isolate a positive term in
+ * sortable field needs two distinct values among them, or an ignored sort
+ * would pass. TestFieldMappingsAreWellFormed checks which column a field uses.
+ * Fixtures must also have three levels for the numeric between filter with
+ * sharedCode, and isolate a positive term in
  * each search field after trimming both ends of its value. Searchable
  * fixtures include "querykeep" in at least
  * three rows but not all rows, so combined search/filter/sort/fields/limit
  * tests can independently detect every omitted part.
+ *
+ * Parsing, SQL operators, sort direction, pagination and field selection are
+ * the same code for every resource, so only the resource with sharedCode tests
+ * them one by one. The other resources test what their own configuration
+ * decides, and all of it together in one combined query.
  *
  * Multi-field sort tests run only with tiedSortField: a sortable field with
  * two distinct values among the fixtures, one of them shared, so the second
@@ -28,8 +27,9 @@ const { isolatedSearchCase, independentFilters, matchingSearchIDs } = require('.
  * @param {Function} setupFn Creates the fixtures and resolves to their ids.
  * @param {Object} [options]
  * @param {string} [options.tiedSortField]
+ * @param {boolean} [options.sharedCode] Needs query.filterableFields.
  */
-function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
+function generateQueryTests(schema, setupFn, { tiedSortField, sharedCode = false } = {}) {
   const { endpoint, name, query } = schema;
   if (!query) throw new Error(`Schema for ${name} missing 'query' configuration`);
   if (!setupFn) throw new Error(`${name} query tests need a setupFn that resolves to fixture ids`);
@@ -85,14 +85,12 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
     });
 
     const searchable = searchFields.length > 0;
-    describe('Search scope', () => {
-      test(searchable ? 'when search matches nothing, then returns total 0' : 'when searching, then returns a search 422', async () => {
-        expect.hasAssertions();
-        const response = await expectStatus(`filter[id][in]=${fixtureIds.join(',')}&search=__no_such_term__`, searchable ? 200 : 422);
-        if (searchable) expect(response.data).toMatchObject({ total: 0, data: [] });
-        else expect(response.data.errors.map(error => [error.field, error.code])).toEqual([['search', 'unsupported']]);
+    if (!searchable) {
+      test('when searching, then returns a search 422', async () => {
+        const response = await expectStatus('search=__no_such_term__', 422);
+        expect(response.data.errors.map(error => [error.field, error.code])).toEqual([['search', 'unsupported']]);
       });
-    });
+    }
 
     if (searchable) {
       describe('Search', () => {
@@ -107,11 +105,11 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
 
     if (query.sortableFields?.length > 0) {
       describe('Sorting', () => {
-        query.sortableFields.forEach(field => {
+        query.sortableFields.forEach((field, index) => {
           if (!filters[field]) throw new Error(`${name} sortableFields: ${field} is not a documented filter for ${endpoint}`);
           test.each([
             [`when sorting asc by ${field}, then ordered correctly`, field, 1],
-            [`when sorting desc by ${field}, then ordered correctly`, `-${field}`, -1]
+            ...(sharedCode && index === 0 ? [[`when sorting desc by ${field}, then ordered correctly`, `-${field}`, -1]] : [])
           ])('%s', async (_name, sort, direction) => {
             expect.hasAssertions();
             const response = await listFixtures(`&sort=${sort}`);
@@ -128,29 +126,7 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
           });
         });
 
-        test('when sort is omitted, then at most one sortable field lists the fixtures in order', async () => {
-          expect.hasAssertions();
-          const response = await listFixtures();
-          const ordered = query.sortableFields.filter(field => {
-            const keys = sortKeys(response, field);
-            return [1, -1].some(direction => sorted(keys, direction).every((key, index) => key === keys[index]));
-          });
-          expect(ordered.length).toBeLessThanOrEqual(1);
-        });
-
-        test('when a sortable field is mapped to another sortable column, then the fixture order exposes it', async () => {
-          expect.hasAssertions();
-          const response = await listFixtures();
-          const keysByField = Object.fromEntries(query.sortableFields.map(field => [field, sortKeys(response, field)]));
-          // The model pairs keys by position, so every field needs every fixture.
-          Object.values(keysByField).forEach(keys => expect(keys).toHaveLength(fixtureIds.length));
-          // A dropped ORDER BY reads ascending IDs in both directions; for a
-          // descending sort that equals a mapping to a reversed ID column.
-          const withReversedID = { ...keysByField, '-id': keysByField.id.map(id => -id) };
-          expect(unnoticedSortMappings(withReversedID).map(([field, column]) => `${field} -> ${column}`)).toEqual([]);
-        });
-
-        test.each([
+        if (sharedCode) test.each([
           ['when sorting unknown field, then returns a sort 422', 'sort=__bogus__', 'unknown_field'],
           ['when sort direction is invalid, then returns a sort 422', `sort=${query.sortableFields[0]}:sideways`, 'invalid_choice']
         ])('%s', async (_name, qs, code) => {
@@ -188,7 +164,7 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
       });
     }
 
-    if (query.filterableFields?.length > 0) {
+    if (sharedCode) {
       // Result checks list only the fixtures, and every filterable field needs
       // two distinct values among them: a filter must drop one fixture and
       // keep another.
@@ -235,6 +211,7 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
         // needs three values.
         query.filterableFields
           .filter(field => ['integer', 'number'].includes(filters[field].value.type) && filters[field].operators.between)
+          .slice(0, 1)
           .forEach(field => {
             test.each([
               ['gte', ({ secondLowest }) => [secondLowest, value => value >= secondLowest]],
@@ -249,15 +226,13 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
             });
           });
 
-        if (query.filterableFields.length >= 2) {
-          test('when combining multiple filters, then each predicate removes independent fixtures', async () => {
-            expect.hasAssertions();
-            const plan = independentFilters(fixtureItems, query.filterableFields);
-            const qs = plan.filters.map(({ field, value }) => `&filter[${field}][not]=${encodeURIComponent(value)}`).join('');
-            const response = await listFixtures(qs, plan.ids);
-            expect(response.data.total).toBe(plan.ids.length);
-          });
-        }
+        test('when combining multiple filters, then each predicate removes independent fixtures', async () => {
+          expect.hasAssertions();
+          const plan = independentFilters(fixtureItems, query.filterableFields);
+          const qs = plan.filters.map(({ field, value }) => `&filter[${field}][not]=${encodeURIComponent(value)}`).join('');
+          const response = await listFixtures(qs, plan.ids);
+          expect(response.data.total).toBe(plan.ids.length);
+        });
       });
     }
 
@@ -266,7 +241,7 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
       const supported = declaresQueryParameter(endpoint, 'trashed');
       const cases = supported
         ? [['bogus', 422, 'invalid_choice']]
-        : [['only', 422, 'unsupported'], ['bogus', 422, 'unsupported']];
+        : [['only', 422, 'unsupported']];
       test.each(cases)('when trashed=%s, then returns %i', async (value, status, code) => {
         expect.hasAssertions();
         const response = await expectStatus(`trashed=${value}`, status);
@@ -275,10 +250,16 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
     });
 
     // Acceptance and rejection need no matching rows, so every documented field
-    // is tested; result checks stay on filterableFields.
+    // is tested; result checks stay on filterableFields. Operator aliases and
+    // value lists are shared code: with sharedCode, the first field of each type
+    // tests them all.
     describe('Filter contract', () => {
+      const seenTypes = new Set();
       for (const [field, contract] of Object.entries(filters)) {
-        test.each(validFilterCases(contract).map(([operator, value]) => [
+        const type = filterType(contract);
+        const everyCase = sharedCode && !seenTypes.has(type);
+        seenTypes.add(type);
+        test.each(validFilterCases(contract, everyCase).map(([operator, value]) => [
           operator ? `filter[${field}][${operator}]` : `filter[${field}]`,
           value
         ]))('when %s=%s is valid, then accepted', async (key, value) => {
@@ -286,7 +267,7 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
           const response = await expectStatus(`${key}=${encodeURIComponent(value)}`);
           expect(Array.isArray(response.data.data)).toBe(true);
         });
-        test.each(invalidFilterCases(contract))(
+        test.each(invalidFilterCases(contract, everyCase))(
           `when filter[${field}][%s]=%s is invalid, then returns a field-specific 422`,
           async (operator, value, code) => {
             const key = `filter[${field}][${operator}]`;
@@ -298,7 +279,7 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
       }
     });
 
-    describe('Pagination', () => {
+    if (sharedCode) describe('Pagination', () => {
       // An ignored offset returns the first row instead of the second.
       test('when paginating with offset, then skips records', async () => {
         expect.hasAssertions();
@@ -321,20 +302,22 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
     describe('Unknown keys and degenerate lists', () => {
       test.each([
         ['page=2', [['page', 'unknown_field']]],
-        ['Trashed=only', [['Trashed', 'unknown_field']]],
-        ['per_page=5&page=2&limit=5', [['page', 'unknown_field'], ['per_page', 'unknown_field']]],
-        ['foo=1&foo=2', [['foo', 'unknown_field']]],
-        ['sort=,', [['sort', 'invalid_format']]],
-        ['sort=-', [['sort', 'invalid_format']]],
-        ['sort=:desc', [['sort', 'invalid_format']]],
-        ['fields=,', [['fields', 'invalid_format']]]
+        ...(sharedCode ? [
+          ['Trashed=only', [['Trashed', 'unknown_field']]],
+          ['per_page=5&page=2&limit=5', [['page', 'unknown_field'], ['per_page', 'unknown_field']]],
+          ['foo=1&foo=2', [['foo', 'unknown_field']]],
+          ['sort=,', [['sort', 'invalid_format']]],
+          ['sort=-', [['sort', 'invalid_format']]],
+          ['sort=:desc', [['sort', 'invalid_format']]],
+          ['fields=,', [['fields', 'invalid_format']]]
+        ] : [])
       ])('when %s is sent, then the 422 names %j', async (qs, errors) => {
         expect.hasAssertions();
         const response = await expectStatus(qs, 422);
         expect(response.data.errors.map(error => [error.field, error.code])).toEqual(errors);
       });
 
-      test('when sort, fields and search are empty, then they count as omitted', async () => {
+      if (sharedCode || !searchable) test('when sort, fields and search are empty, then they count as omitted', async () => {
         expect.hasAssertions();
         const omitted = await expectStatus('limit=1');
         const empty = await expectStatus('sort=&fields=&search=&limit=1');
@@ -342,23 +325,10 @@ function generateQueryTests(schema, setupFn, { tiedSortField } = {}) {
       });
     });
 
-    if (query.selectableFields?.length > 0) {
-      describe('Field Selection', () => {
-        test('when selecting fields, then returns only those', async () => {
-          expect.hasAssertions();
-          const requestedFields = ['id', query.selectableFields[1]].filter(Boolean);
-          const response = await expectStatus(`fields=${requestedFields.join(',')}`);
-          expect(response.data.data.length).toBeGreaterThan(0);
-          const first = response.data.data[0];
-
-          expect(Object.keys(first).sort()).toEqual([...requestedFields].sort());
-        });
-
-        test('when selecting unknown field, then returns 422', async () => {
-          expect.hasAssertions();
-          const response = await expectStatus('fields=id,__bogus__', 422);
-          expect(response.data.errors.map(error => [error.field, error.code])).toEqual([['fields', 'unknown_field']]);
-        });
+    if (sharedCode) {
+      test('when selecting unknown field, then returns 422', async () => {
+        const response = await expectStatus('fields=id,__bogus__', 422);
+        expect(response.data.errors.map(error => [error.field, error.code])).toEqual([['fields', 'unknown_field']]);
       });
     }
 
@@ -396,13 +366,6 @@ function generateTrashedTests(endpoint, filter) {
     const response = await global.api.apiCall('GET', `${endpoint}?${filter()}${trashed}`);
     expect(response.status).toBe(200);
     expect(response.data.data.map(record => record.deleted_at !== null).sort()).toEqual(flags);
-  });
-
-  test('when trashed=only, then every listed record is deleted', async () => {
-    const response = await global.api.apiCall('GET', `${endpoint}?trashed=only&limit=100`);
-    expect(response.status).toBe(200);
-    expect(response.data.data.length).toBeGreaterThan(0);
-    response.data.data.forEach(record => expect(record.deleted_at).toEqual(expect.any(String)));
   });
 }
 

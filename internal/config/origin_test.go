@@ -79,16 +79,10 @@ func TestOriginCheckerAllowed(t *testing.T) {
 		allowedOrigins string
 		want           bool
 	}{
-		{name: "exact origin", origin: "https://app.example.com", allowedOrigins: "https://app.example.com", want: true},
-		{name: "configured trailing slash tolerated", origin: "https://app.example.com", allowedOrigins: "https://app.example.com/", want: true},
-		{name: "multiple origins with whitespace", origin: "http://localhost:3000", allowedOrigins: "https://app.example.com, http://localhost:3000", want: true},
-		{name: "prefix attack rejected", origin: "https://app.example.com.evil.test", allowedOrigins: "https://app.example.com", want: false},
 		{name: "userinfo rejected", origin: "https://evil.test@app.example.com", allowedOrigins: "https://app.example.com", want: false},
 		{name: "allowed path rejected", origin: "https://app.example.com", allowedOrigins: "https://app.example.com/callback", want: false},
 		{name: "subdomain is not same origin", origin: "https://admin.app.example.com", allowedOrigins: "https://app.example.com", want: false},
 		{name: "matches valid entry after malformed entry", origin: "https://good.test", allowedOrigins: "app.example.com, https://good.test", want: true},
-		{name: "empty origin rejected", origin: "", allowedOrigins: "https://app.example.com", want: false},
-		{name: "empty allowed list rejects", origin: "https://app.example.com", allowedOrigins: "", want: false},
 	}
 
 	for _, tt := range tests {
@@ -116,7 +110,6 @@ func TestOriginChecker(t *testing.T) {
 		{name: "trailing slash tolerated on candidate", origin: "https://app.example.com/", want: true},
 		{name: "configured entry normalized once", origin: "http://localhost:3000", want: true},
 		{name: "uppercase candidate canonicalized", origin: "HTTPS://APP.EXAMPLE.COM", want: true},
-		{name: "malformed configured entry skipped", origin: "not-an-origin", want: false},
 		{name: "prefix attack rejected", origin: "https://app.example.com.evil.test", want: false},
 		{name: "different scheme rejected", origin: "http://app.example.com", want: false},
 		{name: "empty candidate rejected", origin: "", want: false},

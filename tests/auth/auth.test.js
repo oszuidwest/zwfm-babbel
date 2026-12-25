@@ -95,18 +95,12 @@ describe('Authentication', () => {
     });
 
     test('when logging out, then session destroyed', async () => {
-      const logoutResponse = await global.api.apiLogout();
+      // apiLogout also empties the client's cookies, which would hide a session
+      // that the server kept.
+      const logoutResponse = await global.api.apiCall('DELETE', '/sessions/current');
 
       expect(logoutResponse.status).toBe(204);
       expect(await global.api.isSessionActive()).toBe(false);
-    });
-
-    test('when accessing protected endpoint after logout, then rejected', async () => {
-      await global.api.apiLogout();
-
-      const response = await global.api.apiCall('GET', '/sessions/current');
-
-      expect(response.status).toBe(401);
     });
 
     test('when a password changes, then only that change ends the existing session', async () => {

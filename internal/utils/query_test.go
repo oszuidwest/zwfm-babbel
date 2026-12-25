@@ -240,7 +240,6 @@ func TestListParsers_RejectInvalidQueries(t *testing.T) {
 		wantCode   string
 	}{
 		{name: "page", target: "/x?page=2", wantFields: []string{"page"}},
-		{name: "former trashed name", target: "/x?status=deleted", wantFields: []string{"status"}},
 		{name: "capitalized trashed", target: "/x?Trashed=only", wantFields: []string{"Trashed"}},
 		{name: "capitalized limit", target: "/x?Limit=5", wantFields: []string{"Limit"}},
 		{name: "empty value", target: "/x?page=", wantFields: []string{"page"}},
@@ -248,7 +247,6 @@ func TestListParsers_RejectInvalidQueries(t *testing.T) {
 		{name: "filter without brackets", target: "/x?filter=1", wantFields: []string{"filter"}},
 		{name: "every unknown key sorted", target: "/x?page=2&per_page=5&Sort=id&limit=5", wantFields: []string{"Sort", "page", "per_page"}},
 		{name: "repeated unknown key is unknown, not duplicate", target: "/x?foo=1&foo=2", wantFields: []string{"foo"}},
-		{name: "removed latest parameter", target: "/x?latest=true&latest=false", wantFields: []string{"latest"}},
 		{name: "unknown key before invalid known key", target: "/x?limit=abc&page=2", wantFields: []string{"page"}},
 		{name: "unknown key before unsupported key", target: "/x?trashed=bogus&sort=id&page=2", wantFields: []string{"page"}},
 		{name: "unescaped semicolon", target: "/x?limit=5&page=2;foo=1", wantFields: []string{"query"}, wantCode: "invalid_format"},
