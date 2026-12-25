@@ -8,7 +8,7 @@ Comprehensive Jest-based integration test suite for the Babbel API, providing fu
 # Install dependencies
 npm install
 
-# Run all API tests in Docker (the containers keep running)
+# Run all API tests with Docker setup (the containers keep running)
 npm test
 
 # Run tests without Docker setup (containers already running)
