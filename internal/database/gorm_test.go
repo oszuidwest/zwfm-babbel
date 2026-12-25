@@ -18,12 +18,6 @@ func TestMySQLDSNClientFoundRows(t *testing.T) {
 	}
 }
 
-func TestMySQLDSNInterpolatesParams(t *testing.T) {
-	if !strings.Contains(mysqlDSN(&config.Config{}), "interpolateParams=true") {
-		t.Fatal("DSN lacks interpolateParams=true; every statement would take two round trips")
-	}
-}
-
 func TestMySQLDSNUsesUTCSession(t *testing.T) {
 	cfg, err := mysql.ParseDSN(mysqlDSN(&config.Config{}))
 	if err != nil {

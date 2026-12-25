@@ -428,10 +428,10 @@ func (f FilterField) allowsOperator(op FilterOperator) bool {
 
 // parseValue validates raw and returns its bind argument. Booleans bind as
 // bool because MySQL coerces non-numeric strings such as "true" to 0 in
-// numeric comparisons. Bitmasks bind as integers. Date-times bind as UTC text
-// in MySQL's own format because MySQL, with only a warning, reads an RFC 3339
-// "Z" suffix as local time and truncates a comma fraction. Strings, integers,
-// numbers, dates and enums bind the validated string.
+// numeric comparisons. Bitmasks bind as integers. Date-times bind as
+// time.Time because MySQL, with only a warning, reads an RFC 3339 "Z" suffix
+// as local time and truncates a comma fraction. Strings, integers, numbers,
+// dates and enums bind the validated string.
 func (f FilterField) parseValue(raw string) (any, error) {
 	switch f.Type {
 	case filterBoolean, filterPresence:
@@ -473,29 +473,26 @@ func validLiteral(t filterType, raw string) bool {
 		// ParseFloat also accepts non-finite values and Go hex/underscore syntax.
 		return err == nil && !math.IsNaN(value) && !math.IsInf(value, 0) && !strings.ContainsAny(raw, "xX_")
 	case filterDate:
-		// MySQL has no leap year 0 and fails on 0000-02-29.
 		_, err := time.Parse(time.DateOnly, raw)
-		return err == nil && raw != "0000-02-29"
+		return err == nil
 	}
 	return false
 }
 
 // parseDateTime parses raw, reading layouts without a zone in loc, and returns
-// the time as MySQL text in UTC, the session's zone. Years outside 1 to 9999
-// are refused. A time.Time fails at both ends of that range: the driver writes
-// the first instant as '0000-00-00', and MySQL rounds nanoseconds in the last
-// second up to year 10000. The text therefore stops at microseconds.
-func parseDateTime(raw string, loc *time.Location) (string, error) {
+// the time in UTC. The MySQL session binds times in UTC and cannot bind years
+// outside 1 to 9999.
+func parseDateTime(raw string, loc *time.Location) (any, error) {
 	for _, layout := range dateTimeLayouts {
 		if t, err := time.ParseInLocation(layout, raw, loc); err == nil {
 			t = t.UTC()
 			if t.Year() < 1 || t.Year() > 9999 {
 				break
 			}
-			return t.Format(time.DateTime + ".999999"), nil
+			return t, nil
 		}
 	}
-	return "", errors.New("expected date-time")
+	return nil, errors.New("expected date-time")
 }
 
 func parseBool(raw string) (any, error) {

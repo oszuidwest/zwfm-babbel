@@ -2,8 +2,10 @@
 package database
 
 import (
+	"database/sql"
 	"fmt"
 
+	gomysql "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -15,11 +17,8 @@ import (
 // mysqlDSN runs the session in UTC. MySQL then sends and reads TIMESTAMP
 // values as UTC; local wall-clock time would repeat an hour at the autumn
 // clock change and shift values written in that hour.
-//
-// interpolateParams puts the values into the SQL text, so a statement takes
-// one round trip instead of a prepare and an execute.
 func mysqlDSN(cfg *config.Config) string {
-	return fmt.Sprintf("%s:%s@tcp(%s)/%s?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%%27%%2B00%%3A00%%27&clientFoundRows=true&interpolateParams=true&timeout=%s&readTimeout=%s&writeTimeout=%s",
+	return fmt.Sprintf("%s:%s@tcp(%s)/%s?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%%27%%2B00%%3A00%%27&clientFoundRows=true&timeout=%s&readTimeout=%s&writeTimeout=%s",
 		cfg.Database.User,
 		cfg.Database.Password,
 		cfg.Database.Host,
@@ -37,17 +36,17 @@ func NewGormDB(cfg *config.Config) (*gorm.DB, error) {
 		logLevel = logger.Info
 	}
 
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+	connector, err := gomysql.MySQLDriver{}.OpenConnector(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the database settings: %w", err)
+	}
+	sqlDB := sql.OpenDB(stmtCacheConnector{connector})
+	db, err := gorm.Open(mysql.New(mysql.Config{DSN: dsn, Conn: sqlDB}), &gorm.Config{
 		Logger:                 logger.Default.LogMode(logLevel),
 		SkipDefaultTransaction: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
-	}
-
-	sqlDB, err := db.DB()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get underlying sql.DB: %w", err)
 	}
 
 	sqlDB.SetMaxOpenConns(cfg.Database.MaxOpenConns)

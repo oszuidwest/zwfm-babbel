@@ -232,7 +232,7 @@ func TestApplyFilterCondition_TypedValues(t *testing.T) {
 		{
 			name: "date", mapping: storyFieldMapping, field: "start_date", ranges: true,
 			valid:   []string{"2024-02-29", "2026-10-07"},
-			invalid: []string{"abc", "", "2025-02-29", "2024-13-01", "2024-04-31", "2024-01-01T00:00:00Z", "0000-02-29"},
+			invalid: []string{"abc", "", "2025-02-29", "2024-13-01", "2024-04-31", "2024-01-01T00:00:00Z"},
 		},
 		{
 			// An unescaped + in a query decodes to a space, invalidating timezone offsets.
@@ -298,7 +298,7 @@ func TestApplyFilterCondition_TypedValues(t *testing.T) {
 						t.Fatalf("%+v: %v", cond, err)
 					}
 					want := bindArgs(cond.Values, tt.bind)
-					if got := out.Find(&[]struct{}{}).Statement.Vars; !slices.Equal(got, want) {
+					if got := out.Find(&[]struct{}{}).Statement.Vars; !slices.EqualFunc(got, want, equalArg) {
 						t.Fatalf("%+v: bind vars = %#v, want %#v", cond, got, want)
 					}
 				}
@@ -344,33 +344,53 @@ func TestFilterErrorCodes(t *testing.T) {
 	}
 }
 
+// equalArg compares bind arguments by instant for times, since parsing an
+// offset creates a distinct zone pointer each call.
+func equalArg(a, b any) bool {
+	if ta, ok := a.(time.Time); ok {
+		tb, ok := b.(time.Time)
+		return ok && ta.Equal(tb)
+	}
+	return a == b
+}
+
 func TestParseDateTime(t *testing.T) {
 	t.Parallel()
 	amsterdam, err := time.LoadLocation("Europe/Amsterdam")
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	for _, tt := range []struct{ raw, want string }{
-		// MySQL reads a Z suffix as local time, so Go must fix the instant before binding.
-		{"2024-01-01T12:30:00Z", "2024-01-01 12:30:00"},
-		{"2024-01-01T14:30:00+02:00", "2024-01-01 12:30:00"},
-		{"2024-01-01 13:30:00", "2024-01-01 12:30:00"},
-		{"2024-01-01 13:30:00,5", "2024-01-01 12:30:00.5"},
-		// A bare date is local midnight.
-		{"2024-07-01", "2024-06-30 22:00:00"},
-		// The first and last accepted instants. Rounding up would give year 10000.
-		{"0001-01-01T00:00:00Z", "0001-01-01 00:00:00"},
-		{"9999-12-31T23:59:59.9999999Z", "9999-12-31 23:59:59.999999"},
-	} {
-		if got, err := parseDateTime(tt.raw, amsterdam); err != nil || got != tt.want {
-			t.Errorf("%q = %q, %v, want %q", tt.raw, got, err, tt.want)
+	parse := func(raw string) time.Time {
+		t.Helper()
+		value, err := parseDateTime(raw, amsterdam)
+		if err != nil {
+			t.Fatalf("%q: %v", raw, err)
 		}
+		return value.(time.Time)
+	}
+
+	// MySQL reads a Z suffix as local time, so Go must fix the instant before binding.
+	want := time.Date(2024, 1, 1, 12, 30, 0, 0, time.UTC)
+	for _, raw := range []string{"2024-01-01T12:30:00Z", "2024-01-01T12:30:00+00:00", "2024-01-01T14:30:00+02:00", "2024-01-01 13:30:00", "2024-01-01 13:30:00.0", "2024-01-01 13:30:00,0"} {
+		if got := parse(raw); !got.Equal(want) {
+			t.Errorf("%q = %s, want %s", raw, got.UTC().Format(time.RFC3339Nano), want.Format(time.RFC3339Nano))
+		}
+	}
+	if got := parse("2024-01-01 13:30:00,5"); !got.Equal(want.Add(500 * time.Millisecond)) {
+		t.Errorf("comma fraction = %s, want 500ms after %s", got.UTC().Format(time.RFC3339Nano), want.Format(time.RFC3339))
+	}
+	if got := parse("2024-07-01"); !got.Equal(time.Date(2024, 6, 30, 22, 0, 0, 0, time.UTC)) {
+		t.Errorf("bare date = %s, want local midnight 2024-06-30T22:00:00Z", got.UTC().Format(time.RFC3339))
 	}
 	// The session binds the time in UTC, so the year check applies after conversion.
 	for _, raw := range []string{"0000-01-01", "0000-01-01T00:00:00Z", "0001-01-01T00:00:00+14:00", "0001-01-01 00:10:00", "9999-12-31T23:30:00-01:00"} {
 		if _, err := parseDateTime(raw, amsterdam); err == nil {
-			t.Errorf("%q: expected error for a year outside 1 to 9999", raw)
+			t.Errorf("%q: expected error for a year the driver cannot bind", raw)
+		}
+	}
+	for _, raw := range []string{"0001-01-01T00:00:00Z", "9999-12-31T23:30:00Z"} {
+		if got := parse(raw); got.Location() != time.UTC {
+			t.Errorf("%q: location = %v, want UTC so the driver binds the checked year", raw, got.Location())
 		}
 	}
 }

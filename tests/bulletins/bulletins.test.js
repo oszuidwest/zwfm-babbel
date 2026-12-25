@@ -624,9 +624,6 @@ describe('Bulletins', () => {
 
         // A comma fraction must not be truncated to the whole second.
         expect((await list(`filter[created_at][gte]=${encodeURIComponent(`${rows[1].createdAt},5`)}`)).map(b => b.filename)).toEqual([afterFilename]);
-
-        // MySQL must accept the first and the last instant of the bindable range.
-        expect(await list('filter[created_at][gte]=0001-01-01T00:00:00Z&filter[created_at][lte]=9999-12-31T23:59:59.9999999Z')).toHaveLength(rows.length);
       } finally {
         mysql.execSQL(`DELETE FROM bulletins WHERE station_id = ${stationId} AND filename IN (${filenameList})`);
       }

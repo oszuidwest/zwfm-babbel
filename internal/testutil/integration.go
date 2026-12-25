@@ -8,7 +8,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/go-sql-driver/mysql"
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -30,16 +29,10 @@ func IntegrationDSN(t *testing.T) string {
 
 // OpenIntegrationDB opens the database named by BABBEL_TEST_DB_DSN and closes
 // it on cleanup. Without a DSN it fails in CI and skips locally.
-// interpolateParams makes the tests send statements as the application does.
 func OpenIntegrationDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	cfg, err := mysql.ParseDSN(IntegrationDSN(t))
-	if err != nil {
-		t.Fatalf("parse BABBEL_TEST_DB_DSN: %v", err)
-	}
-	cfg.InterpolateParams = true
-	db, err := gorm.Open(gormmysql.Open(cfg.FormatDSN()), &gorm.Config{SkipDefaultTransaction: true})
+	db, err := gorm.Open(gormmysql.Open(IntegrationDSN(t)), &gorm.Config{SkipDefaultTransaction: true})
 	if err != nil {
 		t.Fatalf("gorm.Open(): %v", err)
 	}
