@@ -2,8 +2,10 @@
 package database
 
 import (
+	"database/sql"
 	"fmt"
 
+	gomysql "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -34,17 +36,17 @@ func NewGormDB(cfg *config.Config) (*gorm.DB, error) {
 		logLevel = logger.Info
 	}
 
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+	connector, err := gomysql.MySQLDriver{}.OpenConnector(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the database settings: %w", err)
+	}
+	sqlDB := sql.OpenDB(stmtCacheConnector{connector})
+	db, err := gorm.Open(mysql.New(mysql.Config{DSN: dsn, Conn: sqlDB}), &gorm.Config{
 		Logger:                 logger.Default.LogMode(logLevel),
 		SkipDefaultTransaction: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
-	}
-
-	sqlDB, err := db.DB()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get underlying sql.DB: %w", err)
 	}
 
 	sqlDB.SetMaxOpenConns(cfg.Database.MaxOpenConns)
