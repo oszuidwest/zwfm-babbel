@@ -169,6 +169,22 @@ describe('OpenAPI Contract', () => {
           expect(missing.data.errors).toEqual([expect.objectContaining({ field: 'elements[0].slot', code: 'not_found' })]);
           return response;
         }),
+      apiScenario('GET', '/api/v1/stations/{id}/voice-roster', () => `/stations/${ctx.station.id}/voice-roster`),
+      scenario('PUT', '/api/v1/stations/{id}/voice-roster', async () => {
+          const endpoint = `/stations/${ctx.station.id}/voice-roster`;
+          // A rostered station-voice cannot be deleted, so cleanup needs an
+          // empty roster, also when an assertion fails.
+          try {
+            const response = await apiCall('PUT', '/api/v1/stations/{id}/voice-roster', endpoint, {
+              weekdays: [{ weekday: 1, voice_id: ctx.voice.id }]
+            });
+            expect(response.status).toBe(200);
+            expect(response.data.weekdays).toEqual([{ weekday: 1, voice_id: ctx.voice.id, voice_name: expect.any(String) }]);
+            return response;
+          } finally {
+            expect((await apiCall('PUT', '/api/v1/stations/{id}/voice-roster', endpoint, { weekdays: [] })).status).toBe(200);
+          }
+        }),
       scenario('DELETE', '/api/v1/stations/{id}', async () => {
           const station = await global.helpers.createStation(global.resources, 'Contract Delete Station');
           const response = await apiCall('DELETE', '/api/v1/stations/{id}', `/stations/${station.id}`);
@@ -248,6 +264,27 @@ describe('OpenAPI Contract', () => {
             cleanupFile(oversizedPath);
           }
         }, 'POST /api/v1/stories/{id}/audio oversized upload'),
+      apiScenario('GET', '/api/v1/stories/{id}/recordings', () => `/stories/${ctx.story.id}/recordings`),
+      // The story audio is the recording of the story's own voice.
+      rawScenario('GET', '/api/v1/stories/{id}/recordings/{voice_id}/audio',
+        () => `${global.api.apiUrl}/stories/${ctx.story.id}/recordings/${ctx.voice.id}/audio`, { responseType: 'arraybuffer' }),
+      scenario('POST', '/api/v1/stories/{id}/recordings/{voice_id}', async () => {
+          const voice = await global.helpers.createVoice(global.resources, 'Contract Recording Voice');
+          const response = await uploadCall('/api/v1/stories/{id}/recordings/{voice_id}',
+            `/stories/${ctx.story.id}/recordings/${voice.id}`, 'audio', { audio: 'contract.wav' });
+          expect(response.status).toBe(201);
+          expect(response.headers.etag).toBe(`"${response.data.revision}"`);
+          return response;
+        }),
+      scenario('DELETE', '/api/v1/stories/{id}/recordings/{voice_id}', async () => {
+          const voice = await global.helpers.createVoice(global.resources, 'Contract Deleted Recording Voice');
+          const uploaded = await uploadFixture(`/stories/${ctx.story.id}/recordings/${voice.id}`, 'audio');
+          const response = await apiCall('DELETE', '/api/v1/stories/{id}/recordings/{voice_id}', `/stories/${ctx.story.id}/recordings/${voice.id}`);
+          expect(response.status).toBe(200);
+          expect(response.data.revision).toBe(uploaded.data.revision + 1);
+          expect(response.headers.etag).toBe(`"${response.data.revision}"`);
+          return response;
+        }),
       // The preceding upload leaves the contract story with audio. Enabled TTS
       // therefore reaches story.audio_exists; disabled TTS rejects earlier.
       scenario('POST', '/api/v1/stories/{id}/tts', async () => {
