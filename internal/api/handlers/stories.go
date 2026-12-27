@@ -52,11 +52,12 @@ func storyResponse(c *gin.Context, story *models.Story) {
 	utils.Success(c, story)
 }
 
-// storyAudioCreated answers new story audio with the revision it gave the
-// story, as the ETag and in the body, since the answer carries no story.
-func storyAudioCreated(c *gin.Context, revision int64, message string) {
+// storyAudioChanged answers a change to the story audio or a voice's
+// recording with the revision it gave the story, as the ETag and in the body,
+// since the answer carries no story.
+func storyAudioChanged(c *gin.Context, status int, revision int64, message string) {
 	c.Header("ETag", models.StoryETag(revision))
-	c.JSON(http.StatusCreated, StoryAudioResponse{Message: message, Revision: revision})
+	c.JSON(status, StoryAudioResponse{Message: message, Revision: revision})
 }
 
 // storyIfMatch reads the If-Match entity tags of a story write. Nil means no
@@ -325,7 +326,7 @@ func (h *Handlers) GenerateStoryTTS(c *gin.Context) {
 		return
 	}
 
-	storyAudioCreated(c, revision, "TTS audio generated successfully")
+	storyAudioChanged(c, http.StatusCreated, revision, "TTS audio generated successfully")
 }
 
 // optionalVoiceID reads the voice_id query parameter that sets the voice with new audio.

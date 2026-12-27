@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -18,7 +19,16 @@ import (
 // snapshot compares current values too. A non-nil ifMatch lists the entity
 // tags of which the story must have one for write to run; otherwise it
 // returns ErrModified. It returns the revision a recorded write made.
-func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, ifMatch []string, write func(context.Context, *storyAuditRow) error) (revision int64, err error) {
+func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, ifMatch []string, write func(context.Context, *storyAuditRow) error) (int64, error) {
+	return r.withAuditValues(ctx, id, action, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) (_, _ map[string]any, err error) {
+		return nil, nil, write(ctx, before)
+	})
+}
+
+// withAuditValues is withAudit for a write that also changes what the story
+// row does not hold: write returns those values before and after it, which
+// the audit event records next to the row's.
+func (r *StoryRepository) withAuditValues(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, ifMatch []string, write func(context.Context, *storyAuditRow) (map[string]any, map[string]any, error)) (revision int64, err error) {
 	err = r.inTx(ctx, func(ctx context.Context) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		locking := clause.Locking{Strength: clause.LockingStrengthUpdate}
@@ -29,14 +39,18 @@ func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models
 		if ifMatch != nil && !slices.Contains(ifMatch, models.StoryETag(before.Revision)) {
 			return ErrModified
 		}
-		if err := write(ctx, before); err != nil {
+		extraBefore, extraAfter, err := write(ctx, before)
+		if err != nil {
 			return err
 		}
 		after, err := readStoryAuditRow(db.Clauses(locking), id)
 		if err != nil {
 			return err
 		}
-		changes, err := auditChanges(before.values(), after.values())
+		beforeValues, afterValues := before.values(), after.values()
+		maps.Copy(beforeValues, extraBefore)
+		maps.Copy(afterValues, extraAfter)
+		changes, err := auditChanges(beforeValues, afterValues)
 		if err != nil {
 			return err
 		}

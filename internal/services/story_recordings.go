@@ -44,37 +44,40 @@ func (s *StoryService) CheckRecordingUpload(ctx context.Context, storyID, voiceI
 	return requireExists(ctx, s.voiceRepo.Exists, "Voice", voiceID)
 }
 
-// ProcessRecording converts and publishes voiceID's recording of storyID. A
-// take of the story's own voice, or the first take of a story, becomes the
-// story audio in that voice, as an upload with voice_id does; any other take
-// is that voice's own recording. Which one it is gets decided with the story
-// locked, when the take is published.
-func (s *StoryService) ProcessRecording(ctx context.Context, storyID, voiceID int64, tempPath string, actorUserID *int64) error {
-	_, err := uploadError(s.publishTake(ctx, storyID, tempPath, func(txCtx context.Context, duration float64) (string, int64, error) {
+// ProcessRecording converts and publishes voiceID's recording of storyID and
+// returns the story's revision after it. A take of the story's own voice, or
+// the first take of a story, becomes the story audio in that voice, as an
+// upload with voice_id does; any other take is that voice's own recording.
+// Which one it is gets decided with the story locked, when the take is
+// published.
+func (s *StoryService) ProcessRecording(ctx context.Context, storyID, voiceID int64, tempPath string, actorUserID *int64) (int64, error) {
+	return uploadError(s.publishTake(ctx, storyID, tempPath, func(txCtx context.Context, duration float64) (string, int64, error) {
 		file := utils.NewRecordingFilename(storyID, voiceID)
-		err := s.storyRepo.SaveRecording(txCtx, storyID, voiceID, file, duration, actorUserID)
+		revision, err := s.storyRepo.SaveRecording(txCtx, storyID, voiceID, file, duration, actorUserID)
 		if errors.Is(err, repository.ErrStoryVoiceRecording) {
 			return s.placeStoryAudio(txCtx, storyID, repository.StoryAudioUpdate{
 				ActorUserID: actorUserID, Action: models.AuditActionAudio, VoiceID: &voiceID,
 			}, duration)
 		}
-		return filepath.Join(s.config.Audio.ProcessedPath, file), 0, err
+		return filepath.Join(s.config.Audio.ProcessedPath, file), revision, err
 	}))
-	return err
 }
 
-// DeleteRecording removes voiceID's recording of storyID; the cleanup sweeps
-// its file. The story audio cannot be removed here.
-func (s *StoryService) DeleteRecording(ctx context.Context, storyID, voiceID int64, actorUserID *int64) error {
-	err := s.storyRepo.DeleteRecording(ctx, storyID, voiceID, actorUserID)
+// DeleteRecording removes voiceID's recording of storyID and returns the
+// story's revision after it; the cleanup sweeps its file. The story audio
+// cannot be removed here.
+func (s *StoryService) DeleteRecording(ctx context.Context, storyID, voiceID int64, actorUserID *int64) (int64, error) {
+	revision, err := s.storyRepo.DeleteRecording(ctx, storyID, voiceID, actorUserID)
 	switch {
 	case errors.Is(err, repository.ErrStoryVoiceRecording):
-		return apperrors.Conflict("story.voice_recording", "The recording of the story's own voice is the story audio",
+		return 0, apperrors.Conflict("story.voice_recording", "The recording of the story's own voice is the story audio",
 			"Replace it by uploading a new recording for this voice")
 	case errors.Is(err, repository.ErrNoRecording):
-		return apperrors.NotFoundWithID("Recording", voiceID)
+		return 0, apperrors.NotFoundWithID("Recording", voiceID)
+	case err != nil:
+		return 0, apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpDelete, err)
 	}
-	return apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpDelete, err)
+	return revision, nil
 }
 
 // RecordingFile returns the processed filename of voiceID's recording of

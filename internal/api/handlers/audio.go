@@ -158,5 +158,5 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 		return
 	}
 
-	storyAudioCreated(c, revision, "Audio uploaded successfully")
+	storyAudioChanged(c, http.StatusCreated, revision, "Audio uploaded successfully")
 }

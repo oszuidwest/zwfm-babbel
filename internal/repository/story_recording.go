@@ -28,49 +28,47 @@ const storyTakes = `(SELECT id AS story_id, voice_id, audio_file, duration_secon
 	SELECT story_id, voice_id, audio_file, duration_seconds, FALSE FROM story_recordings) AS takes`
 
 // SaveRecording stores audioFile as voiceID's recording of story id, with
-// its audit event. A take of the story's own voice, of a voice for a story
-// whose audio has no voice, or for a story without audio returns
-// ErrStoryVoiceRecording: it is the story audio. Inside a caller's
-// transaction the story stays locked until that transaction commits, so the
-// caller can publish the file before commit.
-func (r *StoryRepository) SaveRecording(ctx context.Context, id, voiceID int64, audioFile string, duration float64, actorUserID *int64) error {
+// its audit event, and returns the story's revision after it. A take of the
+// story's own voice, of a voice for a story whose audio has no voice, or for a
+// story without audio returns ErrStoryVoiceRecording: it is the story audio.
+// Inside a caller's transaction the story stays locked until that transaction
+// commits, so the caller can publish the file before commit.
+func (r *StoryRepository) SaveRecording(ctx context.Context, id, voiceID int64, audioFile string, duration float64, actorUserID *int64) (int64, error) {
 	after := &models.StoryRecording{StoryID: id, VoiceID: voiceID, AudioFile: audioFile, DurationSeconds: duration}
 	return r.changeRecording(ctx, id, voiceID, actorUserID, after)
 }
 
 // DeleteRecording removes voiceID's recording of story id with its audit
-// event. It returns ErrStoryVoiceRecording for the story audio and
-// ErrNoRecording when there is no such recording.
-func (r *StoryRepository) DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) error {
+// event, and returns the story's revision after it. It returns
+// ErrStoryVoiceRecording for the story audio and ErrNoRecording when there is
+// no such recording.
+func (r *StoryRepository) DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) (int64, error) {
 	return r.changeRecording(ctx, id, voiceID, actorUserID, nil)
 }
 
-// changeRecording saves after, or deletes the recording if after is nil,
-// and records the change as an audio event. The story stays locked until
-// the surrounding transaction ends, serializing writes with story audio.
-func (r *StoryRepository) changeRecording(ctx context.Context, id, voiceID int64, actorUserID *int64, after *models.StoryRecording) error {
-	return r.inTx(ctx, func(ctx context.Context) error {
-		db := DBFromContext(ctx, r.db).WithContext(ctx)
-		story, err := readStoryAuditRow(db.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}), id)
-		if err != nil {
-			return err
-		}
+// changeRecording saves after, or deletes the recording if after is nil, as
+// an audio change of the story: it raises the story's revision as new story
+// audio does. The story stays locked until the surrounding transaction ends,
+// serializing writes with story audio.
+func (r *StoryRepository) changeRecording(ctx context.Context, id, voiceID int64, actorUserID *int64, after *models.StoryRecording) (int64, error) {
+	return r.withAuditValues(ctx, id, models.AuditActionAudio, actorUserID, nil, func(ctx context.Context, story *storyAuditRow) (_, _ map[string]any, err error) {
 		if story.DeletedAt != nil {
-			return &StoryDeletedError{ID: id, DeletedAt: *story.DeletedAt}
+			return nil, nil, &StoryDeletedError{ID: id, DeletedAt: *story.DeletedAt}
 		}
 		// The story audio is the recording of the story's voice, and a take
 		// of a story without voiced audio becomes the story audio.
 		if story.hasAudio() && story.VoiceID != nil {
 			if *story.VoiceID == voiceID {
-				return ErrStoryVoiceRecording
+				return nil, nil, ErrStoryVoiceRecording
 			}
 		} else if after != nil {
-			return ErrStoryVoiceRecording
+			return nil, nil, ErrStoryVoiceRecording
 		}
 
+		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		var found []models.StoryRecording
 		if err := db.Where("story_id = ? AND voice_id = ?", id, voiceID).Find(&found).Error; err != nil {
-			return ParseDBError(err)
+			return nil, nil, ParseDBError(err)
 		}
 		var before *models.StoryRecording
 		if len(found) > 0 {
@@ -82,14 +80,12 @@ func (r *StoryRepository) changeRecording(ctx context.Context, id, voiceID int64
 		case before != nil:
 			err = db.Delete(before).Error
 		default:
-			return ErrNoRecording
+			return nil, nil, ErrNoRecording
 		}
 		if err != nil {
-			return ParseDBError(err)
+			return nil, nil, ParseDBError(err)
 		}
-		return RecordAudit(ctx, models.AuditEvent{
-			UserID: actorUserID, EntityType: models.AuditEntityStory, EntityID: id, Action: models.AuditActionAudio,
-		}, recordingAuditValues(before), recordingAuditValues(after))
+		return recordingAuditValues(before), recordingAuditValues(after), nil
 	})
 }
 

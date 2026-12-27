@@ -19,7 +19,8 @@ type HealthResponse struct {
 	Alerts int `json:"alerts"`
 }
 
-// StoryAudioResponse answers new story audio with the story's revision after it.
+// StoryAudioResponse answers a change to the story audio or a voice's
+// recording with the story's revision after it.
 type StoryAudioResponse struct {
 	Message  string `json:"message"`
 	Revision int64  `json:"revision"`

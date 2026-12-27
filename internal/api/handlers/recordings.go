@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"net/http"
 	"path/filepath"
 
 	"github.com/gin-gonic/gin"
@@ -51,11 +52,12 @@ func (h *Handlers) UploadStoryRecording(c *gin.Context) {
 	}
 	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
 
-	if err := h.storySvc.ProcessRecording(c.Request.Context(), storyID, voiceID, tempPath, actorUserID(c)); err != nil {
+	revision, err := h.storySvc.ProcessRecording(c.Request.Context(), storyID, voiceID, tempPath, actorUserID(c))
+	if err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
-	utils.CreatedWithMessage(c, "Recording uploaded successfully")
+	storyAudioChanged(c, http.StatusCreated, revision, "Recording uploaded successfully")
 }
 
 // ServeStoryRecording streams a voice's recording of a story.
@@ -81,9 +83,10 @@ func (h *Handlers) DeleteStoryRecording(c *gin.Context) {
 		return
 	}
 
-	if err := h.storySvc.DeleteRecording(c.Request.Context(), storyID, voiceID, actorUserID(c)); err != nil {
+	revision, err := h.storySvc.DeleteRecording(c.Request.Context(), storyID, voiceID, actorUserID(c))
+	if err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
-	utils.NoContent(c)
+	storyAudioChanged(c, http.StatusOK, revision, "Recording deleted successfully")
 }

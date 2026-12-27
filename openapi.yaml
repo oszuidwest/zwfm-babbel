@@ -17,13 +17,15 @@ info:
     ## Concurrent story edits
 
     Every story has a `revision`, a number that rises with each recorded
-    change: an update, a delete or restore, new audio and the expiry at the
-    end date. `GET /stories/{id}` and the 200 responses of `PUT` and `PATCH
-    /stories/{id}` send it as the `ETag` header, quoted: revision 7 is
-    `"7"`. A list response carries `revision` in each story, unless
-    `fields` leaves it out. The 201 responses of `POST /stories/{id}/audio`
-    and `POST /stories/{id}/tts` send the revision the new audio made, as
-    `ETag` and as `revision` in the body. Use it for your next write only when it is one above the
+    change: an update, a delete or restore, new audio, a voice's recording
+    or its removal, and the expiry at the end date. `GET /stories/{id}` and
+    the 200 responses of `PUT` and `PATCH /stories/{id}` send it as the
+    `ETag` header, quoted: revision 7 is `"7"`. A list response carries
+    `revision` in each story, unless `fields` leaves it out. The 201
+    responses of `POST /stories/{id}/audio`, `POST /stories/{id}/tts` and
+    `POST /stories/{id}/recordings/{voice_id}`, and the 200 response of
+    `DELETE /stories/{id}/recordings/{voice_id}`, send the revision the
+    change made, as `ETag` and as `revision` in the body. Use it for your next write only when it is one above the
     revision you held: a larger step means another write landed since your
     read, so read the story again first.
 
@@ -1796,7 +1798,8 @@ paths:
         uploading again replaces it. Babbel decides which of the two a take is
         when it publishes the take, with the story locked, so a take always
         lands with the voice in the path. Clients that work with several
-        voices upload here, naming the voice that recorded the take.
+        voices upload here, naming the voice that recorded the take. Either
+        way the take raises the story's `revision`, as new story audio does.
 
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
@@ -1831,12 +1834,16 @@ paths:
       responses:
         '201':
           description: Recording uploaded successfully
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
+                $ref: '#/components/schemas/StoryAudioResponse'
               example:
                 message: "Recording uploaded successfully"
+                revision: 8
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -1865,15 +1872,26 @@ paths:
       description: |
         Removes the recording of a story by a voice other than the story's own
         voice. The story audio, the recording of the story's own voice, cannot
-        be removed here (409 `story.voice_recording`).
+        be removed here (409 `story.voice_recording`). The removal raises the
+        story's `revision`.
       tags:
         - Stories
       parameters:
         - $ref: '#/components/parameters/id'
         - $ref: '#/components/parameters/voiceId'
       responses:
-        '204':
+        '200':
           description: Recording deleted
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoryAudioResponse'
+              example:
+                message: "Recording deleted successfully"
+                revision: 9
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -4600,7 +4618,7 @@ components:
 
     StoryAudioResponse:
       type: object
-      description: Confirmation of new story audio, with the story's revision after it
+      description: Confirmation of a change to the story audio or a voice's recording, with the story's revision after it
       required:
         - message
         - revision
@@ -4611,7 +4629,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: The revision the new audio gave the story; the `ETag` header quotes it. Only when it is one above the revision the client held did no other write land in between.
+          description: The revision the change gave the story; the `ETag` header quotes it. Only when it is one above the revision the client held did no other write land in between.
 
     IDMessageResponse:
       type: object
