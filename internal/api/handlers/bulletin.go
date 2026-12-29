@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -125,21 +124,6 @@ func parseQuality(value string) (float64, bool) {
 
 	quality, err := strconv.ParseFloat(value, 64)
 	return quality, err == nil
-}
-
-// requireExists writes an error response and returns false if the lookup fails
-// or finds no resource with this ID.
-func requireExists(c *gin.Context, resource string, id int64, exists func(context.Context, int64) (bool, error)) bool {
-	found, err := exists(c.Request.Context(), id)
-	if err != nil {
-		handleServiceError(c, err, resource)
-		return false
-	}
-	if !found {
-		utils.ProblemNotFound(c, resource)
-		return false
-	}
-	return true
 }
 
 var (

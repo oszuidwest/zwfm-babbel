@@ -125,6 +125,7 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	slices.Reverse(stories) // The playback order is not the ID order.
 	bulletins := []models.Bulletin{{StationID: station.ID, Filename: "three.wav"}, {StationID: station.ID, Filename: "none.wav"}}
 	if err := tx.Create(&bulletins).Error; err != nil {
 		t.Fatal(err)
@@ -163,7 +164,9 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 			}
 			var page repository.ListResult[models.BulletinStory]
 			decodeHandlerJSON(t, recorder, &page)
-			sameStory := func(row models.BulletinStory, story models.Story) bool { return row.StoryID == story.ID }
+			sameStory := func(row models.BulletinStory, story models.Story) bool {
+				return row.StoryID == story.ID && stories[row.StoryOrder].ID == story.ID
+			}
 			if page.Data == nil || !slices.EqualFunc(page.Data, test.want, sameStory) || page.Total != test.total || page.Offset != test.offset {
 				t.Fatalf("body = %s, want stories %+v of %d from %d", recorder.Body, test.want, test.total, test.offset)
 			}

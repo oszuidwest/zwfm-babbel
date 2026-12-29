@@ -20,7 +20,6 @@ import (
 type joinedReadFixture struct {
 	tx      *gorm.DB
 	queries *atomic.Int64
-	name    string
 	voice   models.Voice
 	stories []models.Story
 }
@@ -28,7 +27,7 @@ type joinedReadFixture struct {
 func newJoinedReadFixture(t *testing.T) joinedReadFixture {
 	t.Helper()
 	db := testutil.OpenIntegrationDB(t)
-	f := joinedReadFixture{queries: new(atomic.Int64), name: fmt.Sprintf("joined-reads-%d", time.Now().UnixNano())}
+	f := joinedReadFixture{queries: new(atomic.Int64)}
 	if err := db.Callback().Query().Before("gorm:query").Register("test:count_story_reads", func(*gorm.DB) {
 		f.queries.Add(1)
 	}); err != nil {
@@ -40,7 +39,7 @@ func newJoinedReadFixture(t *testing.T) joinedReadFixture {
 	}
 	t.Cleanup(func() { f.tx.Rollback() })
 
-	f.voice = models.Voice{Name: f.name}
+	f.voice = models.Voice{Name: fmt.Sprintf("joined-reads-%d", time.Now().UnixNano())}
 	if err := f.tx.Create(&f.voice).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -100,39 +99,6 @@ func TestStoryReadsIntegration_ListJoinsVoice(t *testing.T) {
 	}
 	assertJoinedStory(t, &result.Data[0], second, false, f.voice)
 	assertJoinedStory(t, &result.Data[1], first, true, f.voice)
-}
-
-func TestStoryReadsIntegration_BulletinStoriesInOrder(t *testing.T) {
-	f := newJoinedReadFixture(t)
-	station := models.Station{Name: f.name}
-	if err := f.tx.Create(&station).Error; err != nil {
-		t.Fatal(err)
-	}
-	bulletin := models.Bulletin{StationID: station.ID, Filename: f.name + ".wav"}
-	if err := f.tx.Create(&bulletin).Error; err != nil {
-		t.Fatal(err)
-	}
-	bulletins := NewBulletinRepository(f.tx)
-	if err := bulletins.LinkStories(t.Context(), bulletin.ID, []int64{f.stories[1].ID, f.stories[0].ID}); err != nil {
-		t.Fatal(err)
-	}
-	f.queries.Store(0)
-	got, err := bulletins.GetBulletinStories(t.Context(), bulletin.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count := f.queries.Load(); count != 1 {
-		t.Fatalf("GetBulletinStories queries = %d, want 1", count)
-	}
-	if len(got) != 2 {
-		t.Fatalf("rows = %d, want 2", len(got))
-	}
-	for i, row := range got {
-		story := f.stories[1-i]
-		if row.StoryID != story.ID || row.StoryOrder != i || row.Story != nil {
-			t.Fatalf("row %d = %+v, want story %d at order %d", i, row, story.ID, i)
-		}
-	}
 }
 
 func assertJoinedStory(t *testing.T, story *models.Story, id int64, hasVoice bool, voice models.Voice) {
