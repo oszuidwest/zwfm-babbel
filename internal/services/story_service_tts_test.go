@@ -84,20 +84,6 @@ func TestValidateStoryTTSPrerequisites(t *testing.T) {
 		{name: "audio of another voice needs no force", story: recordedBy(testVoiceID + 1)},
 		{name: "text required", story: storyForTTSTest(""), wantCode: "story.no_text"},
 		{
-			name:     "voice assignment required",
-			story:    &models.Story{Text: "news"},
-			wantCode: "story.no_voice",
-		},
-		{
-			name: "loaded voice required",
-			story: func() *models.Story {
-				story := storyForTTSTest("news")
-				story.Voice = nil
-				return story
-			}(),
-			wantCode: "voice.no_elevenlabs_id",
-		},
-		{
 			name: "ElevenLabs id required",
 			story: func() *models.Story {
 				story := storyForTTSTest("news")
@@ -112,7 +98,7 @@ func TestValidateStoryTTSPrerequisites(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := validateStoryTTSPrerequisites(tt.story, tt.force)
+			err := validateStoryTTSPrerequisites(tt.story, tt.story.Voice, tt.force)
 			if tt.wantCode == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)

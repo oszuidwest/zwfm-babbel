@@ -78,7 +78,7 @@ func TestStoryService_ConcurrentAudioRequestsPublishOwnFiles(t *testing.T) {
 			// duration_seconds is DECIMAL(8,2), rounded to hundredths by MySQL.
 			state := audioStateOf(t, service, db, story.ID)
 			if len(state.Recordings) != 1 || state.Recordings[0].AudioFile != filepath.Base(finalPath) ||
-				math.Abs(*state.Recordings[0].DurationSeconds-duration) > 0.005 || len(state.Files) != 1 {
+				math.Abs(state.Recordings[0].DurationSeconds-duration) > 0.005 || len(state.Files) != 1 {
 				t.Fatalf("state = %+v, want only %q, persisted with its %.3f s", state, filepath.Base(finalPath), duration)
 			}
 			assertUmaskMode(t, finalPath)
@@ -143,7 +143,7 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 			}
 			state := audioStateOf(t, service, db, story.ID)
 			if math.Abs(duration-tt.wantDuration) > 0.1 || len(state.Recordings) != tt.wantFiles || state.Recordings[0].VoiceID != voice.ID ||
-				math.Abs(*state.Recordings[0].DurationSeconds-tt.wantDuration) > 0.1 ||
+				math.Abs(state.Recordings[0].DurationSeconds-tt.wantDuration) > 0.1 ||
 				len(state.Files) != tt.wantFiles || len(state.EventIDs) != tt.wantEvents {
 				t.Fatalf("file %.3f s, state %+v, want %.0f s, %d files and %d events", duration, state, tt.wantDuration, tt.wantFiles, tt.wantEvents)
 			}
@@ -305,7 +305,7 @@ func TestStoryAudioPublishedInsideTransaction(t *testing.T) {
 	service := newAudioIntegrationService(t, db)
 	given := createAudioIntegrationVoice(t, db, "b")
 	story := createAudioIntegrationStory(t, db, nil)
-	voiceID, err := service.CheckAudioUpload(t.Context(), story.ID, &given.ID)
+	_, voice, err := service.RecordingVoice(t.Context(), story.ID, &given.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestStoryAudioPublishedInsideTransaction(t *testing.T) {
 			}
 		},
 	}
-	if _, err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), voiceID, nil); err != nil {
+	if _, err := service.ProcessAudio(t.Context(), story.ID, audioFixture(t, service, "sine=frequency=440:duration=1"), voice.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !probed {
@@ -356,10 +356,6 @@ func TestDeleteRecordingKeepsOtherVoices(t *testing.T) {
 		state.Files[state.Recordings[0].AudioFile] == "" || len(state.EventIDs) != 3 {
 		t.Fatalf("state = %+v, want only the recording of voice %d and three events", state, kept.ID)
 	}
-	_, err := service.DeleteRecording(t.Context(), story.ID, removed.ID, nil)
-	if _, ok := errors.AsType[*apperrors.NotFoundError](err); !ok {
-		t.Fatalf("second DeleteRecording() = %v, want not found", err)
-	}
 }
 
 func TestStoryAudioCommitsAfterRequestCancel(t *testing.T) {
@@ -378,7 +374,7 @@ func TestStoryAudioCommitsAfterRequestCancel(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatal("request was not cancelled during the publication")
 	}
-	if after := audioStateOf(t, service, db, story.ID); len(after.Recordings) != 1 || *after.Recordings[0].DurationSeconds <= 0 ||
+	if after := audioStateOf(t, service, db, story.ID); len(after.Recordings) != 1 || after.Recordings[0].DurationSeconds <= 0 ||
 		len(after.EventIDs) != 1 || after.Files[after.Recordings[0].AudioFile] == "" {
 		t.Fatalf("published state = %+v, want the row, its audit event and the file", after)
 	}

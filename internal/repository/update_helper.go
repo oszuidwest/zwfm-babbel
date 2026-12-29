@@ -37,8 +37,7 @@ func BuildUpdateMap(update any) map[string]any {
 	return result
 }
 
-// updateFields applies a partial update through updateByID, so repositories
-// that override UpdateByID keep their write classification. A nil or empty
+// updateFields applies a partial update through updateByID. A nil or empty
 // update is a no-op.
 func updateFields(ctx context.Context, id int64, update any, updateByID func(context.Context, int64, any) error) error {
 	updateMap := BuildUpdateMap(update)

@@ -322,7 +322,6 @@ func (h *Handlers) GetStoryBulletinHistory(c *gin.Context) {
 func (h *Handlers) GetBulletinAudio(c *gin.Context) {
 	h.ServeAudio(c, AudioConfig{
 		TableName:  "bulletins",
-		FilePrefix: "bulletin",
 		FromOutput: true,
 	})
 }

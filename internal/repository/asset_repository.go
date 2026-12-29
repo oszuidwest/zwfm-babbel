@@ -139,11 +139,9 @@ func (r *AssetRepository) FormatAssets(ctx context.Context, stationID int64) (ma
 		return nil, nil, ParseDBError(err)
 	}
 	var voices []StationVoiceSlots
-	var lastID int64
 	for _, row := range voiceRows {
-		if len(voices) == 0 || row.ID != lastID {
+		if len(voices) == 0 || voices[len(voices)-1].ID != row.ID {
 			voices = append(voices, StationVoiceSlots{ID: row.ID, VoiceName: row.Name, Kinds: map[string]models.AssetKind{}})
-			lastID = row.ID
 		}
 		if row.Slot != nil {
 			voices[len(voices)-1].Kinds[*row.Slot] = *row.Kind

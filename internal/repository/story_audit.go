@@ -83,8 +83,8 @@ type storyAuditRow struct {
 
 func readStoryAuditRow(db *gorm.DB, id int64) (*storyAuditRow, error) {
 	var story storyAuditRow
-	// The subquery reads the recordings from the snapshot, which has this
-	// transaction's own change: its gap locks could deadlock two new recordings.
+	// The subquery takes no locks, because gap locks could deadlock two new
+	// recordings. It reads the snapshot, which has this transaction's own change.
 	if err := db.Table("stories").
 		Select("stories.*, (SELECT JSON_OBJECTAGG(r.voice_id, r.duration_seconds) FROM story_recordings r WHERE r.story_id = stories.id) AS recordings").
 		Where("id = ?", id).Take(&story).Error; err != nil {

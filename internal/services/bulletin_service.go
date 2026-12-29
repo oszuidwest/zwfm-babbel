@@ -460,17 +460,10 @@ func (s *BulletinService) selectStories(
 		return nil, err
 	}
 
-	if len(stories) == limit {
-		breakingCount := 0
-		for _, story := range stories {
-			if story.IsBreaking {
-				breakingCount++
-			}
-		}
-		if breakingCount == len(stories) {
-			logger.Warn("All bulletin slots consumed by breaking stories; non-breaking stories excluded",
-				"slot_count", len(stories), "station_id", stationID)
-		}
+	regular := func(story repository.BulletinStoryData) bool { return !story.IsBreaking }
+	if len(stories) == limit && !slices.ContainsFunc(stories, regular) {
+		logger.Warn("All bulletin slots consumed by breaking stories; non-breaking stories excluded",
+			"slot_count", len(stories), "station_id", stationID)
 	}
 
 	if len(stories) > 0 {

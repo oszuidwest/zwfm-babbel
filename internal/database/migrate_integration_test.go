@@ -162,11 +162,11 @@ func TestMigrateMovesStoryAudioToRecordings(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := querySet[string](t.Context(), conn,
-		"SELECT CONCAT_WS(' ', story_id, voice_id, audio_file, COALESCE(duration_seconds, 'NULL')) FROM story_recordings")
+		"SELECT CONCAT_WS(' ', story_id, voice_id, audio_file, duration_seconds) FROM story_recordings")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]bool{"1 1 story_1.wav 12.50": true, "2 2 story_2.wav NULL": true}; !maps.Equal(got, want) {
+	if want := map[string]bool{"1 1 story_1.wav 12.50": true, "2 2 story_2.wav 0.00": true}; !maps.Equal(got, want) {
 		t.Fatalf("recordings = %v, want %v", got, want)
 	}
 	checkLegacyColumns(t, conn, false, "stories", "audio_file", "duration_seconds")

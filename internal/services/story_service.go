@@ -277,32 +277,26 @@ func (s *StoryService) GetByIDForWrite(ctx context.Context, id int64) (*models.S
 	return story, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpQuery, err)
 }
 
-// CheckAudioUpload checks that story id is writable and has or is given a
-// voice, and returns that voice, which is heard in the upload.
-func (s *StoryService) CheckAudioUpload(ctx context.Context, id int64, voiceID *int64) (int64, error) {
-	story, err := s.prepareAudio(ctx, id, voiceID)
+// RecordingVoice loads story id for new audio, and the voice that records it:
+// voiceID, or else the story's voice. An unknown voiceID is rejected as
+// Update does.
+func (s *StoryService) RecordingVoice(ctx context.Context, id int64, voiceID *int64) (*models.Story, *models.Voice, error) {
+	story, err := s.GetByIDForWrite(ctx, id)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
-	if story.VoiceID == nil {
-		return 0, apperrors.Conflict("story.no_voice", "Story has no voice assigned for audio upload",
+	if voiceID != nil {
+		voice, err := s.voiceRepo.GetByID(ctx, *voiceID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, nil, apperrors.Invalid("voice_id", apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", *voiceID))
+		}
+		return story, voice, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
+	}
+	if story.Voice == nil {
+		return nil, nil, apperrors.Conflict("story.no_voice", "Story has no voice assigned for new audio",
 			"Assign a voice to the story first")
 	}
-	return *story.VoiceID, nil
-}
-
-// prepareAudio loads story id for new audio. In the result, a given voiceID
-// replaces the story's voice; an unknown one is rejected as Update does.
-func (s *StoryService) prepareAudio(ctx context.Context, id int64, voiceID *int64) (*models.Story, error) {
-	story, err := s.GetByIDForWrite(ctx, id)
-	if err != nil || voiceID == nil {
-		return story, err
-	}
-	story.VoiceID = voiceID
-	if story.Voice, err = s.voiceRepo.GetByID(ctx, *voiceID); errors.Is(err, repository.ErrNotFound) {
-		return nil, apperrors.Invalid("voice_id", apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", *voiceID))
-	}
-	return story, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
+	return story, story.Voice, nil
 }
 
 // Exists reports whether a story with the given ID exists.
@@ -482,12 +476,12 @@ func (s *StoryService) List(
 // voiceID speaks it instead of the story's voice. It returns the story's
 // revision after the write.
 func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force bool, voiceID, actorUserID *int64) (int64, error) {
-	story, err := s.prepareAudio(ctx, storyID, voiceID)
+	story, voice, err := s.RecordingVoice(ctx, storyID, voiceID)
 	if err != nil {
 		return 0, err
 	}
 
-	if err := validateStoryTTSPrerequisites(story, force); err != nil {
+	if err := validateStoryTTSPrerequisites(story, voice, force); err != nil {
 		return 0, err
 	}
 
@@ -510,7 +504,7 @@ func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force boo
 	audioData, err := s.ttsSvc.GenerateSpeech(
 		tts.ContextWithStoryID(ctx, storyID),
 		finalText,
-		*story.Voice.ElevenLabsVoiceID,
+		*voice.ElevenLabsVoiceID,
 		options,
 	)
 	if err != nil {
@@ -529,7 +523,7 @@ func (s *StoryService) GenerateTTS(ctx context.Context, storyID int64, force boo
 	}()
 
 	revision, err := s.publishAudio(ctx, storyID, tempPath, repository.RecordingUpdate{
-		ActorUserID: actorUserID, Action: models.AuditActionTTS, KeepExisting: !force, VoiceID: *story.VoiceID,
+		ActorUserID: actorUserID, Action: models.AuditActionTTS, KeepExisting: !force, VoiceID: voice.ID,
 	})
 	if err != nil {
 		if errors.Is(err, audio.ErrUndecodable) {
@@ -587,19 +581,15 @@ func (s *StoryService) alertTTSError(ctx context.Context, storyID int64, err err
 var errStoryAudioExists = apperrors.Conflict("story.audio_exists", "Story already has audio in this voice",
 	"Use ?force=true to overwrite the existing audio")
 
-func validateStoryTTSPrerequisites(story *models.Story, force bool) error {
+func validateStoryTTSPrerequisites(story *models.Story, voice *models.Voice, force bool) error {
 	if story.Text == "" {
 		return apperrors.Conflict("story.no_text", "Story has no text for TTS generation",
 			"Add text to the story first")
 	}
-	if story.VoiceID == nil {
-		return apperrors.Conflict("story.no_voice", "Story has no voice assigned for TTS generation",
-			"Assign a voice to the story first")
-	}
-	if !force && slices.ContainsFunc(story.Recordings, func(r models.StoryRecording) bool { return r.VoiceID == *story.VoiceID }) {
+	if !force && slices.ContainsFunc(story.Recordings, func(r models.StoryRecording) bool { return r.VoiceID == voice.ID }) {
 		return errStoryAudioExists
 	}
-	if story.Voice == nil || story.Voice.ElevenLabsVoiceID == nil || *story.Voice.ElevenLabsVoiceID == "" {
+	if voice.ElevenLabsVoiceID == nil || *voice.ElevenLabsVoiceID == "" {
 		return apperrors.Conflict("voice.no_elevenlabs_id", "Voice has no ElevenLabs voice ID configured",
 			"Set elevenlabs_voice_id on the voice first")
 	}

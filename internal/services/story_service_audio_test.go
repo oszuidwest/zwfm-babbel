@@ -177,18 +177,18 @@ func (acceptingAudioRepository) SaveRecording(context.Context, int64, repository
 	return 2, nil
 }
 
-func TestStoryService_CheckAudioUpload(t *testing.T) {
+func TestStoryService_RecordingVoice(t *testing.T) {
 	t.Parallel()
-	story := &models.Story{VoiceID: new(int64(1))}
+	story := storyForTTSTest("news")
 	service := &StoryService{storyRepo: &fakeStoryRepository{story: story}}
 
-	got, err := service.CheckAudioUpload(t.Context(), 1, nil)
-	if err != nil || got != 1 {
+	_, got, err := service.RecordingVoice(t.Context(), 1, nil)
+	if err != nil || got.ID != testVoiceID {
 		t.Fatalf("story with a voice: %v, %v", got, err)
 	}
 
-	story.VoiceID = nil
-	_, err = service.CheckAudioUpload(t.Context(), 1, nil)
+	story.Voice = nil
+	_, _, err = service.RecordingVoice(t.Context(), 1, nil)
 	assertConflict(t, err, "story.no_voice")
 }
 

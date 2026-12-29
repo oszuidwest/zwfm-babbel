@@ -55,10 +55,10 @@ type Story struct {
 
 // StoryRecording is the recording of a story by one voice.
 type StoryRecording struct {
-	StoryID         int64    `gorm:"primaryKey" json:"-"`
-	VoiceID         int64    `gorm:"primaryKey" json:"voice_id"`
-	AudioFile       string   `gorm:"size:500;not null" json:"-"`
-	DurationSeconds *float64 `json:"duration_seconds"`
+	StoryID         int64   `gorm:"primaryKey" json:"-"`
+	VoiceID         int64   `gorm:"primaryKey" json:"voice_id"`
+	AudioFile       string  `gorm:"size:500;not null" json:"-"`
+	DurationSeconds float64 `gorm:"not null" json:"duration_seconds"`
 
 	Voice *Voice `gorm:"foreignKey:VoiceID" json:"-"`
 

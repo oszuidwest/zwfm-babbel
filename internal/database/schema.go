@@ -86,13 +86,13 @@ var migrations = []migration{
     story_id INT NOT NULL,
     voice_id INT NOT NULL,
     audio_file VARCHAR(500) NOT NULL,
-    duration_seconds DECIMAL(8,2) NULL,
+    duration_seconds DECIMAL(8,2) NOT NULL,
     PRIMARY KEY (story_id, voice_id),
     CONSTRAINT fk_story_recordings_story FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
     CONSTRAINT fk_story_recordings_voice FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE RESTRICT
 )`,
 		`INSERT INTO story_recordings (story_id, voice_id, audio_file, duration_seconds)
-    SELECT id, voice_id, audio_file, duration_seconds FROM stories
+    SELECT id, voice_id, audio_file, COALESCE(duration_seconds, 0) FROM stories
     WHERE voice_id IS NOT NULL AND audio_file != ''`,
 		`ALTER TABLE stories DROP COLUMN audio_file, DROP COLUMN duration_seconds`,
 	}},

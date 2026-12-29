@@ -103,16 +103,11 @@ func TestStoryIfMatchIntegration(t *testing.T) {
 // One query gives the page and the total. Only a bulletin without stories
 // needs a second one, to tell it from an unknown bulletin.
 func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
+	tx := testutil.OpenIntegrationTx(t)
 	queries := 0
-	if err := db.Callback().Query().Before("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }); err != nil {
+	if err := tx.Callback().Query().Before("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }); err != nil {
 		t.Fatal(err)
 	}
-	tx := db.Begin()
-	if tx.Error != nil {
-		t.Fatal(tx.Error)
-	}
-	t.Cleanup(func() { tx.Rollback() })
 	today := models.Date(time.Now())
 	station := models.Station{Name: t.Name()}
 	stories := []models.Story{

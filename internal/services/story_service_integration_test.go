@@ -141,10 +141,7 @@ func TestStoryService_RestoreRollsBackWhenUpdateFails(t *testing.T) {
 func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, models.Story) {
 	t.Helper()
 	station := createTestStation(t, db)
-	voice := models.Voice{Name: t.Name()}
-	if err := db.Create(&voice).Error; err != nil {
-		t.Fatal(err)
-	}
+	voice := createNamedVoice(t, db, t.Name())
 	if err := db.Create(&models.StationVoice{StationID: station.ID, VoiceID: voice.ID}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -162,8 +159,6 @@ func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, mo
 		for _, err := range []error{
 			db.Unscoped().Where("voice_id = ?", voice.ID).Delete(&models.Story{}).Error,
 			db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Delete(&models.AuditEvent{}).Error,
-			db.Where("voice_id = ?", voice.ID).Delete(&models.StationVoice{}).Error,
-			db.Delete(&voice).Error,
 		} {
 			if err != nil {
 				t.Errorf("cleanup: %v", err)

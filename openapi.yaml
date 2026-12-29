@@ -4868,7 +4868,7 @@ components:
         voice_name:
           type: string
         duration_seconds:
-          type: [number, 'null']
+          type: number
           format: float
         audio_url:
           type: string
