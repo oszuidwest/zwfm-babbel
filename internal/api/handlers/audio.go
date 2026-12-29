@@ -22,10 +22,6 @@ type AudioConfig struct {
 	// TableName names the audio source the repository allows: stories or
 	// bulletins.
 	TableName string
-	// FromOutput selects the bulletin output directory; the default is the
-	// processed-audio directory. These match the directories the audio
-	// pipeline writes to.
-	FromOutput bool
 	// VoiceID is the voice of a story's recording.
 	VoiceID int64
 }
@@ -52,7 +48,7 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 	}
 
 	baseDir := h.config.Audio.ProcessedPath
-	if config.FromOutput {
+	if config.TableName == "bulletins" {
 		baseDir = h.config.Audio.OutputPath
 	}
 	serveStoredAudio(c, config.TableName, id, filepath.Join(baseDir, filename), filename)
