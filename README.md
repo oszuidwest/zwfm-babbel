@@ -55,9 +55,10 @@ Babbel selects the stories for a bulletin in this sequence:
 One newsreader reads the full bulletin. Each voice can have its own recording of a story, and Babbel selects the stories for each voice of the station from the recordings of that voice. Then Babbel selects the voice:
 
 1. The voice with the most stories for the `story` blocks, so a voice that can fill all blocks comes first.
-2. The voice with the most breaking stories in its selection.
-3. The voice with the most stories in its selection that did not air today.
-4. If voices are equal, Babbel makes a random selection.
+2. A voice that has all required assets of the format, for example its jingle.
+3. The voice with the most breaking stories in its selection.
+4. The voice with the most stories in its selection that did not air today.
+5. If voices are equal, Babbel makes a random selection.
 
 If no voice can fill all blocks, Babbel does not make a bulletin. A breaking story is only in the bulletins of the voices that recorded it. An alert tells when this leaves a breaking story out of a bulletin.
 
@@ -215,7 +216,7 @@ GET /api/v1/stations/{station_id}/bulletins/latest
 
 ### Database connection pool
 
-Babbel opens at most 100 database connections and can keep all of them idle in the pool. It reuses a database connection for at most 1 hour. The connect timeout is 10 seconds. The read and write timeouts are 2 minutes. These deadlines also bound queries and COMMIT when the database stops answering.
+Babbel opens at most 100 database connections and can keep all of them idle in the pool. It reuses a database connection for at most 7 hours. The connect timeout is 10 seconds. The read and write timeouts are 2 minutes. These deadlines also bound queries and COMMIT when the database stops answering.
 
 ### Database migrations
 
@@ -298,7 +299,7 @@ Use this environment variable to set the log level:
 |---|---|---|
 | `BABBEL_LOG_LEVEL` | `4` | The value 5 or higher enables debug logs. Lower values set the info level. |
 
-Babbel writes one access log line for each request. The line does not include the query string. `BABBEL_LOG_LEVEL` does not change the access log.
+Babbel writes one access log line for each request, except for a `GET /health` that succeeds. The line does not include the query string. `BABBEL_LOG_LEVEL` does not change the access log.
 
 When Babbel maps a service error to an error response, or a bulletin job fails, the log level depends on the class of the error:
 
@@ -485,10 +486,12 @@ GET    /api/v1/bulletins/{id}/audio            # Download bulletin audio
 
 ### Quick Start
 
+The development setup needs Docker Engine 25 or later and Docker Compose 2.24 or later.
+
 ```bash
 git clone https://github.com/oszuidwest/zwfm-babbel.git
 cd zwfm-babbel
-docker-compose up -d     # Start services
+docker compose up -d    # Start services
 make db-reset           # Recreate all tables (deletes data)
 export BABBEL_ENV=development BABBEL_DB_PASSWORD=babbel  # The binary does not read .env
 make run                # Run development server

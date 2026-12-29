@@ -49,7 +49,7 @@ Use the provided `.env.example` as a template:
 ```bash
 cp .env.example .env
 # Edit .env with your actual values
-docker-compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml up -d
 ```
 
 ### Local Development (Same Domain)

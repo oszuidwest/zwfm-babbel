@@ -31,7 +31,7 @@ func TestStoryRepositoryIntegration_AudioWriteAfterDeletion(t *testing.T) {
 	if !ok || deleted.ID != id || deleted.DeletedAt.IsZero() {
 		t.Fatalf("SaveRecording after deletion = %v, want deletion timestamp", err)
 	}
-	if _, err := repo.DeleteRecording(t.Context(), id, voice.ID, nil); !errors.As(err, &deleted) {
+	if _, _, err := repo.DeleteRecording(t.Context(), id, voice.ID, nil); !errors.As(err, &deleted) {
 		t.Fatalf("DeleteRecording after deletion = %v, want deletion timestamp", err)
 	}
 	if path, err := NewAudioRepository(db).GetFilePath(t.Context(), "stories", id, voice.ID); err != nil || path != recordingFile(id, voice) {

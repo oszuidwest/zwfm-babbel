@@ -58,6 +58,69 @@ func TestApplyListQueryRejectsSortBeforeQuerying(t *testing.T) {
 	}
 }
 
+// The page joins only the id and name of its relations. The count leaves those
+// joins out but keeps every join and condition that selects rows.
+func TestListsJoinNamesOnlyOnThePage(t *testing.T) {
+	t.Parallel()
+	const (
+		stationName = ",`Station`.`id` AS `Station__id`,`Station`.`name` AS `Station__name`"
+		voiceName   = ",`Voice`.`id` AS `Voice__id`,`Voice`.`name` AS `Voice__name`"
+	)
+	query := &ListQuery{Limit: 20}
+	for _, test := range []struct {
+		name      string
+		list      func(db *gorm.DB) error
+		wantNames string // the last selected columns of the page
+		wantCount string
+	}{
+		{"stories", func(db *gorm.DB) error {
+			_, err := NewStoryRepository(db).List(t.Context(), query)
+			return err
+		}, voiceName, "SELECT count(*) FROM `stories` WHERE `stories`.`deleted_at` IS NULL"},
+		{"bulletins", func(db *gorm.DB) error {
+			_, err := NewBulletinRepository(db).List(t.Context(), query)
+			return err
+		}, stationName, "SELECT count(*) FROM `bulletins`"},
+		{"bulletins of a station", func(db *gorm.DB) error {
+			_, err := NewBulletinRepository(db).GetStationBulletins(t.Context(), 1, query)
+			return err
+		}, stationName, "SELECT count(*) FROM `bulletins` WHERE bulletins.station_id = ?"},
+		{"bulletins of a story", func(db *gorm.DB) error {
+			_, err := NewBulletinRepository(db).GetStoryBulletinHistory(t.Context(), 1, query)
+			return err
+		}, stationName, "SELECT count(*) FROM `bulletins` JOIN bulletin_stories ON bulletins.id = bulletin_stories.bulletin_id WHERE bulletin_stories.story_id = ?"},
+		{"station voices", func(db *gorm.DB) error {
+			_, err := NewStationVoiceRepository(db).List(t.Context(), query)
+			return err
+		}, stationName + voiceName, "SELECT count(*) FROM `station_voices`"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			db := dryRunDB(t)
+			var count, page string
+			if err := db.Callback().Query().After("gorm:query").Register("test:record_sql", func(db *gorm.DB) {
+				if _, ok := db.Statement.Dest.(*int64); ok {
+					count = db.Statement.SQL.String()
+				} else {
+					page = db.Statement.SQL.String()
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := test.list(db); err != nil {
+				t.Fatal(err)
+			}
+			if count != test.wantCount {
+				t.Errorf("count = %q, want %q", count, test.wantCount)
+			}
+			columns, _, _ := strings.Cut(page, " FROM ")
+			if own, ok := strings.CutSuffix(columns, test.wantNames); !ok || strings.Contains(own, " AS ") {
+				t.Errorf("page columns = %q, want its own columns and then %q", columns, test.wantNames)
+			}
+		})
+	}
+}
+
 func TestConcurrentlyReturnsFirstErrorInArgumentOrder(t *testing.T) {
 	t.Parallel()
 	first, second := errors.New("first failed"), errors.New("second failed")

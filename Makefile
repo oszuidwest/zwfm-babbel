@@ -1,4 +1,4 @@
-.PHONY: help build run test test-integration lint quality clean docs docs-all validate-spec docker docker-run docker-stop docker-logs db-reset test-all
+.PHONY: help build run test test-integration lint quality clean docs docs-all validate-spec check-docker docker docker-run docker-stop docker-logs db-reset test-all
 
 help:
 	@echo "Babbel Commands:"
@@ -32,15 +32,8 @@ test:
 # results.
 GO_IMAGE := $(shell sed -n 's/^FROM .*\(golang:[^ ]*\).*/\1/p' Dockerfile)
 
-test-integration:
-	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
-	docker compose up -d mysql
-	@echo "Waiting for MySQL to be healthy..."
-	@i=0; until docker compose ps mysql | grep -q healthy; do \
-		i=$$((i+1)); \
-		if [ $$i -ge 60 ]; then echo "MySQL not healthy after 60s"; exit 1; fi; \
-		sleep 1; \
-	done
+test-integration: check-docker
+	docker compose up -d --wait --wait-timeout 60 mysql
 	docker compose stop babbel
 	docker compose exec -T mysql mysql -u babbel -pbabbel -e 'DROP DATABASE babbel; CREATE DATABASE babbel'
 	docker run --rm --network container:babbel-mysql -v "$(CURDIR)":/src -w /src -v babbel-go:/go -e TZ -e GOCACHE=/go/cache \
@@ -101,36 +94,22 @@ validate-spec:
 	@npm run --silent lint:openapi
 
 # Docker
-docker:
-	@if ! command -v docker >/dev/null 2>&1; then \
-		echo "Docker not installed"; \
-		exit 1; \
-	fi
+check-docker:
+	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+
+docker: check-docker
 	docker build -t babbel:latest .
 
-docker-run:
-	@if ! command -v docker-compose >/dev/null 2>&1; then \
-		echo "docker-compose not installed"; \
-		exit 1; \
-	fi
-	docker-compose up -d
+docker-run: check-docker
+	docker compose up -d
 
-docker-stop:
-	@if ! command -v docker-compose >/dev/null 2>&1; then \
-		echo "docker-compose not installed"; \
-		exit 1; \
-	fi
-	docker-compose down
+docker-stop: check-docker
+	docker compose down
 
-docker-logs:
-	@if ! command -v docker-compose >/dev/null 2>&1; then \
-		echo "docker-compose not installed"; \
-		exit 1; \
-	fi
-	docker-compose logs -f
+docker-logs: check-docker
+	docker compose logs -f
 
-db-reset:
-	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+db-reset: check-docker
 	@# Build first: a failed build leaves the database as it was.
 	docker compose build babbel
 	docker compose stop babbel

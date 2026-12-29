@@ -37,7 +37,7 @@ describe('Users', () => {
   };
 
   generateCrudTests(usersSchema);
-  generateQueryTests(usersSchema, setupQueryTestData, { tiedSortField: 'role' });
+  generateQueryTests(usersSchema, setupQueryTestData);
   generateValidationTests(usersSchema);
 
   describe('Query Validation', () => {

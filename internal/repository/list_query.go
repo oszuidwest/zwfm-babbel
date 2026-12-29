@@ -155,8 +155,9 @@ type ListResult[T any] struct {
 // Field names and filter values are validated against fieldMapping;
 // searchFields must contain trusted database columns; with none, a non-empty
 // search fails. defaultSort applies when query.Sort is empty, skipping
-// unmapped fields.
-func ApplyListQuery[T any](db *gorm.DB, query *ListQuery, fieldMapping FieldMapping, searchFields []string, defaultSort []SortField) (*ListResult[T], error) {
+// unmapped fields. relations names the belongs-to relations of T to load with
+// each row, with only their id and name.
+func ApplyListQuery[T any](db *gorm.DB, query *ListQuery, fieldMapping FieldMapping, searchFields []string, defaultSort []SortField, relations ...string) (*ListResult[T], error) {
 	db, err := applySearch(db, query.Search, searchFields)
 	if err != nil {
 		return nil, err
@@ -177,7 +178,15 @@ func ApplyListQuery[T any](db *gorm.DB, query *ListQuery, fieldMapping FieldMapp
 	if err != nil {
 		return nil, err
 	}
-	page := applyPagination(sortedDB, query.Limit, query.Offset)
+	page := sortedDB.Offset(query.Offset)
+	if query.Limit > 0 {
+		page = page.Limit(query.Limit)
+	}
+	// Only the page needs the names; these joins never change the count.
+	columns := db.Session(&gorm.Session{NewDB: true}).Select("id", "name")
+	for _, relation := range relations {
+		page = page.Joins(relation, columns)
+	}
 
 	var total int64
 	var data []T
@@ -305,17 +314,6 @@ func applySorting(db *gorm.DB, userSort, defaultSort []SortField, fieldMapping F
 		db = db.Order(field.Column + " " + sortDirectionSQL(sf.Direction))
 	}
 	return db, nil
-}
-
-// applyPagination attaches LIMIT/OFFSET. Zero or negative values are skipped.
-func applyPagination(db *gorm.DB, limit, offset int) *gorm.DB {
-	if limit > 0 {
-		db = db.Limit(limit)
-	}
-	if offset > 0 {
-		db = db.Offset(offset)
-	}
-	return db
 }
 
 func sortDirectionSQL(d SortDirection) string {

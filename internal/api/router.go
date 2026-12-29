@@ -194,6 +194,10 @@ func setupEngine(cfg *config.Config, authService *auth.Service) *gin.Engine {
 	// Query strings may contain automation API keys.
 	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{
 		SkipQueryString: true,
+		// The container health check calls this all day: log it only when it fails.
+		Skip: func(c *gin.Context) bool {
+			return c.FullPath() == "/health" && c.Writer.Status() == http.StatusOK
+		},
 	}))
 	r.Use(gin.Recovery())
 	r.Use(authService.SessionMiddleware())

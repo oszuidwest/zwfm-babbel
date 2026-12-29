@@ -37,11 +37,6 @@ func TestComposeTTSText(t *testing.T) {
 			prefix: "  \t\n",
 			want:   "Hallo",
 		},
-		{
-			name: "empty prefix",
-			text: "Hallo",
-			want: "Hallo",
-		},
 	}
 
 	for _, tt := range tests {

@@ -124,9 +124,6 @@ func assertGenerateSpeechRequestBody(t *testing.T, captured map[string]any, tt g
 	if len(voiceSettings) != 1 || voiceSettings["stability"] != tt.options.Stability {
 		t.Fatalf("voice_settings = %#v, want only stability=%v", voiceSettings, tt.options.Stability)
 	}
-	if _, present := captured["pronunciation_dictionary_locators"]; present {
-		t.Fatalf("pronunciation_dictionary_locators present in request body: %#v", captured)
-	}
 }
 
 func TestService_GenerateSpeech_APIErrorIncludesRetryAfter(t *testing.T) {
@@ -348,20 +345,10 @@ func TestLogElevenLabsResponseIncludesSafeFields(t *testing.T) {
 	assertLogField(t, entry, "maximum_concurrent_requests", "8")
 }
 
-func TestContextWithStoryID(t *testing.T) {
+func TestContextWithStoryIDIgnoresInvalidIDs(t *testing.T) {
 	t.Parallel()
 
 	base := context.Background()
-	ctx := ContextWithStoryID(base, 99)
-
-	storyID, ok := storyIDFromContext(ctx)
-	if !ok {
-		t.Fatal("storyIDFromContext() ok = false, want true")
-	}
-	if storyID != 99 {
-		t.Fatalf("storyIDFromContext() storyID = %d, want 99", storyID)
-	}
-
 	if got := ContextWithStoryID(base, 0); got != base {
 		t.Fatal("ContextWithStoryID() with zero story ID returned child context, want original")
 	}

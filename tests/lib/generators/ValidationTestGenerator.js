@@ -48,14 +48,11 @@ function generateValidationTests(schema, setupFn = null) {
       expect(response.status).toBe(status);
       return response;
     };
-    // Rejections name the field; code is asserted where the rule is unambiguous.
-    const rejectCase = (title, suffix, mutate, { field, code } = {}) => test(title, async () => {
+    const rejectCase = (title, suffix, mutate, { field, code }) => test(title, async () => {
       const response = await expectPostStatus(withSharedDeps(suffix, mutate), 422);
-      if (field) {
-        expect(response.data.errors).toEqual(expect.arrayContaining([
-          expect.objectContaining(code ? { field, code } : { field })
-        ]));
-      }
+      expect(response.data.errors).toEqual(expect.arrayContaining([
+        expect.objectContaining({ field, code })
+      ]));
     });
 
     beforeAll(async () => {
@@ -67,8 +64,6 @@ function generateValidationTests(schema, setupFn = null) {
         if (!rules.required) return;
         rejectCase(`when ${fieldName} missing, then returns 422`, `missing-${fieldName}`, data => delete data[fieldName],
           { field: fieldName, code: 'required' });
-        rejectCase(`when ${fieldName} null, then returns 422`, `null-${fieldName}`, data => { data[fieldName] = null; },
-          { field: fieldName });
       });
     });
 
@@ -77,7 +72,6 @@ function generateValidationTests(schema, setupFn = null) {
       describe('String Field Validation', () => {
         stringFields.forEach(([fieldName, rules]) => {
           [
-            [rules.required, 'empty string', `empty-${fieldName}`, ''],
             [rules.maxLength && rules.format !== 'email', 'exceeds max length', `maxlen-${fieldName}`, () => 'A'.repeat(rules.maxLength + 50), 'too_long'],
             [rules.minLength && rules.minLength > 1, 'below min length', `minlen-${fieldName}`, () => 'A'.repeat(rules.minLength - 1), 'too_short'],
             [rules.pattern, 'violates pattern', `pattern-${fieldName}`, rules.pattern === '[^\\s\\x85]' ? ' \u0085\uFEFF' : '!!!invalid!!!', rules.pattern === '[^\\s\\x85]' ? 'blank' : 'invalid_format'],

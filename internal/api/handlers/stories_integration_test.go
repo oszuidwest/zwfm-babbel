@@ -3,8 +3,10 @@
 package handlers
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/services"
 	"github.com/oszuidwest/zwfm-babbel/internal/testutil"
+	"gorm.io/gorm"
 )
 
 // A client that sends the ETag it read in If-Match cannot overwrite a change
@@ -94,5 +97,79 @@ func TestStoryIfMatchIntegration(t *testing.T) {
 	}
 	if saved.Text != "Newsroom edit" || !saved.IsBreaking || saved.Status != models.StoryStatusActive || saved.Title != "Restored" {
 		t.Fatalf("saved story = %+v", saved)
+	}
+}
+
+// One query gives the page and the total. Only a bulletin without stories
+// needs a second one, to tell it from an unknown bulletin.
+func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
+	db := testutil.OpenIntegrationDB(t)
+	queries := 0
+	if err := db.Callback().Query().Before("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }); err != nil {
+		t.Fatal(err)
+	}
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	t.Cleanup(func() { tx.Rollback() })
+	today := models.Date(time.Now())
+	station := models.Station{Name: t.Name()}
+	stories := []models.Story{
+		{Title: "First", StartDate: today, EndDate: today},
+		{Title: "Second", StartDate: today, EndDate: today},
+		{Title: "Third", StartDate: today, EndDate: today},
+	}
+	for _, record := range []any{&station, &stories} {
+		if err := tx.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	bulletins := []models.Bulletin{{StationID: station.ID, Filename: "three.wav"}, {StationID: station.ID, Filename: "none.wav"}}
+	if err := tx.Create(&bulletins).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewBulletinRepository(tx)
+	playback := []int64{stories[2].ID, stories[0].ID, stories[1].ID}
+	if err := repo.LinkStories(t.Context(), bulletins[0].ID, playback); err != nil {
+		t.Fatal(err)
+	}
+	three, none := bulletins[0].ID, bulletins[1].ID
+	h := NewHandlers(HandlersDeps{BulletinSvc: services.NewBulletinService(services.BulletinServiceDeps{BulletinRepo: repo})})
+	router := gin.New()
+	router.GET("/bulletins/:id/stories", h.GetBulletinStories)
+
+	for _, test := range []struct {
+		name       string
+		bulletinID int64
+		query      string
+		offset     int
+		want       []int64
+		total      int64
+		queries    int
+	}{
+		{name: "all stories", bulletinID: three, want: playback, total: 3, queries: 1},
+		{name: "first page", bulletinID: three, query: "?limit=2", want: playback[:2], total: 3, queries: 1},
+		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", offset: 2, want: playback[2:], total: 3, queries: 1},
+		{name: "offset past the end", bulletinID: three, query: "?offset=9223372036854775807", offset: math.MaxInt64, total: 3, queries: 1},
+		{name: "no stories", bulletinID: none, queries: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			queries = 0
+			recorder := httptest.NewRecorder()
+			path := "/bulletins/" + strconv.FormatInt(test.bulletinID, 10) + "/stories" + test.query
+			router.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+			if recorder.Code != http.StatusOK || queries != test.queries {
+				t.Fatalf("status = %d after %d queries, want 200 after %d; body=%s", recorder.Code, queries, test.queries, recorder.Body)
+			}
+			var page repository.ListResult[models.BulletinStory]
+			decodeHandlerJSON(t, recorder, &page)
+			sameStory := func(row models.BulletinStory, id int64) bool {
+				return row.StoryID == id && row.StoryOrder == slices.Index(playback, id)
+			}
+			if page.Data == nil || !slices.EqualFunc(page.Data, test.want, sameStory) || page.Total != test.total || page.Offset != test.offset {
+				t.Fatalf("body = %s, want stories %v of %d from %d", recorder.Body, test.want, test.total, test.offset)
+			}
+		})
 	}
 }

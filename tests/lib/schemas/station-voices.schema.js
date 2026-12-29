@@ -9,7 +9,6 @@ module.exports = {
 
   query: {
     sortableFields: ['id', 'station_id', 'voice_id', 'created_at', 'updated_at'],
-    filterableFields: ['id', 'station_id', 'voice_id'],
     selectableFields: ['id', 'station_id', 'voice_id', 'created_at', 'updated_at']
   }
 };

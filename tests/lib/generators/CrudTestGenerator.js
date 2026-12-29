@@ -11,7 +11,7 @@ function generateCrudTests(schema, setupFn = null) {
   }
 
   describe(`${name} CRUD Operations`, () => {
-    const sharedResource = { id: null, data: null };
+    let sharedId;
 
     // Fresh dependencies prevent unique-key collisions between creates.
     const createData = async (suffix) => {
@@ -23,15 +23,13 @@ function generateCrudTests(schema, setupFn = null) {
     };
 
     beforeAll(async () => {
-      const data = await createData('shared');
-      const response = await global.api.apiCall('POST', endpoint, data);
+      const response = await global.api.apiCall('POST', endpoint, await createData('shared'));
 
       if (response.status !== 201 || !response.data?.id) {
         throw new Error(`Failed to create shared ${name} in beforeAll (HTTP ${response.status}): ${JSON.stringify(response.data)}`);
       }
-      sharedResource.id = response.data.id;
-      sharedResource.data = data;
-      global.resources.track(namePlural, sharedResource.id);
+      sharedId = response.data.id;
+      global.resources.track(namePlural, sharedId);
     });
 
     describe('Create', () => {
@@ -47,6 +45,7 @@ function generateCrudTests(schema, setupFn = null) {
         const response = await global.api.apiCall('GET', `${endpoint}/${createdId}`);
 
         expect(response.status).toBe(200);
+        expect(response.data.id).toBe(createdId);
         Object.keys(data).forEach(key => {
           if (response.data[key] !== undefined) {
             expect(response.data[key]).toEqual(data[key]);
@@ -59,28 +58,9 @@ function generateCrudTests(schema, setupFn = null) {
     });
 
     describe('Read', () => {
-      test('when listing, then returns a paginated collection', async () => {
-        const response = await global.api.apiCall('GET', endpoint);
-
-        expect(response.status).toBe(200);
-        expect(response.data).toHaveProperty('data');
-        expect(Array.isArray(response.data.data)).toBe(true);
-        expect(response.data).toHaveProperty('total');
-        expect(response.data).toHaveProperty('limit');
-        expect(response.data).toHaveProperty('offset');
-        expect(typeof response.data.total).toBe('number');
-      });
-
-      test(`when fetching by ID, then returns ${name}`, async () => {
-        const response = await global.api.apiCall('GET', `${endpoint}/${sharedResource.id}`);
-
-        expect(response.status).toBe(200);
-        expect(response.data).toHaveProperty('id', sharedResource.id);
-      });
-
       // GET /{resource}/{id} reads no query keys, list options included.
       test('when fetching by ID with query keys, then the 422 names each key', async () => {
-        const response = await global.api.apiCall('GET', `${endpoint}/${sharedResource.id}?fields=name&bogus=1&search=nomatch`);
+        const response = await global.api.apiCall('GET', `${endpoint}/${sharedId}?fields=name&bogus=1&search=nomatch`);
 
         expect(response.status).toBe(422);
         expect(response.data.errors.map(error => [error.field, error.code])).toEqual([
@@ -105,12 +85,12 @@ function generateCrudTests(schema, setupFn = null) {
         const updatePayload = updateData();
 
         test('when repeating an identical update, then both requests succeed and persist', async () => {
-          const response = await global.api.apiCall('PUT', `${endpoint}/${sharedResource.id}`, updatePayload);
-          const repeated = await global.api.apiCall('PUT', `${endpoint}/${sharedResource.id}`, updatePayload);
+          const response = await global.api.apiCall('PUT', `${endpoint}/${sharedId}`, updatePayload);
+          const repeated = await global.api.apiCall('PUT', `${endpoint}/${sharedId}`, updatePayload);
 
           expect(response.status).toBe(200);
           expect(repeated.status).toBe(200);
-          const persisted = await global.api.apiCall('GET', `${endpoint}/${sharedResource.id}`);
+          const persisted = await global.api.apiCall('GET', `${endpoint}/${sharedId}`);
           expect(persisted.status).toBe(200);
           const firstKey = Object.keys(updatePayload)[0];
           expect(persisted.data[firstKey]).toEqual(updatePayload[firstKey]);

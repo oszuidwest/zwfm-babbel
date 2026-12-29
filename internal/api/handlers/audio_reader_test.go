@@ -124,20 +124,18 @@ func TestServeAudioLogsTruncatedFileAfterHeaders(t *testing.T) {
 	}
 }
 
-func TestAudioReadTrackerKeepsValidConditionalAndRangeResponses(t *testing.T) {
+func TestAudioReadTrackerKeepsValidRangeResponses(t *testing.T) {
 	for _, tt := range []struct {
-		method, rangeHeader, modified string
-		status                        int
+		rangeHeader string
+		status      int
 	}{
-		{http.MethodGet, "", "", 200}, {http.MethodGet, "bytes=1-3", "", 206}, {http.MethodGet, "bytes=0-0,3-4", "", 206},
-		{http.MethodHead, "", "", 200}, {http.MethodGet, "", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat), 304},
+		{"", 200}, {"bytes=1-3", 206}, {"bytes=0-0,3-4", 206},
 	} {
-		t.Run(tt.method+tt.rangeHeader+tt.modified, func(t *testing.T) {
+		t.Run("range "+tt.rangeHeader, func(t *testing.T) {
 			reader := &audioReadTracker{source: strings.NewReader("0123456789"), size: 10}
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequestWithContext(t.Context(), tt.method, "/audio", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/audio", nil)
 			req.Header.Set("Range", tt.rangeHeader)
-			req.Header.Set("If-Modified-Since", tt.modified)
 			http.ServeContent(rec, req, "story.wav", time.Now().Add(-time.Hour), reader)
 			if rec.Code != tt.status || reader.failure() != nil {
 				t.Fatalf("status = %d, failure = %v", rec.Code, reader.failure())

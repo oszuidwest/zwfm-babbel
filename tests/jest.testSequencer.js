@@ -1,4 +1,4 @@
-// Shared database state requires dependency-ordered suites.
+// Runs the suites in a fixed order; unlisted suites run last.
 const Sequencer = require('@jest/test-sequencer').default;
 
 class CustomSequencer extends Sequencer {
@@ -21,16 +21,12 @@ class CustomSequencer extends Sequencer {
   ];
 
   sort(tests) {
-    return tests.sort((a, b) => {
-      const aIndex = CustomSequencer.ORDER.findIndex(p => a.path.includes(p));
-      const bIndex = CustomSequencer.ORDER.findIndex(p => b.path.includes(p));
+    const order = test => {
+      const index = CustomSequencer.ORDER.findIndex(p => test.path.includes(p));
+      return index === -1 ? CustomSequencer.ORDER.length : index;
+    };
 
-      // Unknown tests go to the end
-      const aOrder = aIndex === -1 ? 999 : aIndex;
-      const bOrder = bIndex === -1 ? 999 : bIndex;
-
-      return aOrder - bOrder;
-    });
+    return tests.sort((a, b) => order(a) - order(b));
   }
 }
 
