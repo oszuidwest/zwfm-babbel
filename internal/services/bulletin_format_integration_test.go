@@ -274,6 +274,35 @@ func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 		fmt.Sprintf("Required sound asset \"opener\" of station %d is missing", id))
 }
 
+// A voice linked after staff set the format has no intro yet. It does not
+// read, although only it recorded the breaking story.
+func TestBulletinService_VoiceWithoutRequiredAssetDoesNotRead(t *testing.T) {
+	f := newFormatFixture(t, 1)
+	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoiceID, models.Asset{Slot: "intro", Kind: models.AssetSpeech},
+		"sine=frequency=3000:duration=1")
+	if err := f.stations.SetFormat(t.Context(), f.stationID, &models.Format{Version: 1, Elements: []models.FormatElement{
+		{ID: "intro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "intro"},
+		{ID: "s1", Type: models.ElementStory},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	added := createNamedVoice(t, f.db, t.Name()+"/added")
+	if err := f.db.Create(&models.StationVoice{StationID: f.stationID, VoiceID: added.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	breaking := models.Story{Title: t.Name(), VoiceID: &added.ID, Status: models.StoryStatusActive, Weekdays: 127, IsBreaking: true,
+		StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now()),
+		Recordings: []models.StoryRecording{{VoiceID: added.ID, AudioFile: "stored_0.wav"}}}
+	if err := f.db.Create(&breaking).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Unscoped().Delete(&breaking) })
+
+	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
+		t.Fatalf("Create() = %v, want a bulletin by the voice with an intro", err)
+	}
+}
+
 // assertConfigConflict checks the conflict and that the bulletin alert,
 // raised last, carries its detail.
 func (f *formatFixture) assertConfigConflict(t *testing.T, err error, code, detail string) {

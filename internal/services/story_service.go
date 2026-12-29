@@ -53,7 +53,7 @@ type storyRepository interface {
 	SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error
 	Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error
 	SaveRecording(context.Context, int64, repository.RecordingUpdate) (int64, error)
-	DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) (string, error)
+	DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) (string, int64, error)
 	List(context.Context, *repository.ListQuery) (*repository.ListResult[models.Story], error)
 }
 
@@ -440,16 +440,20 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 	return revision, nil
 }
 
-// DeleteRecording removes the recording of a story by voiceID and its file.
+// DeleteRecording removes the recording of a story by voiceID and its file,
+// and returns the story's revision after it.
 // The file goes before the commit, while the story is locked, so it cannot be
 // one that a new recording just published. If the commit fails, the recording
 // stays listed without a file until the voice records again.
-func (s *StoryService) DeleteRecording(ctx context.Context, storyID, voiceID int64, actorUserID *int64) error {
+func (s *StoryService) DeleteRecording(ctx context.Context, storyID, voiceID int64, actorUserID *int64) (int64, error) {
 	// As in publishAudio, a client disconnect must not undo the row behind the file.
 	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
 	defer cancel()
-	return inTransaction(deleteCtx, s.txManager, "Recording", apperrors.OpDelete, func(txCtx context.Context) error {
-		file, err := s.storyRepo.DeleteRecording(txCtx, storyID, voiceID, actorUserID)
+	var revision int64
+	err := inTransaction(deleteCtx, s.txManager, "Recording", apperrors.OpDelete, func(txCtx context.Context) error {
+		var file string
+		var err error
+		file, revision, err = s.storyRepo.DeleteRecording(txCtx, storyID, voiceID, actorUserID)
 		if err != nil {
 			return apperrors.TranslateRepoError("Recording", apperrors.OpDelete, err)
 		}
@@ -458,6 +462,7 @@ func (s *StoryService) DeleteRecording(ctx context.Context, storyID, voiceID int
 		}
 		return nil
 	})
+	return revision, err
 }
 
 // List retrieves stories with filtering, sorting, and pagination.

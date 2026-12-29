@@ -108,6 +108,7 @@ func (r *AssetRepository) Delete(ctx context.Context, scope models.AssetScope, o
 
 // StationVoiceSlots is the asset kind by slot of one station-voice.
 type StationVoiceSlots struct {
+	ID        int64
 	VoiceName string
 	Kinds     map[string]models.AssetKind
 }
@@ -141,7 +142,7 @@ func (r *AssetRepository) FormatAssets(ctx context.Context, stationID int64) (ma
 	var lastID int64
 	for _, row := range voiceRows {
 		if len(voices) == 0 || row.ID != lastID {
-			voices = append(voices, StationVoiceSlots{VoiceName: row.Name, Kinds: map[string]models.AssetKind{}})
+			voices = append(voices, StationVoiceSlots{ID: row.ID, VoiceName: row.Name, Kinds: map[string]models.AssetKind{}})
 			lastID = row.ID
 		}
 		if row.Slot != nil {

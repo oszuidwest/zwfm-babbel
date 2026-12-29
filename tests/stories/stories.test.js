@@ -653,7 +653,9 @@ describe('Stories', () => {
       expect((await global.api.apiCall('GET', toRecord)).data.total).toBe(0);
       expect(await recordedBy()).toEqual([first.id, second.id]);
 
-      expect((await global.api.apiCall('DELETE', `${audio}/${first.id}`)).status).toBe(204);
+      const deleted = await global.api.apiCall('DELETE', `${audio}/${first.id}`);
+      expect(deleted.status).toBe(204);
+      expect(deleted.headers.etag).toBe((await global.api.apiCall('GET', `/stories/${story.id}`)).headers.etag);
       expect((await global.api.apiCall('DELETE', `${audio}/${first.id}`)).status).toBe(404);
       expect(await recordedBy()).toEqual([second.id]);
       expect((await global.api.apiCall('GET', `${audio}/${first.id}`)).status).toBe(404);

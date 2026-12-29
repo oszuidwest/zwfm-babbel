@@ -348,15 +348,15 @@ func TestDeleteRecordingKeepsOtherVoices(t *testing.T) {
 		}
 	}
 
-	if err := service.DeleteRecording(t.Context(), story.ID, removed.ID, nil); err != nil {
-		t.Fatal(err)
+	if revision, err := service.DeleteRecording(t.Context(), story.ID, removed.ID, nil); err != nil || revision != 4 {
+		t.Fatalf("DeleteRecording() = %d, %v, want revision 4", revision, err)
 	}
 	state := audioStateOf(t, service, db, story.ID)
 	if len(state.Recordings) != 1 || state.Recordings[0].VoiceID != kept.ID || len(state.Files) != 1 ||
 		state.Files[state.Recordings[0].AudioFile] == "" || len(state.EventIDs) != 3 {
 		t.Fatalf("state = %+v, want only the recording of voice %d and three events", state, kept.ID)
 	}
-	err := service.DeleteRecording(t.Context(), story.ID, removed.ID, nil)
+	_, err := service.DeleteRecording(t.Context(), story.ID, removed.ID, nil)
 	if _, ok := errors.AsType[*apperrors.NotFoundError](err); !ok {
 		t.Fatalf("second DeleteRecording() = %v, want not found", err)
 	}

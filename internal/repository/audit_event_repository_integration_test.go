@@ -94,7 +94,7 @@ func TestStoryAuditLifecycle(t *testing.T) {
 	if regenerated := lastStoryAuditEvent(t, db, story.ID, 7, models.AuditActionTTS); string(regenerated.Changes) != "{}" {
 		t.Fatalf("repeated TTS changes = %s", regenerated.Changes)
 	}
-	if _, err := repo.DeleteRecording(t.Context(), story.ID, voice.ID, &actor); err != nil {
+	if _, _, err := repo.DeleteRecording(t.Context(), story.ID, voice.ID, &actor); err != nil {
 		t.Fatal(err)
 	}
 	removed := lastStoryAuditEvent(t, db, story.ID, 8, models.AuditActionAudio)

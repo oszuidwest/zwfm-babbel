@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -138,7 +139,8 @@ func (h *Handlers) GetStoryAudio(c *gin.Context) {
 	h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story", VoiceID: voiceID})
 }
 
-// DeleteStoryAudio removes the recording of a story by one voice.
+// DeleteStoryAudio removes the recording of a story by one voice. The ETag is
+// the story's after it, for the client's next write.
 func (h *Handlers) DeleteStoryAudio(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
@@ -148,10 +150,12 @@ func (h *Handlers) DeleteStoryAudio(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.storySvc.DeleteRecording(c.Request.Context(), id, voiceID, actorUserID(c)); err != nil {
+	revision, err := h.storySvc.DeleteRecording(c.Request.Context(), id, voiceID, actorUserID(c))
+	if err != nil {
 		handleServiceError(c, err, "Recording")
 		return
 	}
+	c.Header("ETag", models.StoryETag(revision))
 	utils.NoContent(c)
 }
 

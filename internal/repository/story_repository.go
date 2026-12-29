@@ -271,10 +271,10 @@ func (r *StoryRepository) SaveRecording(ctx context.Context, id int64, u Recordi
 
 // DeleteRecording removes the recording of story id by voiceID and records
 // the audit event atomically, with the story locked as in SaveRecording. It
-// returns the audio file, or ErrNotFound.
-func (r *StoryRepository) DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) (string, error) {
+// returns the audio file and the revision it left, or ErrNotFound.
+func (r *StoryRepository) DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) (string, int64, error) {
 	var recording models.StoryRecording
-	_, err := r.withAudit(ctx, id, models.AuditActionAudio, actorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
+	revision, err := r.withAudit(ctx, id, models.AuditActionAudio, actorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
 		if before.DeletedAt != nil {
 			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
 		}
@@ -284,7 +284,7 @@ func (r *StoryRepository) DeleteRecording(ctx context.Context, id, voiceID int64
 		}
 		return ParseDBError(db.Delete(&recording).Error)
 	})
-	return recording.AudioFile, err
+	return recording.AudioFile, revision, err
 }
 
 // ExpireStoriesPastEndDate marks active stories whose end_date has passed as

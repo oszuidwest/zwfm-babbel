@@ -45,7 +45,7 @@ func TestPickReader(t *testing.T) {
 		name       string
 		recordings []repository.BulletinStoryData
 		want       map[int64][]int64 // Stories by voice, for each voice that may read.
-	}{
+	}{ // Voice 3 is incomplete.
 		{"no recordings", nil, map[int64][]int64{0: nil}},
 		{"equal voices draw lots for the first two stories",
 			[]repository.BulletinStoryData{fresh(1, 5), fresh(2, 5), fresh(1, 6), fresh(2, 6), fresh(1, 7)},
@@ -56,6 +56,8 @@ func TestPickReader(t *testing.T) {
 			[]repository.BulletinStoryData{breaking(1, 5), fresh(2, 6), fresh(2, 7), repeat(1, 8)}, map[int64][]int64{1: {5, 8}}},
 		{"unplayed stories beat repeats",
 			[]repository.BulletinStoryData{fresh(1, 5), repeat(1, 6), repeat(2, 6), repeat(2, 7)}, map[int64][]int64{1: {5, 6}}},
+		{"a voice without its jingle leaves breaking stories to a complete one",
+			[]repository.BulletinStoryData{breaking(3, 5), fresh(3, 6), repeat(2, 7), repeat(2, 8)}, map[int64][]int64{2: {7, 8}}},
 		{"a shortage does not mix voices",
 			[]repository.BulletinStoryData{fresh(1, 5), fresh(2, 6)}, map[int64][]int64{1: {5}, 2: {6}}},
 	} {
@@ -65,7 +67,7 @@ func TestPickReader(t *testing.T) {
 			for range 100 { // Missing one of two equal voices has a chance of 2^-99.
 				var voice int64
 				var ids []int64
-				for _, story := range pickReader(tt.recordings, 2) {
+				for _, story := range pickReader(tt.recordings, map[int64]bool{3: true}, 2) {
 					if voice != 0 && story.StationVoiceID != voice {
 						t.Fatalf("voices %d and %d read one bulletin", voice, story.StationVoiceID)
 					}

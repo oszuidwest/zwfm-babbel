@@ -23,7 +23,8 @@ info:
     `"7"`. A list response carries `revision` in each story, unless
     `fields` leaves it out. The 201 responses of `POST /stories/{id}/audio`
     and `POST /stories/{id}/tts` send the revision the new audio made, as
-    `ETag` and as `revision` in the body. Use it for your next write only when it is one above the
+    `ETag` and as `revision` in the body. The 204 response of `DELETE
+    /stories/{id}/audio/{voice_id}` sends it as `ETag` only. Use it for your next write only when it is one above the
     revision you held: a larger step means another write landed since your
     read, so read the story again first.
 
@@ -1691,6 +1692,9 @@ paths:
       responses:
         '204':
           description: Recording deleted
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
         '404':
           $ref: '#/components/responses/NotFound'
         '410':
@@ -4587,9 +4591,10 @@ components:
         A station's bulletin: its blocks in playback order and an optional
         bed. One voice linked to the station reads the whole bulletin, so it
         needs a recording of a different eligible story for every story
-        block. Each block starts at the preceding block's
-        end plus its `offset`, so a pause is a `gap` block or a positive
-        offset. A missing optional asset skips its block, and its offset,
+        block. A voice without a required asset reads only when no other
+        voice can fill as many story blocks. Each block starts at the
+        preceding block's end plus its `offset`, so a pause is a `gap` block
+        or a positive offset. A missing optional asset skips its block, and its offset,
         before the times are set.
       required: [version, elements]
       properties:
