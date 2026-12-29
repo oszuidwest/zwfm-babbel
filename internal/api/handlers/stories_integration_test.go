@@ -125,13 +125,13 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	slices.Reverse(stories) // The playback order is not the ID order.
 	bulletins := []models.Bulletin{{StationID: station.ID, Filename: "three.wav"}, {StationID: station.ID, Filename: "none.wav"}}
 	if err := tx.Create(&bulletins).Error; err != nil {
 		t.Fatal(err)
 	}
 	repo := repository.NewBulletinRepository(tx)
-	if err := repo.LinkStories(t.Context(), bulletins[0].ID, []int64{stories[0].ID, stories[1].ID, stories[2].ID}); err != nil {
+	playback := []int64{stories[2].ID, stories[0].ID, stories[1].ID}
+	if err := repo.LinkStories(t.Context(), bulletins[0].ID, playback); err != nil {
 		t.Fatal(err)
 	}
 	three, none := bulletins[0].ID, bulletins[1].ID
@@ -144,13 +144,13 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 		bulletinID int64
 		query      string
 		offset     int
-		want       []models.Story
+		want       []int64
 		total      int64
 		queries    int
 	}{
-		{name: "all stories", bulletinID: three, want: stories, total: 3, queries: 1},
-		{name: "first page", bulletinID: three, query: "?limit=2", want: stories[:2], total: 3, queries: 1},
-		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", offset: 2, want: stories[2:], total: 3, queries: 1},
+		{name: "all stories", bulletinID: three, want: playback, total: 3, queries: 1},
+		{name: "first page", bulletinID: three, query: "?limit=2", want: playback[:2], total: 3, queries: 1},
+		{name: "last page", bulletinID: three, query: "?limit=2&offset=2", offset: 2, want: playback[2:], total: 3, queries: 1},
 		{name: "offset past the end", bulletinID: three, query: "?offset=9223372036854775807", offset: math.MaxInt64, total: 3, queries: 1},
 		{name: "no stories", bulletinID: none, queries: 2},
 	} {
@@ -164,11 +164,11 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 			}
 			var page repository.ListResult[models.BulletinStory]
 			decodeHandlerJSON(t, recorder, &page)
-			sameStory := func(row models.BulletinStory, story models.Story) bool {
-				return row.StoryID == story.ID && stories[row.StoryOrder].ID == story.ID
+			sameStory := func(row models.BulletinStory, id int64) bool {
+				return row.StoryID == id && playback[row.StoryOrder] == id
 			}
 			if page.Data == nil || !slices.EqualFunc(page.Data, test.want, sameStory) || page.Total != test.total || page.Offset != test.offset {
-				t.Fatalf("body = %s, want stories %+v of %d from %d", recorder.Body, test.want, test.total, test.offset)
+				t.Fatalf("body = %s, want stories %v of %d from %d", recorder.Body, test.want, test.total, test.offset)
 			}
 		})
 	}
