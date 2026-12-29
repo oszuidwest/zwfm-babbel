@@ -185,7 +185,7 @@ func (s *BulletinService) build(
 		Stories:      stories,
 	}, finalize)
 	if err == nil {
-		s.reportUnreadBreaking(ctx, stationID, unreadBreaking(recordings, stories[0].StationVoiceID))
+		s.reportUnreadBreaking(ctx, stationID, recordings, stories[0].StationVoiceID)
 	}
 	return id, err
 }
@@ -491,38 +491,33 @@ func (s *BulletinService) selectStories(
 	return stories, nil
 }
 
-// reportUnreadBreaking raises the station's breaking alert for the stories
-// that the reader of the bulletin did not record, or resolves it.
-func (s *BulletinService) reportUnreadBreaking(ctx context.Context, stationID int64, titles []string) {
-	if len(titles) == 0 {
-		s.alerts.Resolve(ctx, breakingAlertKey(stationID), fmt.Sprintf("No breaking story left out due to reader choice for station %d", stationID), "")
+// reportUnreadBreaking raises the station's breaking alert for the breaking
+// stories in recordings that the reader of the bulletin did not record, or
+// resolves it.
+func (s *BulletinService) reportUnreadBreaking(
+	ctx context.Context, stationID int64, recordings []repository.BulletinStoryData, readerID int64,
+) {
+	unread := map[int64]string{}
+	for _, recording := range recordings {
+		if recording.IsBreaking {
+			unread[recording.ID] = recording.Title
+		}
+	}
+	for _, recording := range recordings {
+		if recording.StationVoiceID == readerID {
+			delete(unread, recording.ID)
+		}
+	}
+	if len(unread) == 0 {
+		s.alerts.Resolve(ctx, breakingAlertKey(stationID), fmt.Sprintf("Breaking story no longer left out for station %d", stationID), "")
 		return
 	}
 	s.alerts.Alert(ctx, notify.Event{
 		Key:     breakingAlertKey(stationID),
 		Summary: fmt.Sprintf("Breaking story left out for station %d", stationID),
 		Details: fmt.Sprintf("The newsreader of the latest bulletin did not record these breaking stories, but another newsreader of the station did: %q. "+
-			"Have every newsreader record them, so that it does not matter who reads.", titles),
+			"Have every newsreader record them, so that it does not matter who reads.", slices.Sorted(maps.Values(unread))),
 	})
-}
-
-// unreadBreaking returns the titles of the breaking stories in recordings
-// that the reader did not record.
-func unreadBreaking(recordings []repository.BulletinStoryData, readerID int64) []string {
-	skip := map[int64]bool{}
-	for _, recording := range recordings {
-		if recording.StationVoiceID == readerID {
-			skip[recording.ID] = true
-		}
-	}
-	var titles []string
-	for _, recording := range recordings {
-		if recording.IsBreaking && !skip[recording.ID] {
-			skip[recording.ID] = true
-			titles = append(titles, recording.Title)
-		}
-	}
-	return titles
 }
 
 // incompleteVoices returns the station-voices for which the plan of the

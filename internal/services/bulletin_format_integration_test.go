@@ -29,7 +29,6 @@ type formatFixture struct {
 	cfg                       *config.Config
 	ffmpeg                    string
 	stationID, stationVoiceID int64
-	voiceID                   int64
 	stations                  *repository.StationRepository
 	service                   *BulletinService
 	alerts                    *capturingAlerter
@@ -73,8 +72,8 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 
 	stations := repository.NewStationRepository(db)
 	alerts := &capturingAlerter{}
-	return &formatFixture{db: db, cfg: cfg, ffmpeg: ffmpegPath, stationID: stationVoice.StationID, stationVoiceID: stationVoice.ID,
-		voiceID: stationVoice.VoiceID, stations: stations, alerts: alerts, service: NewBulletinService(BulletinServiceDeps{
+	return &formatFixture{db: db, cfg: cfg, ffmpeg: ffmpegPath, stationID: stationVoice.StationID, stationVoiceID: stationVoice.ID, stations: stations,
+		alerts: alerts, service: NewBulletinService(BulletinServiceDeps{
 			TxManager: repository.NewTxManager(db), BulletinRepo: repository.NewBulletinRepository(db), StationRepo: stations,
 			StoryRepo: repository.NewStoryRepository(db), AssetRepo: repository.NewAssetRepository(db), AudioSvc: audio.NewService(cfg),
 			Config: cfg, Alerts: alerts,
@@ -91,6 +90,25 @@ func (f *formatFixture) setStoryBlocks(t *testing.T, n int) {
 	if err := f.stations.SetFormat(t.Context(), f.stationID, format); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// addBreakingVoice links a second voice to the station and gives it a breaking
+// story that only that voice recorded.
+func (f *formatFixture) addBreakingVoice(t *testing.T) (models.StationVoice, models.Story) {
+	t.Helper()
+	voice := createNamedVoice(t, f.db, t.Name()+"/added")
+	link := models.StationVoice{StationID: f.stationID, VoiceID: voice.ID}
+	if err := f.db.Create(&link).Error; err != nil {
+		t.Fatal(err)
+	}
+	story := models.Story{Title: t.Name(), VoiceID: &voice.ID, Status: models.StoryStatusActive, Weekdays: 127, IsBreaking: true,
+		StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now()),
+		Recordings: []models.StoryRecording{{VoiceID: voice.ID, AudioFile: "stored_0.wav"}}}
+	if err := f.db.Create(&story).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Unscoped().Delete(&story) })
+	return link, story
 }
 
 func (f *formatFixture) bulletinCount(t *testing.T) int64 {
@@ -172,42 +190,22 @@ func TestBulletinService_MissingFileIsAShortage(t *testing.T) {
 }
 
 // A breaking story that only another voice recorded raises the breaking alert
-// until the reader records it.
+// until that voice reads.
 func TestBulletinService_AlertsBreakingStoryLeftOut(t *testing.T) {
 	f := newFormatFixture(t, 2)
 	f.setStoryBlocks(t, 2)
 	key := fmt.Sprintf("bulletin_breaking:%d", f.stationID)
-	other := createNamedVoice(t, f.db, t.Name()+"/other")
-	if err := f.db.Create(&models.StationVoice{StationID: f.stationID, VoiceID: other.ID}).Error; err != nil {
-		t.Fatal(err)
-	}
-	story := models.Story{Title: t.Name(), Text: "Test", IsBreaking: true, Status: models.StoryStatusActive, Weekdays: models.WeekdaysAll,
-		Recordings: []models.StoryRecording{{VoiceID: other.ID, AudioFile: "stored_0.wav"}},
-		StartDate:  models.Date(time.Now().AddDate(0, 0, -1)), EndDate: models.Date(time.Now().AddDate(0, 0, 1))}
-	if err := f.db.Create(&story).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := f.db.Unscoped().Delete(&story).Error; err != nil {
-			t.Errorf("delete story: %v", err)
-		}
-	})
+	_, breaking := f.addBreakingVoice(t)
 
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.alertKeys(), []string{key}) || !strings.Contains(f.alerts.events[0].Details, fmt.Sprintf("[%q]", story.Title)) {
-		t.Fatalf("alerts = %+v, want %s for story %q", f.alerts.events, key, story.Title)
+	if !slices.Equal(f.alertKeys(), []string{key}) || !strings.Contains(f.alerts.events[0].Details, fmt.Sprintf("[%q]", breaking.Title)) {
+		t.Fatalf("alerts = %+v, want %s for story %q", f.alerts.events, key, breaking.Title)
 	}
 
-	audioDir := f.cfg.Audio.ProcessedPath
-	if err := os.Link(filepath.Join(audioDir, "stored_0.wav"), filepath.Join(audioDir, "breaking.wav")); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.Create(&models.StoryRecording{StoryID: story.ID, VoiceID: f.voiceID, AudioFile: "breaking.wav"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	f.alerts.resolved = nil
+	// Both voices can fill one block, so the one with the breaking story reads.
+	f.setStoryBlocks(t, 1)
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatal(err)
 	}
@@ -334,24 +332,13 @@ func TestBulletinService_VoiceThatCannotPlayTheFormatDoesNotRead(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	added := createNamedVoice(t, f.db, t.Name()+"/added")
-	link := models.StationVoice{StationID: f.stationID, VoiceID: added.ID}
-	if err := f.db.Create(&link).Error; err != nil {
-		t.Fatal(err)
-	}
-	breaking := models.Story{Title: t.Name(), VoiceID: &added.ID, Status: models.StoryStatusActive, Weekdays: 127, IsBreaking: true,
-		StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now()),
-		Recordings: []models.StoryRecording{{VoiceID: added.ID, AudioFile: "stored_0.wav"}}}
-	if err := f.db.Create(&breaking).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { f.db.Unscoped().Delete(&breaking) })
+	added, _ := f.addBreakingVoice(t)
 
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatalf("Create() = %v, want a bulletin by the voice with a jingle", err)
 	}
 	jingle.MixPoint = nil
-	f.saveAsset(t, models.AssetScopeStationVoice, link.ID, jingle, "sine=frequency=200:duration=3")
+	f.saveAsset(t, models.AssetScopeStationVoice, added.ID, jingle, "sine=frequency=200:duration=3")
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatalf("Create() = %v, want a bulletin by the voice with a mix point", err)
 	}
