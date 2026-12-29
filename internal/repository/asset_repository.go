@@ -106,32 +106,32 @@ func (r *AssetRepository) Delete(ctx context.Context, scope models.AssetScope, o
 	return nil
 }
 
-// StationVoiceSlots is the asset kind by slot of one station-voice.
+// StationVoiceSlots is the asset by slot of one station-voice.
 type StationVoiceSlots struct {
 	ID        int64
 	VoiceName string
-	Kinds     map[string]models.AssetKind
+	Assets    map[string]*models.Asset
 }
 
-// FormatAssets returns the asset kind by slot of a station and of every
-// station-voice a bulletin for it can select, ordered by voice name.
-func (r *AssetRepository) FormatAssets(ctx context.Context, stationID int64) (map[string]models.AssetKind, []StationVoiceSlots, error) {
+// FormatAssets returns the asset by slot of a station and of every
+// station-voice a bulletin for it can select, ordered by voice name. The
+// assets of station-voices have only their slot, kind and mix point.
+func (r *AssetRepository) FormatAssets(ctx context.Context, stationID int64) (map[string]*models.Asset, []StationVoiceSlots, error) {
 	assets, err := r.List(ctx, models.AssetScopeStation, stationID)
 	if err != nil {
 		return nil, nil, err
 	}
-	station := make(map[string]models.AssetKind, len(assets))
+	station := make(map[string]*models.Asset, len(assets))
 	for _, asset := range assets {
-		station[asset.Slot] = asset.Kind
+		station[asset.Slot] = &asset
 	}
 
 	var voiceRows []struct {
-		ID   int64
-		Name string
-		Slot *string
-		Kind *models.AssetKind
+		StationVoiceID int64
+		Name           string
+		models.Asset
 	}
-	if err := DBFromContext(ctx, r.db).WithContext(ctx).Table("station_voices sv").Select("sv.id, v.name, a.slot, a.kind").
+	if err := DBFromContext(ctx, r.db).WithContext(ctx).Table("station_voices sv").Select("sv.id AS station_voice_id, v.name, a.slot, a.kind, a.mix_point").
 		Joins("JOIN voices v ON v.id = sv.voice_id").
 		Joins("LEFT JOIN station_voice_assets a ON a.station_voice_id = sv.id").
 		Where("sv.station_id = ?", stationID).Order("v.name, sv.id").
@@ -139,14 +139,12 @@ func (r *AssetRepository) FormatAssets(ctx context.Context, stationID int64) (ma
 		return nil, nil, ParseDBError(err)
 	}
 	var voices []StationVoiceSlots
-	var lastID int64
 	for _, row := range voiceRows {
-		if len(voices) == 0 || row.ID != lastID {
-			voices = append(voices, StationVoiceSlots{ID: row.ID, VoiceName: row.Name, Kinds: map[string]models.AssetKind{}})
-			lastID = row.ID
+		if len(voices) == 0 || voices[len(voices)-1].ID != row.StationVoiceID {
+			voices = append(voices, StationVoiceSlots{ID: row.StationVoiceID, VoiceName: row.Name, Assets: map[string]*models.Asset{}})
 		}
-		if row.Slot != nil {
-			voices[len(voices)-1].Kinds[*row.Slot] = *row.Kind
+		if row.Slot != "" {
+			voices[len(voices)-1].Assets[row.Slot] = &row.Asset
 		}
 	}
 	return station, voices, nil

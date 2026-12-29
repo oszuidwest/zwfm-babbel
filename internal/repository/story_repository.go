@@ -3,7 +3,6 @@ package repository
 import (
 	"cmp"
 	"context"
-	"errors"
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/models"
@@ -114,36 +113,18 @@ func preloadRecordings(db *gorm.DB) *gorm.DB {
 	})
 }
 
-// GetByIDForWrite loads a story with its voice before a write, distinguishing deleted rows.
+// GetByIDForWrite is GetByID before a write: it reports a deleted story as
+// StoryDeletedError.
 func (r *StoryRepository) GetByIDForWrite(ctx context.Context, id int64) (*models.Story, error) {
-	story, err := r.GetByID(ctx, id)
-	return story, r.classifyWriteError(ctx, id, err, false)
-}
-
-// UpdateByID reports writes to deleted stories as StoryDeletedError.
-func (r *StoryRepository) UpdateByID(ctx context.Context, id int64, updates any) error {
-	return r.classifyWriteError(ctx, id, r.GormRepository.UpdateByID(ctx, id, updates), true)
-}
-
-// classifyWriteError checks deletion only after a scoped operation misses. After
-// a missed write, whose row lock withAudit already holds, the lookup locks so it
-// sees a delete committed after the transaction's snapshot.
-func (r *StoryRepository) classifyWriteError(ctx context.Context, id int64, err error, write bool) error {
-	if !errors.Is(err, ErrNotFound) {
-		return err
-	}
 	var story models.Story
 	db := DBFromContext(ctx, r.db).WithContext(ctx)
-	if write {
-		db = db.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
-	}
-	if lookupErr := db.Unscoped().Select("deleted_at").First(&story, id).Error; lookupErr != nil {
-		return ParseDBError(lookupErr)
+	if err := preloadRecordings(db).Unscoped().Joins("Voice").First(&story, id).Error; err != nil {
+		return nil, ParseDBError(err)
 	}
 	if story.DeletedAt.Valid {
-		return &StoryDeletedError{ID: id, DeletedAt: story.DeletedAt.Time}
+		return nil, &StoryDeletedError{ID: id, DeletedAt: story.DeletedAt.Time}
 	}
-	return err
+	return &story, nil
 }
 
 // Update applies non-nil story fields. A date that puts the end before the
@@ -158,8 +139,7 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 		// Compare calendar days, as stored, whatever the time and zone of a date.
 		day := func(d *models.Date) string { return time.Time(*d).Format(time.DateOnly) }
 		start, end := day(cmp.Or(u.StartDate, &before.StartDate)), day(cmp.Or(u.EndDate, &before.EndDate))
-		// A deleted story fails below with its deletion time.
-		if (u.StartDate != nil || u.EndDate != nil) && before.DeletedAt == nil && end < start {
+		if (u.StartDate != nil || u.EndDate != nil) && end < start {
 			return ErrStoryDateOrder
 		}
 		return r.UpdateByID(ctx, id, updateMap)
@@ -255,16 +235,13 @@ type RecordingUpdate struct {
 // until that transaction commits, so the caller can publish the file before
 // commit in row-lock order.
 func (r *StoryRepository) SaveRecording(ctx context.Context, id int64, u RecordingUpdate) (int64, error) {
-	return r.withAudit(ctx, id, u.Action, u.ActorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
-		if before.DeletedAt != nil {
-			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
-		}
+	return r.withAudit(ctx, id, u.Action, u.ActorUserID, nil, func(ctx context.Context, _ *storyAuditRow) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		if !u.KeepExisting {
 			db = db.Clauses(clause.OnConflict{UpdateAll: true})
 		}
 		return ParseDBError(db.Create(&models.StoryRecording{
-			StoryID: id, VoiceID: u.VoiceID, AudioFile: u.AudioFile, DurationSeconds: &u.DurationSeconds,
+			StoryID: id, VoiceID: u.VoiceID, AudioFile: u.AudioFile, DurationSeconds: u.DurationSeconds,
 		}).Error)
 	})
 }
@@ -274,10 +251,7 @@ func (r *StoryRepository) SaveRecording(ctx context.Context, id int64, u Recordi
 // returns the audio file and the revision it left, or ErrNotFound.
 func (r *StoryRepository) DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) (string, int64, error) {
 	var recording models.StoryRecording
-	revision, err := r.withAudit(ctx, id, models.AuditActionAudio, actorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
-		if before.DeletedAt != nil {
-			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
-		}
+	revision, err := r.withAudit(ctx, id, models.AuditActionAudio, actorUserID, nil, func(ctx context.Context, _ *storyAuditRow) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		if err := db.Take(&recording, "story_id = ? AND voice_id = ?", id, voiceID).Error; err != nil {
 			return ParseDBError(err)
@@ -337,7 +311,7 @@ var storyFieldMapping = FieldMapping{
 	"text":        {Column: "stories.text", Type: filterString},
 	"voice_id":    {Column: "stories.voice_id", Type: filterInteger, Nullable: true},
 	"has_audio":   {Column: "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id)", Type: filterPresence},
-	"recorded_by": {Column: "(SELECT r.voice_id FROM story_recordings r WHERE r.story_id = stories.id)", Type: filterMember},
+	"recorded_by": {Column: "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id AND r.voice_id = ?)", Type: filterMember},
 	"status":      {Column: "stories.status", Type: filterEnum, Enum: []string{string(models.StoryStatusDraft), string(models.StoryStatusActive), string(models.StoryStatusExpired)}},
 	"start_date":  {Column: "stories.start_date", Type: filterDate},
 	"end_date":    {Column: "stories.end_date", Type: filterDate},

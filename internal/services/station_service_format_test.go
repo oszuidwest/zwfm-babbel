@@ -21,20 +21,20 @@ func TestCheckFormatAssets(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		station map[string]models.AssetKind
+		station map[string]*models.Asset
 		voices  []repository.StationVoiceSlots
 		want    []string
 	}{
-		{name: "complete", station: map[string]models.AssetKind{"opener": "sound"}, voices: []repository.StationVoiceSlots{
-			{VoiceName: "Anna", Kinds: map[string]models.AssetKind{"intro": "speech", "jingle": "sound"}},
-			{VoiceName: "Bob", Kinds: map[string]models.AssetKind{"intro": "speech"}},
+		{name: "complete", station: map[string]*models.Asset{"opener": {Kind: "sound"}}, voices: []repository.StationVoiceSlots{
+			{VoiceName: "Anna", Assets: map[string]*models.Asset{"intro": {Kind: "speech"}, "jingle": {Kind: "sound"}}},
+			{VoiceName: "Bob", Assets: map[string]*models.Asset{"intro": {Kind: "speech"}}},
 		}},
-		{name: "no voices selectable", station: map[string]models.AssetKind{"opener": "sound"}},
-		{name: "missing per voice", station: map[string]models.AssetKind{"opener": "sound"}, voices: []repository.StationVoiceSlots{
-			{VoiceName: "Anna", Kinds: map[string]models.AssetKind{}}, {VoiceName: "Bob", Kinds: map[string]models.AssetKind{"intro": "speech"}},
+		{name: "no voices selectable", station: map[string]*models.Asset{"opener": {Kind: "sound"}}},
+		{name: "missing per voice", station: map[string]*models.Asset{"opener": {Kind: "sound"}}, voices: []repository.StationVoiceSlots{
+			{VoiceName: "Anna", Assets: map[string]*models.Asset{}}, {VoiceName: "Bob", Assets: map[string]*models.Asset{"intro": {Kind: "speech"}}},
 		}, want: []string{`elements[1].slot:not_found:station-voice "Anna" has no "intro" asset`}},
-		{name: "wrong kinds", station: map[string]models.AssetKind{"opener": "speech", "sting": "speech"}, voices: []repository.StationVoiceSlots{
-			{VoiceName: "Anna", Kinds: map[string]models.AssetKind{"intro": "speech", "jingle": "speech"}},
+		{name: "wrong kinds", station: map[string]*models.Asset{"opener": {Kind: "speech"}, "sting": {Kind: "speech"}}, voices: []repository.StationVoiceSlots{
+			{VoiceName: "Anna", Assets: map[string]*models.Asset{"intro": {Kind: "speech"}, "jingle": {Kind: "speech"}}},
 		}, want: []string{
 			`elements[0].slot:invalid_choice:the station has speech audio in "opener", this reference plays sound`,
 			`elements[3].slot:invalid_choice:the station has speech audio in "sting", this reference plays sound`,

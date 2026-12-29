@@ -1412,17 +1412,17 @@ paths:
         - `filter[weekdays]=62` - Stories scheduled for Mon-Fri only
         - `filter[weekdays]=127` - Stories scheduled for all days
 
-        ## Voice Filtering
-        - `filter[voice_id]=5` - Stories with specific voice
-        - `filter[voice_id][null]=false` - Stories with any voice assigned
-        - `filter[voice_id][null]=true` - Stories without voice
+        ## Default Voice Filtering
+        - `filter[voice_id]=5` - Stories with voice 5 as the default voice
+        - `filter[voice_id][null]=false` - Stories with a default voice
+        - `filter[voice_id][null]=true` - Stories without a default voice
 
         ## Audio Filtering
         Filter stories by audio presence with an explicit boolean:
         - `filter[has_audio]=false` - Stories without audio
         - `filter[has_audio]=true` - Stories with audio
 
-        Filter by the voices that recorded a story, whatever voice is assigned to it:
+        Filter by the voices that recorded a story, whatever its default voice is:
         - `filter[recorded_by]=5` - Stories that voice 5 recorded
         - `filter[recorded_by][ne]=5` - Stories that voice 5 still has to record. Add the status and dates of
           the recording session, for example `filter[status][in]=draft,active&filter[end_date][gte]=2024-06-15`
@@ -1432,14 +1432,10 @@ paths:
         An exact match compares byte for byte. The `in` operator trims each value:
         - `filter[external_id]=177604&trashed=with`
 
-        Use cases:
-        - Quality control: Find stories missing audio before publication
-        - Bulk TTS: Identify stories that need text-to-speech generation
-
         ## Examples
         - Active stories on June 15, 2024: `?filter[start_date][lte]=2024-06-15&filter[end_date][gte]=2024-06-15`
         - Stories that play on Monday: `?filter[weekdays][band]=2`
-        - Weekend stories with voice: `?filter[weekdays][band]=65&filter[voice_id][null]=false`
+        - Weekend stories with a default voice: `?filter[weekdays][band]=65&filter[voice_id][null]=false`
         - Search with sorting: `?search=breaking&sort=-created_at`
       tags:
         - Stories
@@ -1770,7 +1766,7 @@ paths:
         '409':
           description: |
             The story or its voice is not ready for TTS. `code` is one of:
-            - `story.audio_exists` - the story already has audio in this voice; retry with `?force=true` to overwrite it
+            - `story.audio_exists` - the story already has audio in this voice; repeat the request with `force=true` to overwrite it
             - `story.no_text` - the story has no text
             - `story.no_voice` - the story has no voice assigned and no `voice_id` is given
             - `voice.no_elevenlabs_id` - the voice has no ElevenLabs voice ID configured
@@ -1788,7 +1784,7 @@ paths:
                 detail: "Story already has audio in this voice"
                 instance: "/api/v1/stories/1/tts"
                 code: "story.audio_exists"
-                hint: "Use ?force=true to overwrite the existing audio"
+                hint: "Repeat the request with force=true to overwrite this recording"
         '410':
           $ref: '#/components/responses/StoryDeleted'
         '422':
@@ -4591,8 +4587,8 @@ components:
         A station's bulletin: its blocks in playback order and an optional
         bed. One voice linked to the station reads the whole bulletin, so it
         needs a recording of a different eligible story for every story
-        block. A voice without a required asset reads only when no other
-        voice can fill as many story blocks. Each block starts at the
+        block. Of the voices that can fill the most story blocks, one whose
+        assets fit the format goes first. Each block starts at the
         preceding block's end plus its `offset`, so a pause is a `gap` block
         or a positive offset. A missing optional asset skips its block, and its offset,
         before the times are set.
@@ -4796,7 +4792,7 @@ components:
         voice_id:
           type: [integer, 'null']
           format: int64
-          description: Voice of new audio that names none, null if no voice is assigned
+          description: Default voice for new audio, null if no voice is assigned
           x-foreign-key: voices.id
         voice_name:
           type: string
@@ -4868,7 +4864,7 @@ components:
         voice_name:
           type: string
         duration_seconds:
-          type: [number, 'null']
+          type: number
           format: float
         audio_url:
           type: string
@@ -4900,7 +4896,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Voice of new audio that names none
+          description: Default voice for new audio
         status:
           type: string
           enum: [draft, active, expired]
@@ -5003,7 +4999,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Voice of new audio that names none. Omit or send null to keep the current voice. Recordings stay as they are.
+          description: Default voice for new audio. Omit or send null to keep the current voice. Recordings stay as they are.
         status:
           type: [string, 'null']
           enum: [draft, active, expired, null]

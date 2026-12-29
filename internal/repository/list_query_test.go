@@ -89,8 +89,8 @@ func TestApplyFilterCondition_SQL(t *testing.T) {
 		{FilterCondition{Field: "has_audio", Operator: FilterEquals, Values: []string{"false"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) = ?", []any{false}},
 		{FilterCondition{Field: "has_audio", Operator: FilterNotEquals, Values: []string{"true"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) != ?", []any{true}},
 		{FilterCondition{Field: "has_audio", Operator: FilterNotEquals, Values: []string{"false"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) != ?", []any{false}},
-		{FilterCondition{Field: "recorded_by", Operator: FilterEquals, Values: []string{"3"}}, "? IN (SELECT r.voice_id FROM story_recordings r WHERE r.story_id = stories.id)", []any{"3"}},
-		{FilterCondition{Field: "recorded_by", Operator: FilterNotEquals, Values: []string{"3"}}, "? NOT IN (SELECT r.voice_id FROM story_recordings r WHERE r.story_id = stories.id)", []any{"3"}},
+		{FilterCondition{Field: "recorded_by", Operator: FilterEquals, Values: []string{"3"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id AND r.voice_id = ?) = ?", []any{"3", true}},
+		{FilterCondition{Field: "recorded_by", Operator: FilterNotEquals, Values: []string{"3"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id AND r.voice_id = ?) != ?", []any{"3", true}},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.cond.Operator), func(t *testing.T) {
@@ -407,7 +407,7 @@ func TestFieldMappingsAreWellFormed(t *testing.T) {
 	}
 	exceptions := map[string]string{
 		"stories.has_audio":   "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id)",
-		"stories.recorded_by": "(SELECT r.voice_id FROM story_recordings r WHERE r.story_id = stories.id)",
+		"stories.recorded_by": "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id AND r.voice_id = ?)",
 	}
 	for name, mapping := range mappings {
 		for field, f := range mapping {

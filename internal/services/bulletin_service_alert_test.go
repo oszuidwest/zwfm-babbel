@@ -46,12 +46,11 @@ func TestPickReader(t *testing.T) {
 		recordings []repository.BulletinStoryData
 		want       map[int64][]int64 // Stories by voice, for each voice that may read.
 	}{ // Voice 3 is incomplete.
-		{"no recordings", nil, map[int64][]int64{0: nil}},
 		{"equal voices draw lots for the first two stories",
 			[]repository.BulletinStoryData{fresh(1, 5), fresh(2, 5), fresh(1, 6), fresh(2, 6), fresh(1, 7)},
 			map[int64][]int64{1: {5, 6}, 2: {5, 6}}},
-		{"a full bulletin beats a breaking story",
-			[]repository.BulletinStoryData{breaking(1, 5), repeat(2, 6), repeat(2, 7)}, map[int64][]int64{2: {6, 7}}},
+		{"a full bulletin beats a jingle and a breaking story",
+			[]repository.BulletinStoryData{breaking(1, 5), repeat(3, 6), repeat(3, 7)}, map[int64][]int64{3: {6, 7}}},
 		{"a breaking story beats unplayed stories",
 			[]repository.BulletinStoryData{breaking(1, 5), fresh(2, 6), fresh(2, 7), repeat(1, 8)}, map[int64][]int64{1: {5, 8}}},
 		{"unplayed stories beat repeats",

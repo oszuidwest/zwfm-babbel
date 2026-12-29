@@ -42,8 +42,8 @@ const (
 	// filterPresence is a boolean SQL expression that tests whether a related
 	// row exists. Only eq/ne apply, and applySorting rejects it.
 	filterPresence filterType = "presence"
-	// filterMember is an SQL subquery with integers. eq finds the records whose
-	// subquery has the value, ne the others. It cannot sort either.
+	// filterMember is a filterPresence whose expression has a ? for the integer
+	// that the related row must have.
 	filterMember filterType = "member"
 )
 
@@ -353,13 +353,9 @@ func applyFilterCondition(db *gorm.DB, filter FilterCondition, fieldMapping Fiel
 		return db.Where("("+col+" & ?) != 0", args[0]), nil
 	}
 	if field.Type == filterMember {
-		membership := "? IN "
-		if filter.Operator == FilterNotEquals {
-			membership = "? NOT IN "
-		}
-		return db.Where(membership+col, args[0]), nil
+		args = append(args, true) // The value is in col; compare the presence.
 	}
-	return db.Where(col+comparisonSQL[filter.Operator], args[0]), nil
+	return db.Where(col+comparisonSQL[filter.Operator], args...), nil
 }
 
 // bind checks the operator and value count, then parses every value into its

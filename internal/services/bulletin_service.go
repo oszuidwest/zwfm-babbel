@@ -145,6 +145,9 @@ func (s *BulletinService) build(
 	if err != nil {
 		return 0, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 	}
+	if len(recordings) == 0 { // There is no reader to pick.
+		return 0, apperrors.Shortage(0, blocks)
+	}
 	stories, err := s.selectStories(ctx, station, recordings, blocks, dir)
 	if err != nil {
 		return 0, err
@@ -471,17 +474,10 @@ func (s *BulletinService) selectStories(
 		return nil, err
 	}
 
-	if len(stories) == limit {
-		breakingCount := 0
-		for _, story := range stories {
-			if story.IsBreaking {
-				breakingCount++
-			}
-		}
-		if breakingCount == len(stories) {
-			logger.Warn("All bulletin slots consumed by breaking stories; non-breaking stories excluded",
-				"slot_count", len(stories), "station_id", stationID)
-		}
+	regular := func(story repository.BulletinStoryData) bool { return !story.IsBreaking }
+	if len(stories) == limit && !slices.ContainsFunc(stories, regular) {
+		logger.Warn("All bulletin slots consumed by breaking stories; non-breaking stories excluded",
+			"slot_count", len(stories), "station_id", stationID)
 	}
 
 	if len(stories) > 0 {
@@ -529,39 +525,44 @@ func unreadBreaking(recordings []repository.BulletinStoryData, readerID int64) [
 	return titles
 }
 
-// incompleteVoices returns the station-voices that cannot play the station's
-// format, for example because staff linked the voice after they set the format
-// and did not upload its jingle yet.
+// incompleteVoices returns the station-voices for which the plan of the
+// station's format fails, for example because staff linked the voice after
+// they set the format and did not upload its jingle yet.
 func (s *BulletinService) incompleteVoices(ctx context.Context, station *models.Station) (map[int64]bool, error) {
 	assets, voices, err := s.assetRepo.FormatAssets(ctx, station.ID)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
 	}
 	incomplete := map[int64]bool{}
+	stories := make([]string, station.Format.StoryBlocks())
 	for _, voice := range voices {
-		if issues := checkFormatAssets(station.Format, assets, []repository.StationVoiceSlots{voice}); len(issues) > 0 {
+		resolve := func(scope models.AssetScope, slot string) (*models.Asset, error) {
+			if scope == models.AssetScopeStationVoice {
+				return voice.Assets[slot], nil
+			}
+			return assets[slot], nil
+		}
+		if _, err := buildPlan(station.Format, stories, resolve, assetOwners{station.ID, voice.ID}); err != nil {
 			incomplete[voice.ID] = true
-			logger.Warn("Newsreader cannot read the station's format", "station_id", station.ID, "voice", voice.VoiceName, "issues", issues)
+			logger.Warn("Newsreader cannot read the station's format", "station_id", station.ID, "voice", voice.VoiceName, "error", err)
 		}
 	}
 	return incomplete, nil
 }
 
 // pickReader returns up to limit stories in the voice that reads the
-// bulletin. recordings are in story priority, so each voice would read its
-// first ones. The voice that fills the most story blocks reads, then one that
-// is not incomplete, then the one with the most breaking stories, then the one
-// with the most stories the station did not play today. Voices that are still
-// equal draw lots, so readers with the same stories take turns at random.
+// bulletin. recordings has at least one and is in story priority, so each
+// voice would read its first ones. The voice that fills the most story blocks
+// reads, then one that is not incomplete, then the one with the most breaking
+// stories, then the one with the most stories the station did not play today.
+// Voices that are still equal draw lots, so readers with the same stories take
+// turns at random.
 func pickReader(recordings []repository.BulletinStoryData, incomplete map[int64]bool, limit int) []repository.BulletinStoryData {
 	byVoice := map[int64][]repository.BulletinStoryData{}
 	for _, recording := range recordings {
 		if stories := byVoice[recording.StationVoiceID]; len(stories) < limit {
 			byVoice[recording.StationVoiceID] = append(stories, recording)
 		}
-	}
-	if len(byVoice) == 0 {
-		return nil
 	}
 	rank := func(stories []repository.BulletinStoryData) []int {
 		complete, breaking, unplayed := 1, 0, 0

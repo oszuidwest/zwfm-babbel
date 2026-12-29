@@ -22,6 +22,7 @@ import (
 func TestStoryAuditLifecycle(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
 	repo := NewStoryRepository(db)
+	voice := createIntegrationVoice(t, db)
 	actor := int64(307)
 	story, err := repo.Create(t.Context(), &StoryCreateData{
 		ActorUserID: &actor, Title: "First &amp; title", Text: "First text",
@@ -69,7 +70,6 @@ func TestStoryAuditLifecycle(t *testing.T) {
 	restored := lastStoryAuditEvent(t, db, story.ID, 4, models.AuditActionRestore)
 	assertAuditChange(t, restored, "deleted_at", deleted.DeletedAt.Time, nil)
 
-	voice := createIntegrationVoice(t, db)
 	if _, err := repo.SaveRecording(t.Context(), story.ID, RecordingUpdate{
 		ActorUserID: &actor, Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "new.wav", DurationSeconds: 1.236,
 	}); err != nil {

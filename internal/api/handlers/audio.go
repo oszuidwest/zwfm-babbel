@@ -21,12 +21,7 @@ import (
 type AudioConfig struct {
 	// TableName names the audio source the repository allows: stories or
 	// bulletins.
-	TableName  string
-	FilePrefix string
-	// FromOutput selects the bulletin output directory; the default is the
-	// processed-audio directory. These match the directories the audio
-	// pipeline writes to.
-	FromOutput bool
+	TableName string
 	// VoiceID is the voice of a story's recording.
 	VoiceID int64
 }
@@ -42,7 +37,7 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 		return
 	}
 
-	filePath, err := h.audioRepo.GetFilePath(c.Request.Context(), config.TableName, id, config.VoiceID)
+	filename, err := h.audioRepo.GetFilePath(c.Request.Context(), config.TableName, id, config.VoiceID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			utils.ProblemNotFound(c, "Audio file")
@@ -53,10 +48,10 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 	}
 
 	baseDir := h.config.Audio.ProcessedPath
-	if config.FromOutput {
+	if config.TableName == "bulletins" {
 		baseDir = h.config.Audio.OutputPath
 	}
-	serveStoredAudio(c, config.TableName, id, filepath.Join(baseDir, filePath), fmt.Sprintf("%s_%d.wav", config.FilePrefix, id))
+	serveStoredAudio(c, config.TableName, id, filepath.Join(baseDir, filename), filename)
 }
 
 // serveStoredAudio streams the WAV file at audioPath, with Range support, as
@@ -136,7 +131,7 @@ func (h *Handlers) GetStoryAudio(c *gin.Context) {
 	if !ok {
 		return
 	}
-	h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story", VoiceID: voiceID})
+	h.ServeAudio(c, AudioConfig{TableName: "stories", VoiceID: voiceID})
 }
 
 // DeleteStoryAudio removes the recording of a story by one voice. The ETag is
@@ -172,7 +167,7 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	if !ok {
 		return
 	}
-	voice, err := h.storySvc.CheckAudioUpload(c.Request.Context(), id, voiceID)
+	_, voice, err := h.storySvc.RecordingVoice(c.Request.Context(), id, voiceID)
 	if err != nil {
 		handleServiceError(c, err, "Story")
 		return
@@ -184,7 +179,7 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	}
 	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
 
-	revision, err := h.storySvc.ProcessAudio(c.Request.Context(), id, tempPath, voice, actorUserID(c))
+	revision, err := h.storySvc.ProcessAudio(c.Request.Context(), id, tempPath, voice.ID, actorUserID(c))
 	if err != nil {
 		handleServiceError(c, err, "Story")
 		return

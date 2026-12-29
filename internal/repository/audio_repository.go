@@ -41,16 +41,12 @@ func (r *audioRepository) GetFilePath(ctx context.Context, tableName string, id,
 		return "", fmt.Errorf("table %s is not allowed for audio lookups", tableName)
 	}
 
-	var filePath *string
-	err := query.Scan(&filePath).Error
-
-	if err != nil {
+	var filename string
+	if err := query.Scan(&filename).Error; err != nil {
 		return "", ParseDBError(err)
 	}
-
-	if filePath == nil || *filePath == "" {
+	if filename == "" {
 		return "", ErrNotFound
 	}
-
-	return *filePath, nil
+	return filename, nil
 }

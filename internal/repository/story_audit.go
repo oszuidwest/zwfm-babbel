@@ -17,7 +17,8 @@ import (
 // and TTS writes. Both reads lock the story row, so a transaction with an older
 // snapshot compares its current values too. A non-nil ifMatch lists the entity
 // tags of which the story must have one for write to run; otherwise it returns
-// ErrModified. It returns the revision a recorded write made.
+// ErrModified. A deleted story takes only a delete or restore; other writes
+// return StoryDeletedError. It returns the revision a recorded write made.
 func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models.AuditAction, actorUserID *int64, ifMatch []string, write func(context.Context, *storyAuditRow) error) (revision int64, err error) {
 	err = r.inTx(ctx, func(ctx context.Context) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
@@ -28,6 +29,9 @@ func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models
 		}
 		if ifMatch != nil && !slices.Contains(ifMatch, models.StoryETag(before.Revision)) {
 			return ErrModified
+		}
+		if before.DeletedAt != nil && action != models.AuditActionDelete && action != models.AuditActionRestore {
+			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
 		}
 		if err := write(ctx, before); err != nil {
 			return err
@@ -83,8 +87,8 @@ type storyAuditRow struct {
 
 func readStoryAuditRow(db *gorm.DB, id int64) (*storyAuditRow, error) {
 	var story storyAuditRow
-	// The subquery reads the recordings from the snapshot, which has this
-	// transaction's own change: its gap locks could deadlock two new recordings.
+	// The subquery takes no locks, because gap locks could deadlock two new
+	// recordings. It reads the snapshot, which has this transaction's own change.
 	if err := db.Table("stories").
 		Select("stories.*, (SELECT JSON_OBJECTAGG(r.voice_id, r.duration_seconds) FROM story_recordings r WHERE r.story_id = stories.id) AS recordings").
 		Where("id = ?", id).Take(&story).Error; err != nil {

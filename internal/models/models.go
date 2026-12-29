@@ -29,7 +29,7 @@ type Story struct {
 	ID    int64  `gorm:"primaryKey;autoIncrement" json:"id"`
 	Title string `gorm:"size:500;not null" json:"title"`
 	Text  string `gorm:"type:text" json:"text"`
-	// VoiceID is the voice of new audio that names none.
+	// VoiceID is the default voice for new audio.
 	VoiceID   *int64      `gorm:"index" json:"voice_id"`
 	Status    StoryStatus `gorm:"size:20;not null;default:'draft';index" json:"status"`
 	StartDate Date        `gorm:"not null;index" json:"start_date"`
@@ -55,10 +55,10 @@ type Story struct {
 
 // StoryRecording is the recording of a story by one voice.
 type StoryRecording struct {
-	StoryID         int64    `gorm:"primaryKey" json:"-"`
-	VoiceID         int64    `gorm:"primaryKey" json:"voice_id"`
-	AudioFile       string   `gorm:"size:500;not null" json:"-"`
-	DurationSeconds *float64 `json:"duration_seconds"`
+	StoryID         int64   `gorm:"primaryKey" json:"-"`
+	VoiceID         int64   `gorm:"primaryKey" json:"voice_id"`
+	AudioFile       string  `gorm:"size:500;not null" json:"-"`
+	DurationSeconds float64 `gorm:"not null" json:"duration_seconds"`
 
 	Voice *Voice `gorm:"foreignKey:VoiceID" json:"-"`
 

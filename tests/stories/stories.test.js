@@ -639,11 +639,6 @@ describe('Stories', () => {
         title: global.helpers.uniqueName('TwoReaders'), voice_id: first.id
       });
       const audio = `/stories/${story.id}/audio`;
-      const recordedBy = async () => {
-        const { data } = await global.api.apiCall('GET', `/stories/${story.id}`);
-        expect(data.voice_id).toBe(first.id);
-        return data.recordings.map((recording) => recording.voice_id);
-      };
 
       expect((await global.api.apiCall('GET', `${audio}/${second.id}`)).status).toBe(404);
       const toRecord = `/stories?filter[id]=${story.id}&filter[recorded_by][ne]=${second.id}`;
@@ -651,14 +646,18 @@ describe('Stories', () => {
 
       expect((await global.api.uploadFile(`${audio}?voice_id=${second.id}`, {}, testAudio, 'audio')).status).toBe(201);
       expect((await global.api.apiCall('GET', toRecord)).data.total).toBe(0);
-      expect(await recordedBy()).toEqual([first.id, second.id]);
+      const { data: both } = await global.api.apiCall('GET', `/stories/${story.id}`);
+      expect(both.voice_id).toBe(first.id);
+      expect(both.recordings.map((recording) => recording.voice_id)).toEqual([first.id, second.id]);
 
       const deleted = await global.api.apiCall('DELETE', `${audio}/${first.id}`);
       expect(deleted.status).toBe(204);
-      expect(deleted.headers.etag).toBe((await global.api.apiCall('GET', `/stories/${story.id}`)).headers.etag);
-      expect((await global.api.apiCall('DELETE', `${audio}/${first.id}`)).status).toBe(404);
-      expect(await recordedBy()).toEqual([second.id]);
+      const { data: left, headers } = await global.api.apiCall('GET', `/stories/${story.id}`);
+      expect(deleted.headers.etag).toBe(headers.etag);
+      expect(left.recordings.map((recording) => recording.voice_id)).toEqual([second.id]);
+      expect((await global.api.apiCall('GET', left.recordings[0].audio_url)).status).toBe(200);
       expect((await global.api.apiCall('GET', `${audio}/${first.id}`)).status).toBe(404);
+      expect((await global.api.apiCall('DELETE', `${audio}/${first.id}`)).status).toBe(404);
     });
 
     test('when uploading quiet story audio, then normalizes loudness to -16 LUFS', async () => {

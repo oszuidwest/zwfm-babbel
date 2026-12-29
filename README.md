@@ -55,7 +55,7 @@ Babbel selects the stories for a bulletin in this sequence:
 One newsreader reads the full bulletin. Each voice can have its own recording of a story, and Babbel selects the stories for each voice of the station from the recordings of that voice. Then Babbel selects the voice:
 
 1. The voice with the most stories for the `story` blocks, so a voice that can fill all blocks comes first.
-2. A voice that has all required assets of the format, for example its jingle.
+2. A voice whose assets fit the format, for example its jingle.
 3. The voice with the most breaking stories in its selection.
 4. The voice with the most stories in its selection that did not air today.
 5. If voices are equal, Babbel makes a random selection.
@@ -243,7 +243,7 @@ Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with fo
 
 - Voice names are unique in the database. Migration 4 adds the key and fails when two voices share a name. Stop Babbel 1.x, rename voices until `SELECT name, COUNT(*) FROM voices GROUP BY name HAVING COUNT(*) > 1` returns nothing, then start 2.0.
 - Each voice has its own recording of a story. The upgrade turns the audio of every story into a recording by the story's voice. Audio of a story without a voice is not in any bulletin and is not moved: assign a voice first to keep it.
-- In story responses, `recordings` replaces `audio_file`, `audio_url` and `duration_seconds`. The list filters and sort keys `audio_url` and `duration_seconds` are gone; filter with `has_audio` or `recorded_by`. A recording is at `/api/v1/stories/{id}/audio/{voice_id}`, the `audio_url` in `recordings`; `GET /api/v1/stories/{id}/audio` is gone. The `voice_id` of a story is now the voice of new audio that names none: a change keeps the recordings, and an upload or TTS request for another voice adds a recording and does not change `voice_id`.
+- In story responses, `recordings` replaces `audio_file`, `audio_url` and `duration_seconds`. The list filters and sort keys `audio_url` and `duration_seconds` are gone; filter with `has_audio` or `recorded_by`. Each recording has its own `audio_url`, `/stories/{id}/audio/{voice_id}` under `/api/v1`; `GET /api/v1/stories/{id}/audio` is gone. The `voice_id` of a story is now only the default voice for new audio: a change keeps the recordings, and an upload or TTS request for another voice adds a recording and does not change `voice_id`.
 - Formats are required. The upgrade creates none, so a station makes no bulletins until staff set its format. Until then, generation fails with `bulletin.no_format` and automation returns 409 when it has to generate. At startup the worker resumes queued and interrupted bulletin jobs, so resubmit any that fail with `bulletin.no_format` once the station has a format.
 - The number of `story` blocks replaces `max_stories_per_block`, which is gone from the station API. A format with five story blocks needs five playable stories that one voice recorded; Babbel 1.x mixed voices.
 - `pause_seconds` is gone from the station API too, and the upgrade drops it: note each station's pause first if you want to keep its spacing. A format places every pause, with a `gap` block or a positive `offset`; spoken blocks without one play back to back.
@@ -356,7 +356,7 @@ An immediate condition becomes active the first time it occurs, a thresholded on
 
 Babbel also sends an e-mail straight away when it cannot start, when the HTTP server stops unexpectedly, or when a part of it does not shut down cleanly. These e-mails have no recovery and do not show in Zabbix or the alert log.
 
-Everything else only goes to the log, for example a missing story audio file, a failed scheduler job, a broken transfer to the radio automation, a bad automation key and a locked user account. These log at warn or error level.
+Everything else only goes to the log, for example a failed scheduler job, a broken transfer to the radio automation, a bad automation key and a locked user account. These log at warn or error level.
 
 ### Alert log
 
