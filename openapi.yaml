@@ -48,7 +48,7 @@ info:
     - **422 Unprocessable Entity** (type
       `https://babbel.api/problems/validation-error`): the request is
       well-formed, but the API rejects a value. This covers field rules,
-      cross-field rules such as date order, body references to resources
+      cross-field rules such as date order, references to resources
       that do not exist (such as `voice_id` or `station_id`), an update that
       sets no field, an invalid path `id`, a query string that cannot be
       decoded on any endpoint, unknown or invalid query parameters, and a
@@ -3686,7 +3686,9 @@ components:
       schema:
         type: integer
         minimum: 1
-      description: Voice that made the recording.
+      description: |
+        Voice of the recording. An invalid value is rejected as for `id`,
+        with `errors[].field` `voice_id`.
     rangeHeader:
       name: Range
       in: header
@@ -4805,7 +4807,7 @@ components:
         voice_id:
           type: [integer, 'null']
           format: int64
-          description: Default voice for new audio, null if no voice is assigned
+          description: Default voice for text to speech, null if no voice is assigned
           x-foreign-key: voices.id
         voice_name:
           type: string
@@ -4909,7 +4911,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Default voice for new audio
+          description: Default voice for text to speech
         status:
           type: string
           enum: [draft, active, expired]
@@ -5012,7 +5014,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Default voice for new audio. Omit or send null to keep the current voice. Recordings stay as they are.
+          description: Default voice for text to speech. Omit or send null to keep the current voice. Recordings stay as they are.
         status:
           type: [string, 'null']
           enum: [draft, active, expired, null]
@@ -5524,7 +5526,7 @@ components:
             - `invalid_json` - the body is malformed JSON or has trailing content (400)
             - `unknown_field` - an unknown body member (400), or an unknown
               list query key or filter, sort or fields name (422)
-            - `not_found` - a body reference, such as `voice_id` or
+            - `not_found` - a reference, such as `voice_id` or
               `station_id`, names a resource that does not exist
             - `date_order` - `end_date` is before `start_date`; `field` is
               `start_date` when only `start_date` changed, otherwise `end_date`

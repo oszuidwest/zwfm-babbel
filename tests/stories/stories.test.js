@@ -213,7 +213,7 @@ describe('Stories', () => {
       ['PUT title', 'PUT', '', { title: 'Changed' }],
       ['PUT start_date', 'PUT', '', { start_date: '2026-09-27' }],
       ['PATCH status', 'PATCH', '', { status: 'draft' }],
-      ['POST audio', 'POST', '/audio', null]
+      ['POST audio', 'POST', '/audio/1', null]
     ])('%s distinguishes deleted and missing stories', async (name, method, suffix, body) => {
       const story = await createStoryWithDeps(name, 'To be deleted', 'WriteVoice');
       const deletion = await global.api.apiCall('DELETE', `/stories/${story.id}`);

@@ -33,7 +33,8 @@ describe('OpenAPI Contract', () => {
   );
 
   function createScenarios() {
-    const storyAudioUrl = () => `${global.api.apiUrl}/stories/${ctx.story.id}/audio/${ctx.voice.id}`;
+    const storyAudioPath = () => `/stories/${ctx.story.id}/audio/${ctx.voice.id}`;
+    const storyAudioUrl = () => `${global.api.apiUrl}${storyAudioPath()}`;
     return [
       rawScenario('GET', '/health', () => `${global.api.apiBase}/health`),
       rawScenario(
@@ -236,11 +237,11 @@ describe('OpenAPI Contract', () => {
           expect(response.status).toBe(304);
           return response;
         }, 'GET /api/v1/stories/{id}/audio/{voice_id} conditional request'),
-      uploadScenario('/api/v1/stories/{id}/audio/{voice_id}', storyAudioUrl, 'audio', { audio: 'contract.wav' }),
+      uploadScenario('/api/v1/stories/{id}/audio/{voice_id}', storyAudioPath, 'audio', { audio: 'contract.wav' }),
       scenario('POST', '/api/v1/stories/{id}/audio/{voice_id}', async () => {
           const oversizedPath = createOversizedWavFixture();
           try {
-            const response = await global.api.uploadFile(storyAudioUrl(), {}, oversizedPath, 'audio');
+            const response = await global.api.uploadFile(storyAudioPath(), {}, oversizedPath, 'audio');
             validator.validateResponse({ method: 'POST', operationPath: '/api/v1/stories/{id}/audio/{voice_id}', response });
             expect(response.status).toBe(413);
             expect(response.data.type).toBe('https://babbel.api/problems/payload-too-large');
