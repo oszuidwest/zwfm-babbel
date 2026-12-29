@@ -190,18 +190,14 @@ func TestBulletinService_MissingFileIsAShortage(t *testing.T) {
 	assertShortage(t, err, apperrors.CodeBulletinInsufficientStories, "1 playable stories for 2 story blocks")
 }
 
-// A stored bulletin without a breaking story that only another voice recorded
-// raises the breaking alert, until that voice reads.
+// A bulletin without a breaking story that only another voice recorded raises
+// the breaking alert, until that voice reads. Only a stored bulletin counts.
 func TestBulletinService_AlertsBreakingStoryLeftOut(t *testing.T) {
 	f := newFormatFixture(t, 2)
 	f.setStoryBlocks(t, 2)
 	key := fmt.Sprintf("bulletin_breaking:%d", f.stationID)
 	_, breaking := f.addBreakingVoice(t)
 
-	notStored := func(context.Context, int64) error { return errors.New("not stored") }
-	if _, err := f.service.build(t.Context(), f.stationID, notStored); err == nil || len(f.alerts.events) != 0 {
-		t.Fatalf("build() = %v, alerts = %+v; want an error and no alert without a stored bulletin", err, f.alerts.events)
-	}
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatal(err)
 	}
@@ -211,6 +207,11 @@ func TestBulletinService_AlertsBreakingStoryLeftOut(t *testing.T) {
 
 	// Both voices can fill one block, so the one with the breaking story reads.
 	f.setStoryBlocks(t, 1)
+	notStored := errors.New("not stored")
+	_, err := f.service.build(t.Context(), f.stationID, func(context.Context, int64) error { return notStored })
+	if !errors.Is(err, notStored) || len(f.alerts.events) != 1 || slices.Contains(f.alerts.resolved, key) {
+		t.Fatalf("build() = %v, alerts = %+v, resolved = %v; want no change without a stored bulletin", err, f.alerts.events, f.alerts.resolved)
+	}
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatal(err)
 	}

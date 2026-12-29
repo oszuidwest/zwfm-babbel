@@ -116,7 +116,7 @@ func (s *BulletinService) create(
 	return id, err
 }
 
-// build is create without the report, so a panic reports nothing: its
+// build is create without the outcome report, so a panic reports nothing: its
 // recovery logs it.
 func (s *BulletinService) build(
 	ctx context.Context,
