@@ -136,9 +136,6 @@ func (r *StoryRepository) Update(ctx context.Context, id int64, u *StoryUpdate) 
 		return nil
 	}
 	_, err := r.withAudit(ctx, id, models.AuditActionUpdate, u.ActorUserID, u.IfMatch, func(ctx context.Context, before *storyAuditRow) error {
-		if before.DeletedAt != nil {
-			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
-		}
 		// Compare calendar days, as stored, whatever the time and zone of a date.
 		day := func(d *models.Date) string { return time.Time(*d).Format(time.DateOnly) }
 		start, end := day(cmp.Or(u.StartDate, &before.StartDate)), day(cmp.Or(u.EndDate, &before.EndDate))
@@ -238,10 +235,7 @@ type RecordingUpdate struct {
 // until that transaction commits, so the caller can publish the file before
 // commit in row-lock order.
 func (r *StoryRepository) SaveRecording(ctx context.Context, id int64, u RecordingUpdate) (int64, error) {
-	return r.withAudit(ctx, id, u.Action, u.ActorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
-		if before.DeletedAt != nil {
-			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
-		}
+	return r.withAudit(ctx, id, u.Action, u.ActorUserID, nil, func(ctx context.Context, _ *storyAuditRow) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		if !u.KeepExisting {
 			db = db.Clauses(clause.OnConflict{UpdateAll: true})
@@ -257,10 +251,7 @@ func (r *StoryRepository) SaveRecording(ctx context.Context, id int64, u Recordi
 // returns the audio file and the revision it left, or ErrNotFound.
 func (r *StoryRepository) DeleteRecording(ctx context.Context, id, voiceID int64, actorUserID *int64) (string, int64, error) {
 	var recording models.StoryRecording
-	revision, err := r.withAudit(ctx, id, models.AuditActionAudio, actorUserID, nil, func(ctx context.Context, before *storyAuditRow) error {
-		if before.DeletedAt != nil {
-			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
-		}
+	revision, err := r.withAudit(ctx, id, models.AuditActionAudio, actorUserID, nil, func(ctx context.Context, _ *storyAuditRow) error {
 		db := DBFromContext(ctx, r.db).WithContext(ctx)
 		if err := db.Take(&recording, "story_id = ? AND voice_id = ?", id, voiceID).Error; err != nil {
 			return ParseDBError(err)
