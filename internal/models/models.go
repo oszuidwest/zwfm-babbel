@@ -167,9 +167,12 @@ const (
 
 // Bulletin represents a completed audio bulletin generated from multiple stories.
 type Bulletin struct {
-	ID        int64  `gorm:"primaryKey;autoIncrement" json:"id"`
-	StationID int64  `gorm:"not null;index" json:"station_id"`
-	Filename  string `gorm:"size:255;not null" json:"filename"`
+	ID        int64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	StationID int64 `gorm:"not null;index" json:"station_id"`
+	// VoiceID is the voice that read the bulletin. It is nil for a bulletin
+	// from before 2.0 and after the voice was deleted.
+	VoiceID  *int64 `json:"voice_id"`
+	Filename string `gorm:"size:255;not null" json:"filename"`
 	// AudioFile is relative to the output directory.
 	AudioFile       string  `gorm:"size:500" json:"-"`
 	DurationSeconds float64 `gorm:"not null;default:0" json:"duration_seconds"`
@@ -181,9 +184,11 @@ type Bulletin struct {
 	CreatedAt    time.Time          `gorm:"index" json:"created_at"`
 
 	Station *Station        `gorm:"foreignKey:StationID" json:"-"`
+	Voice   *Voice          `gorm:"foreignKey:VoiceID" json:"-"`
 	Stories []BulletinStory `gorm:"foreignKey:BulletinID" json:"-"`
 
 	StationName string `gorm:"-" json:"station_name,omitempty"`
+	VoiceName   string `gorm:"-" json:"voice_name,omitempty"`
 	AudioURL    string `gorm:"-" json:"audio_url,omitempty"`
 }
 
@@ -216,6 +221,9 @@ type BulletinJob struct {
 func (b *Bulletin) AfterFind(_ *gorm.DB) error {
 	if b.Station != nil {
 		b.StationName = b.Station.Name
+	}
+	if b.Voice != nil {
+		b.VoiceName = b.Voice.Name
 	}
 
 	// Only generate an audio URL if the file has not been purged.

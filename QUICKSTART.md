@@ -154,8 +154,8 @@ curl -b cookies.txt -X POST http://localhost:8080/api/v1/stories \
     "status": "active"
   }'
 
-# Upload audio separately (replace 1 with the story ID from previous response)
-curl -b cookies.txt -X POST http://localhost:8080/api/v1/stories/1/audio \
+# Upload audio separately (replace the first 1 with the story ID from previous response, the second with the voice ID)
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/stories/1/audio/1 \
   -F "audio=@test.wav"
 ```
 

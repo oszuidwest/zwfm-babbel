@@ -32,14 +32,13 @@ describe('TTS', () => {
     return result.id;
   };
 
-  const uploadTestAudio = async (storyId) => {
+  const uploadTestAudio = async (storyId, voiceId) => {
     const audioPath = `/tmp/tts_test_audio_${Date.now()}.wav`;
     try {
       global.helpers.createTestAudioFile(audioPath, 1);
-      const response = await global.api.uploadFile(
-        `/stories/${storyId}/audio`, {}, audioPath, 'audio'
-      );
-      global.helpers.fixtureResponse(response, 'POST', `/stories/${storyId}/audio`, 201, false);
+      const endpoint = `/stories/${storyId}/audio/${voiceId}`;
+      const response = await global.api.uploadFile(endpoint, {}, audioPath, 'audio');
+      global.helpers.fixtureResponse(response, 'POST', endpoint, 201, false);
     } finally {
       global.helpers.cleanupTempFile(audioPath);
     }
@@ -97,7 +96,7 @@ describe('TTS', () => {
 
       const storyId = await createStory('TTS Audio Exists Story', 'Some text content for TTS', voiceId);
 
-      await uploadTestAudio(storyId);
+      await uploadTestAudio(storyId, voiceId);
 
       const response = await global.api.apiCall('POST', `/stories/${storyId}/tts`);
 
@@ -118,7 +117,7 @@ describe('TTS', () => {
         voiceId
       );
 
-      await uploadTestAudio(storyId);
+      await uploadTestAudio(storyId, voiceId);
 
       const response = await global.api.apiCall('POST', `/stories/${storyId}/tts?force=true`);
 

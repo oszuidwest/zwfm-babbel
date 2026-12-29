@@ -445,7 +445,7 @@ describe('openapi.yaml contract invariants', () => {
     for (const [method, operationPath] of [
       ['put', '/api/v1/stories/{id}'],
       ['patch', '/api/v1/stories/{id}'],
-      ['post', '/api/v1/stories/{id}/audio'],
+      ['post', '/api/v1/stories/{id}/audio/{voice_id}'],
       ['delete', '/api/v1/stories/{id}/audio/{voice_id}'],
       ['post', '/api/v1/stories/{id}/tts']
     ]) {
@@ -529,7 +529,7 @@ describe('openapi.yaml contract invariants', () => {
       'login_count', 'deleted_at', 'created_at', 'updated_at'
     ],
     StationVoice: ['id', 'station_id', 'voice_id', 'created_at', 'updated_at'],
-    BulletinResponse: ['id', 'station_id', 'filename', 'duration_seconds', 'file_size', 'story_count', 'created_at'],
+    BulletinResponse: ['id', 'station_id', 'voice_id', 'filename', 'duration_seconds', 'file_size', 'story_count', 'created_at'],
     BulletinJob: [
       'id', 'station_id', 'status', 'attempt', 'bulletin_id',
       'started_at', 'completed_at', 'created_at', 'updated_at'

@@ -301,6 +301,22 @@ describe('Bulletins', () => {
       expect(typeof bulletin.duration_seconds).toBe('number');
     });
 
+    test('when another voice than the default one recorded the story, then the bulletin names the reader', async () => {
+      const { station, voice, story } = await global.helpers.createBroadcastFixture(global.resources, { voiceName: 'Reader' });
+      const other = await global.helpers.createVoice(global.resources, 'DefaultVoice');
+      expect((await global.api.apiCall('PATCH', `/stories/${story.id}`, { voice_id: other.id })).status).toBe(200);
+
+      const generated = await global.helpers.generateBulletin(station.id);
+
+      expect(generated.status).toBe(200);
+      for (const url of [`/bulletins/${generated.data.id}`, `/stations/${station.id}/bulletins/latest`]) {
+        const { data } = await global.api.apiCall('GET', url);
+        expect(data).toMatchObject({ voice_id: Number(voice.id), voice_name: voice.name });
+      }
+      const { data: list } = await global.api.apiCall('GET', `/stations/${station.id}/bulletins`);
+      expect(list.data[0]).toMatchObject({ voice_id: Number(voice.id), voice_name: voice.name });
+    });
+
     test('when fetching non-existent bulletin, then returns 404', async () => {
       const response = await global.api.apiCall('GET', '/bulletins/999999999');
 

@@ -552,7 +552,7 @@ describe('Stories', () => {
     test('when uploading audio, then attached to story', async () => {
       const result = await createStoryWithDeps('AudioUpload', 'Has audio', 'AudioVoice');
 
-      const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, testAudio, 'audio');
+      const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio/${result.voiceId}`, {}, testAudio, 'audio');
 
       expect(uploadResponse.status).toBe(201);
 
@@ -560,13 +560,13 @@ describe('Stories', () => {
       expect(getResponse.data.recordings).toHaveLength(1);
     });
 
-    test('when the story has no voice, then returns 409 and stores no audio', async () => {
+    test('when the voice does not exist, then returns 422 and stores no audio', async () => {
       const story = await global.helpers.createStory(global.resources, { title: global.helpers.uniqueName('AudioNoVoice') });
 
-      const response = await global.api.uploadFile(`/stories/${story.id}/audio`, {}, testAudio, 'audio');
+      const response = await global.api.uploadFile(`/stories/${story.id}/audio/2147483647`, {}, testAudio, 'audio');
 
-      expect(response.status).toBe(409);
-      expect(response.data.code).toBe('story.no_voice');
+      expect(response.status).toBe(422);
+      expect(response.data.errors).toEqual([expect.objectContaining({ field: 'voice_id', code: 'not_found' })]);
       const after = await global.api.apiCall('GET', `/stories/${story.id}`);
       expect(after.data.recordings).toEqual([]);
     });
@@ -577,7 +577,7 @@ describe('Stories', () => {
         fs.writeFileSync(notAudio, 'this is not audio\n');
         const result = await createStoryWithDeps('NotAudio', 'Reject non-audio', 'NotAudioVoice');
 
-        const response = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, notAudio, 'audio');
+        const response = await global.api.uploadFile(`/stories/${result.id}/audio/${result.voiceId}`, {}, notAudio, 'audio');
         expect(response.status).toBe(422);
         expect(response.data.errors).toEqual([expect.objectContaining({ field: 'audio', code: 'undecodable_audio' })]);
         const after = await global.api.apiCall('GET', `/stories/${result.id}`);
@@ -593,7 +593,7 @@ describe('Stories', () => {
       const outputAudio = `${global.helpers.uniqueName('/tmp/test_story_cache_bust')}.wav`;
       try {
         const result = await createStoryWithDeps('CacheBustAudio', 'Has audio', 'CacheBustVoice');
-        const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, testAudio, 'audio');
+        const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio/${result.voiceId}`, {}, testAudio, 'audio');
         expect(uploadResponse.status).toBe(201);
 
         expect(await global.api.downloadFile(`/stories/${result.id}/audio/${result.voiceId}?v=1`, outputAudio)).toBe(200);
@@ -610,12 +610,12 @@ describe('Stories', () => {
       try {
         runFFmpeg(['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono:d=1', '-y', inputAudio]);
         const result = await createStoryWithDeps('SilentAudio', 'Reject silence', 'SilentVoice');
-        const endpoint = `/stories/${result.id}/audio`;
+        const endpoint = `/stories/${result.id}/audio/${result.voiceId}`;
 
         const validUpload = await global.api.uploadFile(endpoint, {}, testAudio, 'audio');
         expect(validUpload.status).toBe(201);
         const before = await global.api.apiCall('GET', `/stories/${result.id}`);
-        expect(await global.api.downloadFile(`${endpoint}/${result.voiceId}`, beforeAudio)).toBe(200);
+        expect(await global.api.downloadFile(endpoint, beforeAudio)).toBe(200);
 
         const replacement = await global.api.uploadFile(endpoint, {}, inputAudio, 'audio');
         expect(replacement.status).toBe(422);
@@ -623,7 +623,7 @@ describe('Stories', () => {
         const after = await global.api.apiCall('GET', `/stories/${result.id}`);
         expect(after.data.recordings).toEqual(before.data.recordings);
         expect(after.data.updated_at).toBe(before.data.updated_at);
-        expect(await global.api.downloadFile(`${endpoint}/${result.voiceId}`, afterAudio)).toBe(200);
+        expect(await global.api.downloadFile(endpoint, afterAudio)).toBe(200);
         expect(fs.readFileSync(afterAudio)).toEqual(fs.readFileSync(beforeAudio));
       } finally {
         for (const file of [inputAudio, beforeAudio, afterAudio]) {
@@ -644,7 +644,7 @@ describe('Stories', () => {
       const toRecord = `/stories?filter[id]=${story.id}&filter[recorded_by][ne]=${second.id}`;
       expect((await global.api.apiCall('GET', toRecord)).data.total).toBe(1);
 
-      expect((await global.api.uploadFile(`${audio}?voice_id=${second.id}`, {}, testAudio, 'audio')).status).toBe(201);
+      expect((await global.api.uploadFile(`${audio}/${second.id}`, {}, testAudio, 'audio')).status).toBe(201);
       expect((await global.api.apiCall('GET', toRecord)).data.total).toBe(0);
       const { data: both } = await global.api.apiCall('GET', `/stories/${story.id}`);
       expect(both.voice_id).toBe(first.id);
@@ -673,7 +673,7 @@ describe('Stories', () => {
           'LoudnessVoice'
         );
 
-        const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, inputAudio, 'audio');
+        const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio/${result.voiceId}`, {}, inputAudio, 'audio');
         expect(uploadResponse.status).toBe(201);
 
         const downloadStatus = await global.api.downloadFile(`/stories/${result.id}/audio/${result.voiceId}`, outputAudio);
@@ -701,7 +701,7 @@ describe('Stories', () => {
       const withAudio = await createStoryWithDeps(`${titlePrefix} uploaded`, 'With audio', 'HasAudioVoice1');
       const withoutAudio = await createStoryWithDeps(`${titlePrefix} empty`, 'Without audio', 'HasAudioVoice2');
 
-      const uploadResponse = await global.api.uploadFile(`/stories/${withAudio.id}/audio`, {}, testAudio, 'audio');
+      const uploadResponse = await global.api.uploadFile(`/stories/${withAudio.id}/audio/${withAudio.voiceId}`, {}, testAudio, 'audio');
       expect(uploadResponse.status).toBe(201);
 
       withAudioId = withAudio.id;

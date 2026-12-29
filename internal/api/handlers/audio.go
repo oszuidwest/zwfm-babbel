@@ -154,21 +154,19 @@ func (h *Handlers) DeleteStoryAudio(c *gin.Context) {
 	utils.NoContent(c)
 }
 
-// UploadStoryAudio validates and converts an uploaded story file.
-// The story must exist and have or be given a voice before temporary upload
-// data is accepted.
+// UploadStoryAudio validates and converts one voice's recording of a story.
+// The story and voice must exist before temporary upload data is accepted.
 func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
 		return
 	}
 
-	voiceID, ok := optionalVoiceID(c)
+	voiceID, ok := utils.IntParam(c, "voice_id")
 	if !ok {
 		return
 	}
-	_, voice, err := h.storySvc.RecordingVoice(c.Request.Context(), id, voiceID)
-	if err != nil {
+	if _, _, err := h.storySvc.RecordingVoice(c.Request.Context(), id, &voiceID); err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
@@ -179,7 +177,7 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	}
 	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
 
-	revision, err := h.storySvc.ProcessAudio(c.Request.Context(), id, tempPath, voice.ID, actorUserID(c))
+	revision, err := h.storySvc.ProcessAudio(c.Request.Context(), id, tempPath, voiceID, actorUserID(c))
 	if err != nil {
 		handleServiceError(c, err, "Story")
 		return

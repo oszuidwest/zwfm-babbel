@@ -56,13 +56,14 @@ func TestBulletinService_SaveFailures(t *testing.T) {
 			if err := os.WriteFile(path, []byte("RIFF"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			params := saveBulletinParams{StationID: 1, BulletinPath: path, Stories: []repository.BulletinStoryData{{ID: 1, VoiceID: 2}}}
 
 			var finalize func(context.Context, int64) error
 			if tt.finalizeErr != nil {
 				finalize = func(context.Context, int64) error { return tt.finalizeErr }
 			}
 
-			_, err := service.saveBulletinToDatabase(t.Context(), saveBulletinParams{StationID: 1, BulletinPath: path}, finalize)
+			_, err := service.saveBulletinToDatabase(t.Context(), params, finalize)
 			switch {
 			case tt.wantConflict:
 				assertConflict(t, err, "bulletin.reference_missing")
@@ -98,6 +99,7 @@ func TestBulletinService_SavePanicRemovesFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("RIFF"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	params := saveBulletinParams{StationID: 1, BulletinPath: path, Stories: []repository.BulletinStoryData{{ID: 1, VoiceID: 2}}}
 
 	func() {
 		defer func() {
@@ -105,7 +107,7 @@ func TestBulletinService_SavePanicRemovesFile(t *testing.T) {
 				t.Fatalf("recovered %v, want the finalize panic", got)
 			}
 		}()
-		_, _ = service.saveBulletinToDatabase(t.Context(), saveBulletinParams{StationID: 1, BulletinPath: path},
+		_, _ = service.saveBulletinToDatabase(t.Context(), params,
 			func(context.Context, int64) error { panic("finalize") })
 	}()
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
