@@ -32,18 +32,6 @@ describe('TTS', () => {
     return result.id;
   };
 
-  const uploadTestAudio = async (storyId, voiceId) => {
-    const audioPath = `/tmp/tts_test_audio_${Date.now()}.wav`;
-    try {
-      global.helpers.createTestAudioFile(audioPath, 1);
-      const endpoint = `/stories/${storyId}/audio/${voiceId}`;
-      const response = await global.api.uploadFile(endpoint, {}, audioPath, 'audio');
-      global.helpers.fixtureResponse(response, 'POST', endpoint, 201, false);
-    } finally {
-      global.helpers.cleanupTempFile(audioPath);
-    }
-  };
-
   (TTS_ENABLED ? describe.skip : describe)('TTS Disabled', () => {
     test('when TTS not configured, then returns 501', async () => {
       const response = await global.api.apiCall('POST', `/stories/${NONEXISTENT_STORY_ID}/tts`);
@@ -94,9 +82,7 @@ describe('TTS', () => {
     test('when story already has audio without force, then returns 409', async () => {
       const voiceId = await createVoice('TTS Audio Exists Voice', 'dummy-el-voice-id');
 
-      const storyId = await createStory('TTS Audio Exists Story', 'Some text content for TTS', voiceId);
-
-      await uploadTestAudio(storyId, voiceId);
+      const { id: storyId } = await global.helpers.createStoryWithAudio(global.resources, { voice_id: voiceId });
 
       const response = await global.api.apiCall('POST', `/stories/${storyId}/tts`);
 
@@ -111,13 +97,10 @@ describe('TTS', () => {
     test('when force overwrite with real API, then returns 201', async () => {
       const voiceId = await createVoice('TTS Force Voice', ELEVENLABS_VOICE_ID);
 
-      const storyId = await createStory(
-        'TTS Force Overwrite Story',
-        'Dit is een test verhaal voor tekst naar spraak.',
-        voiceId
-      );
-
-      await uploadTestAudio(storyId, voiceId);
+      const { id: storyId } = await global.helpers.createStoryWithAudio(global.resources, {
+        text: 'Dit is een test verhaal voor tekst naar spraak.',
+        voice_id: voiceId
+      });
 
       const response = await global.api.apiCall('POST', `/stories/${storyId}/tts?force=true`);
 

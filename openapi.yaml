@@ -5302,7 +5302,7 @@ components:
           x-foreign-key: voices.id
         voice_name:
           type: string
-          description: Name of the voice that read the bulletin (omitted when `voice_id` is null)
+          description: Name of the voice that read the bulletin (omitted or empty when `voice_id` is null)
         audio_url:
           type: string
           description: URL to download the audio file (omitted when the audio file has been purged)

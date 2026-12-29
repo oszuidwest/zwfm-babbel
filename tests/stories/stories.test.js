@@ -541,7 +541,7 @@ describe('Stories', () => {
     beforeAll(() => {
       // Keep this file under 256 KiB. When the API rejects an upload without
       // reading it, Go reads at most that much before it closes the connection;
-      // a larger upload then sometimes fails with EPIPE instead of the 409.
+      // a larger upload then sometimes fails with EPIPE instead of the 422.
       global.helpers.createTestAudioFile(testAudio, 1);
     });
 
