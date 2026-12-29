@@ -340,6 +340,7 @@ type BulletinStoryData struct {
 	ID             int64
 	Title          string
 	IsBreaking     bool
+	VoiceID        int64
 	StationVoiceID int64
 	AudioFile      string
 	// LastUsedToday is when the station last played the story, by any voice,
@@ -390,7 +391,7 @@ func (r *StoryRepository) GetRecordingsForBulletin(ctx context.Context, stationI
 	)`
 
 	err := bulletinRecordings(r.db.WithContext(ctx), date).
-		Select("stories.id, stories.title, stories.is_breaking, r.audio_file, "+
+		Select("stories.id, stories.title, stories.is_breaking, r.voice_id, r.audio_file, "+
 			"sv.id AS station_voice_id, "+lastUsedSubquery+" as last_used_today", stationID, todayLocal).
 		Where("sv.station_id = ?", stationID).
 		Order("stories.is_breaking DESC, CASE WHEN stories.is_breaking = 1 THEN stories.start_date END DESC, last_used_today IS NULL DESC, CASE WHEN last_used_today IS NULL THEN stories.start_date END DESC, last_used_today ASC, RAND()").

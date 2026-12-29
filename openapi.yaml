@@ -9,7 +9,7 @@ info:
 
     Stories and station-voice relationships use JSON bodies:
     - Story create/update: Use `POST /stories` and `PUT /stories/{id}` with JSON body
-    - Audio upload: Use separate endpoint `POST /stories/{id}/audio` with binary audio data. Each voice has its own recording of a story
+    - Audio upload: Use separate endpoint `POST /stories/{id}/audio/{voice_id}` with binary audio data. Each voice has its own recording of a story
     - StationVoice create: Use `POST /station-voices` with JSON body
     - Station and station-voice audio: Use the named asset endpoints `POST /stations/{id}/assets/{slot}` and `POST /station-voices/{id}/assets/{slot}`
     - Metadata: Returned as a JSON object
@@ -21,8 +21,8 @@ info:
     end date. `GET /stories/{id}` and the 200 responses of `PUT` and `PATCH
     /stories/{id}` send it as the `ETag` header, quoted: revision 7 is
     `"7"`. A list response carries `revision` in each story, unless
-    `fields` leaves it out. The 201 responses of `POST /stories/{id}/audio`
-    and `POST /stories/{id}/tts` send the revision the new audio made, as
+    `fields` leaves it out. The 201 responses of `POST
+    /stories/{id}/audio/{voice_id}` and `POST /stories/{id}/tts` send the revision the new audio made, as
     `ETag` and as `revision` in the body. The 204 response of `DELETE
     /stories/{id}/audio/{voice_id}` sends it as `ETag` only. Use it for your next write only when it is one above the
     revision you held: a larger step means another write landed since your
@@ -48,7 +48,7 @@ info:
     - **422 Unprocessable Entity** (type
       `https://babbel.api/problems/validation-error`): the request is
       well-formed, but the API rejects a value. This covers field rules,
-      cross-field rules such as date order, body references to resources
+      cross-field rules such as date order, references to resources
       that do not exist (such as `voice_id` or `station_id`), an update that
       sets no field, an invalid path `id`, a query string that cannot be
       decoded on any endpoint, unknown or invalid query parameters, and a
@@ -1495,7 +1495,7 @@ paths:
       operationId: postStories
       summary: Create a new story
       description: |
-        Create a new story with JSON body. Audio file must be uploaded separately via POST /stories/{id}/audio.
+        Create a new story with JSON body. Audio file must be uploaded separately via POST /stories/{id}/audio/{voice_id}.
         A `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
         An `end_date` before `start_date` fails with 422 (`end_date`, `date_order`).
       tags:
@@ -1550,89 +1550,6 @@ paths:
           $ref: '#/components/responses/InternalServerError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-
-  /api/v1/stories/{id}/audio:
-    post:
-      operationId: postStoriesIdAudio
-      summary: Upload story audio file
-      description: |
-        Upload a voice's recording of a story. It replaces the voice's
-        previous recording; recordings by other voices stay. Accepts WAV, MP3, M4A, AAC, OGG, FLAC, and Opus files.
-        Audio duration is automatically calculated and stored.
-        New audio raises the story's `revision`, so its ETag changes even when
-        the duration stays the same.
-
-        Errors:
-        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
-        - 408: the upload did not complete within the time limit.
-        - 409: the story has no voice and no `voice_id` is given (`story.no_voice`),
-          or its voice was deleted while the file was processed (`story.reference_missing`).
-        - 413: the file is larger than 100 MB.
-        - 422: the `audio` file is missing (`required`), has an unsupported
-          extension (`unsupported`), cannot be decoded as audio
-          (`undecodable_audio`), or is silent, below -50 LUFS, or shorter
-          than 100 ms after silence trimming (`silent_audio`). Existing audio
-          is kept.
-        - 500: the server could not store or process the file.
-        - 504: the database did not save the upload in time. The new audio
-          may already be live; upload it again to record it.
-      tags:
-        - Stories
-      parameters:
-        - $ref: '#/components/parameters/id'
-        - $ref: '#/components/parameters/audioVoiceId'
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required:
-                - audio
-              properties:
-                audio:
-                  $ref: '#/components/schemas/AudioUploadFile'
-      responses:
-        '201':
-          description: Audio uploaded successfully
-          headers:
-            ETag:
-              $ref: '#/components/headers/StoryETag'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StoryAudioResponse'
-              example:
-                message: "Audio uploaded successfully"
-                revision: 8
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '408':
-          $ref: '#/components/responses/RequestTimeout'
-        '409':
-          description: The story has no voice and no `voice_id` is given (`story.no_voice`), or its voice was deleted meanwhile (`story.reference_missing`).
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/ConflictError'
-        '410':
-          $ref: '#/components/responses/StoryDeleted'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '504':
-          $ref: '#/components/responses/GatewayTimeout'
 
   /api/v1/stories/{id}/audio/{voice_id}:
     get:
@@ -1695,6 +1612,87 @@ paths:
           $ref: '#/components/responses/NotFound'
         '410':
           $ref: '#/components/responses/StoryDeleted'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+    post:
+      operationId: postStoriesIdAudioVoiceId
+      summary: Upload a voice's recording of a story
+      description: |
+        Replaces the voice's previous recording of the story, if any;
+        recordings by other voices stay. The voice does not have to be the
+        story's default voice. Accepts WAV, MP3, M4A, AAC, OGG, FLAC, and Opus files.
+        Audio duration is automatically calculated and stored.
+        New audio raises the story's `revision`, so its ETag changes even when
+        the duration stays the same.
+
+        Errors:
+        - 400: the body is not valid multipart form data (`request`, `invalid_format`).
+        - 408: the upload did not complete within the time limit.
+        - 409: the voice was deleted while the file was processed (`story.reference_missing`).
+        - 413: the file is larger than 100 MB.
+        - 422: the voice does not exist (`not_found`), or the `audio` file is missing (`required`), has an unsupported
+          extension (`unsupported`), cannot be decoded as audio
+          (`undecodable_audio`), or is silent, below -50 LUFS, or shorter
+          than 100 ms after silence trimming (`silent_audio`). Existing audio
+          is kept.
+        - 500: the server could not store or process the file.
+        - 504: the database did not save the upload in time. The new audio
+          may already be live; upload it again to record it.
+      tags:
+        - Stories
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/recordingVoiceId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - audio
+              properties:
+                audio:
+                  $ref: '#/components/schemas/AudioUploadFile'
+      responses:
+        '201':
+          description: Audio uploaded successfully
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoryAudioResponse'
+              example:
+                message: "Audio uploaded successfully"
+                revision: 8
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '409':
+          description: The voice was deleted while the file was processed (`story.reference_missing`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ConflictError'
+        '410':
+          $ref: '#/components/responses/StoryDeleted'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '401':
@@ -1995,7 +1993,7 @@ paths:
       summary: Update story (full update)
       description: |
         Update story with JSON body. All fields are optional - only provided fields will be updated.
-        Audio file must be uploaded separately via POST /stories/{id}/audio.
+        Audio file must be uploaded separately via POST /stories/{id}/audio/{voice_id}.
         A body that sets no field fails with 422 (`request`, `empty_update`);
         a `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
         With `If-Match`, the update fails with 412 (`story.modified`) when the
@@ -2284,6 +2282,8 @@ paths:
                       - id: 150
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140500.123456789.wav"
                         audio_url: "/bulletins/150/audio"
                         duration_seconds: 185.4
@@ -2293,6 +2293,8 @@ paths:
                       - id: 149
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140200.987654321.wav"
                         audio_url: "/bulletins/149/audio"
                         duration_seconds: 178.2
@@ -2619,6 +2621,8 @@ paths:
                       - id: 150
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140500.123456789.wav"
                         audio_url: "/bulletins/150/audio"
                         duration_seconds: 185.4
@@ -2628,6 +2632,8 @@ paths:
                       - id: 149
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140200.987654321.wav"
                         audio_url: "/bulletins/149/audio"
                         duration_seconds: 178.2
@@ -2655,6 +2661,7 @@ paths:
 
         The response includes computed fields:
         - `station_name` - Name of the associated station
+        - `voice_name` - Name of the voice that read the bulletin
         - `audio_url` - URL to download the bulletin audio file
       tags:
         - Bulletin
@@ -2671,6 +2678,8 @@ paths:
                 id: 150
                 station_id: 1
                 station_name: "Radio Station 1"
+                voice_id: 2
+                voice_name: "Jane Smith"
                 filename: "bulletin_1_20240120_140500.123456789.wav"
                 audio_url: "/bulletins/150/audio"
                 duration_seconds: 185.4
@@ -2945,6 +2954,8 @@ paths:
                       - id: 150
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140500.123456789.wav"
                         audio_url: "/bulletins/150/audio"
                         duration_seconds: 185.4
@@ -2954,6 +2965,8 @@ paths:
                       - id: 149
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140200.987654321.wav"
                         audio_url: "/bulletins/149/audio"
                         duration_seconds: 178.2
@@ -3673,7 +3686,9 @@ components:
       schema:
         type: integer
         minimum: 1
-      description: Voice that made the recording.
+      description: |
+        Voice of the recording. An invalid value is rejected as for `id`,
+        with `errors[].field` `voice_id`.
     rangeHeader:
       name: Range
       in: header
@@ -4792,7 +4807,7 @@ components:
         voice_id:
           type: [integer, 'null']
           format: int64
-          description: Default voice for new audio, null if no voice is assigned
+          description: Default voice for text to speech, null if no voice is assigned
           x-foreign-key: voices.id
         voice_name:
           type: string
@@ -4880,7 +4895,7 @@ components:
         - end_date
       description: |
         Story creation schema for JSON API.
-        Audio file must be uploaded separately via POST /stories/{id}/audio.
+        Audio file must be uploaded separately via POST /stories/{id}/audio/{voice_id}.
       properties:
         title:
           type: string
@@ -4896,7 +4911,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Default voice for new audio
+          description: Default voice for text to speech
         status:
           type: string
           enum: [draft, active, expired]
@@ -4961,7 +4976,7 @@ components:
         All fields are optional - only provided fields will be updated. Null is treated as omit.
         At least one non-null field must be provided; an object containing only
         null values is rejected.
-        Audio file must be uploaded separately via POST /stories/{id}/audio.
+        Audio file must be uploaded separately via POST /stories/{id}/audio/{voice_id}.
       not:
         # Keep this list aligned with the updatable properties below.
         description: Rejects objects whose provided updatable fields are all null.
@@ -4999,7 +5014,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Default voice for new audio. Omit or send null to keep the current voice. Recordings stay as they are.
+          description: Default voice for text to speech. Omit or send null to keep the current voice. Recordings stay as they are.
         status:
           type: [string, 'null']
           enum: [draft, active, expired, null]
@@ -5259,6 +5274,7 @@ components:
       required:
         - id
         - station_id
+        - voice_id
         - filename
         - duration_seconds
         - file_size
@@ -5277,6 +5293,16 @@ components:
         station_name:
           type: string
           description: Name of the station (omitted when not populated)
+        voice_id:
+          type: [integer, 'null']
+          format: int64
+          description: |
+            Voice that read the bulletin. Null for a bulletin from before 2.0
+            and after the voice was deleted.
+          x-foreign-key: voices.id
+        voice_name:
+          type: string
+          description: Name of the voice that read the bulletin (omitted or empty when `voice_id` is null)
         audio_url:
           type: string
           description: URL to download the audio file (omitted when the audio file has been purged)
@@ -5395,8 +5421,7 @@ components:
         - `bulletin.missing_asset` - 409 a required asset of the format is missing, an asset has the wrong kind, or the bed's lead-in needs a mix point its asset lacks
         - `bulletin.invalid_timing` - 409 the format does not fit its audio
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
-          `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS.
-          `story.no_voice` also applies to an audio upload.
+          `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS
         - `tts.upstream_failed` - 502 ElevenLabs could not be reached, failed, rejected the request or returned silent or undecodable audio
           (503 when ElevenLabs rejects the API credentials)
         - `audio.processing_failed` - 500 FFmpeg processing error
@@ -5501,7 +5526,7 @@ components:
             - `invalid_json` - the body is malformed JSON or has trailing content (400)
             - `unknown_field` - an unknown body member (400), or an unknown
               list query key or filter, sort or fields name (422)
-            - `not_found` - a body reference, such as `voice_id` or
+            - `not_found` - a reference, such as `voice_id` or
               `station_id`, names a resource that does not exist
             - `date_order` - `end_date` is before `start_date`; `field` is
               `start_date` when only `start_date` changed, otherwise `end_date`
@@ -5855,7 +5880,7 @@ components:
                 title: "Bad Request"
                 status: 400
                 detail: "Request body is not valid multipart form data"
-                instance: "/api/v1/stories/1/audio"
+                instance: "/api/v1/stories/1/audio/2"
                 errors:
                   - field: "request"
                     code: "invalid_format"
@@ -6245,7 +6270,7 @@ components:
                 title: "Validation Error"
                 status: 422
                 detail: "The request contains invalid data"
-                instance: "/api/v1/stories/1/audio"
+                instance: "/api/v1/stories/1/audio/2"
                 errors:
                   - field: "audio"
                     code: "silent_audio"
@@ -6257,7 +6282,7 @@ components:
                 title: "Validation Error"
                 status: 422
                 detail: "The request contains invalid data"
-                instance: "/api/v1/stories/1/audio"
+                instance: "/api/v1/stories/1/audio/2"
                 errors:
                   - field: "audio"
                     code: "undecodable_audio"

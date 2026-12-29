@@ -95,6 +95,10 @@ var migrations = []migration{
     SELECT id, voice_id, audio_file, COALESCE(duration_seconds, 0) FROM stories
     WHERE voice_id IS NOT NULL AND audio_file != ''`,
 		`ALTER TABLE stories DROP COLUMN audio_file, DROP COLUMN duration_seconds`,
+		// The voice that read a bulletin, null for a bulletin from before 2.0:
+		// the recordings of its stories do not tell which voice was chosen.
+		`ALTER TABLE bulletins ADD COLUMN voice_id INT NULL,
+    ADD CONSTRAINT fk_bulletins_voice FOREIGN KEY (voice_id) REFERENCES voices(id) ON DELETE SET NULL`,
 	}},
 	dropOldStationVoiceColumns,
 }

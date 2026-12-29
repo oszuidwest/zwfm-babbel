@@ -243,7 +243,8 @@ Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with fo
 
 - Voice names are unique in the database. Migration 4 adds the key and fails when two voices share a name. Stop Babbel 1.x, rename voices until `SELECT name, COUNT(*) FROM voices GROUP BY name HAVING COUNT(*) > 1` returns nothing, then start 2.0.
 - Each voice has its own recording of a story. The upgrade turns the audio of every story into a recording by the story's voice. Audio of a story without a voice is not in any bulletin and is not moved: assign a voice first to keep it.
-- In story responses, `recordings` replaces `audio_file`, `audio_url` and `duration_seconds`. The list filters and sort keys `audio_url` and `duration_seconds` are gone; filter with `has_audio` or `recorded_by`. Each recording has its own `audio_url`, `/stories/{id}/audio/{voice_id}` under `/api/v1`; `GET /api/v1/stories/{id}/audio` is gone. The `voice_id` of a story is now only the default voice for new audio: a change keeps the recordings, and an upload or TTS request for another voice adds a recording and does not change `voice_id`.
+- In story responses, `recordings` replaces `audio_file`, `audio_url` and `duration_seconds`. The list filters and sort keys `audio_url` and `duration_seconds` are gone; filter with `has_audio` or `recorded_by`. Each recording has its own `audio_url`, `/stories/{id}/audio/{voice_id}` under `/api/v1`. Upload a recording there too: `/api/v1/stories/{id}/audio` is gone for `GET` and `POST`. The `voice_id` of a story is now only the default voice for text to speech: a change keeps the recordings, and an upload or TTS request for another voice adds a recording and does not change `voice_id`.
+- A bulletin has the `voice_id` and `voice_name` of the voice that read it. For a bulletin from before the upgrade, and after the voice was deleted, `voice_id` is null.
 - Formats are required. The upgrade creates none, so a station makes no bulletins until staff set its format. Until then, generation fails with `bulletin.no_format` and automation returns 409 when it has to generate. At startup the worker resumes queued and interrupted bulletin jobs, so resubmit any that fail with `bulletin.no_format` once the station has a format.
 - The number of `story` blocks replaces `max_stories_per_block`, which is gone from the station API. A format with five story blocks needs five playable stories that one voice recorded; Babbel 1.x mixed voices.
 - `pause_seconds` is gone from the station API too, and the upgrade drops it: note each station's pause first if you want to keep its spacing. A format places every pause, with a `gap` block or a positive `offset`; spoken blocks without one play back to back.
@@ -451,7 +452,7 @@ PUT    /api/v1/stations/{id}         # Update station
 # Story Management
 GET    /api/v1/stories               # List stories (with filters)
 POST   /api/v1/stories               # Create story
-POST   /api/v1/stories/{id}/audio    # Upload or replace a voice's recording (?voice_id=)
+POST   /api/v1/stories/{id}/audio/{voice_id}  # Upload or replace a voice's recording
 GET    /api/v1/stories/{id}/audio/{voice_id}  # Download a voice's recording
 DELETE /api/v1/stories/{id}/audio/{voice_id}  # Delete a voice's recording
 POST   /api/v1/stories/{id}/tts     # Generate audio via ElevenLabs TTS

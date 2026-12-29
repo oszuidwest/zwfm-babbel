@@ -33,7 +33,8 @@ describe('OpenAPI Contract', () => {
   );
 
   function createScenarios() {
-    const storyAudioUrl = () => `${global.api.apiUrl}/stories/${ctx.story.id}/audio/${ctx.voice.id}`;
+    const storyAudioPath = () => `/stories/${ctx.story.id}/audio/${ctx.voice.id}`;
+    const storyAudioUrl = () => `${global.api.apiUrl}${storyAudioPath()}`;
     return [
       rawScenario('GET', '/health', () => `${global.api.apiBase}/health`),
       rawScenario(
@@ -236,19 +237,19 @@ describe('OpenAPI Contract', () => {
           expect(response.status).toBe(304);
           return response;
         }, 'GET /api/v1/stories/{id}/audio/{voice_id} conditional request'),
-      uploadScenario('/api/v1/stories/{id}/audio', () => `/stories/${ctx.story.id}/audio`, 'audio', { audio: 'contract.wav' }),
-      scenario('POST', '/api/v1/stories/{id}/audio', async () => {
+      uploadScenario('/api/v1/stories/{id}/audio/{voice_id}', storyAudioPath, 'audio', { audio: 'contract.wav' }),
+      scenario('POST', '/api/v1/stories/{id}/audio/{voice_id}', async () => {
           const oversizedPath = createOversizedWavFixture();
           try {
-            const response = await global.api.uploadFile(`/stories/${ctx.story.id}/audio`, {}, oversizedPath, 'audio');
-            validator.validateResponse({ method: 'POST', operationPath: '/api/v1/stories/{id}/audio', response });
+            const response = await global.api.uploadFile(storyAudioPath(), {}, oversizedPath, 'audio');
+            validator.validateResponse({ method: 'POST', operationPath: '/api/v1/stories/{id}/audio/{voice_id}', response });
             expect(response.status).toBe(413);
             expect(response.data.type).toBe('https://babbel.api/problems/payload-too-large');
             return response;
           } finally {
             cleanupFile(oversizedPath);
           }
-        }, 'POST /api/v1/stories/{id}/audio oversized upload'),
+        }, 'POST /api/v1/stories/{id}/audio/{voice_id} oversized upload'),
       // The preceding upload leaves the contract story with audio. Enabled TTS
       // therefore reaches story.audio_exists; disabled TTS rejects earlier.
       scenario('POST', '/api/v1/stories/{id}/tts', async () => {
@@ -653,7 +654,7 @@ async function createContractContext() {
   const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
 
   const story = await global.helpers.createStory(global.resources, storyBody('Contract Story', voice.id));
-  await uploadFixture(`/stories/${story.id}/audio`, 'audio');
+  await uploadFixture(`/stories/${story.id}/audio/${voice.id}`, 'audio');
 
   const bulletinResponse = await global.helpers.generateBulletin(station.id);
   expect(bulletinResponse.status).toBe(200);
