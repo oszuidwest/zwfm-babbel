@@ -1766,7 +1766,7 @@ paths:
         '409':
           description: |
             The story or its voice is not ready for TTS. `code` is one of:
-            - `story.audio_exists` - the story already has audio in this voice; retry with `?force=true` to overwrite it
+            - `story.audio_exists` - the story already has audio in this voice; repeat the request with `force=true` to overwrite it
             - `story.no_text` - the story has no text
             - `story.no_voice` - the story has no voice assigned and no `voice_id` is given
             - `voice.no_elevenlabs_id` - the voice has no ElevenLabs voice ID configured
@@ -1784,7 +1784,7 @@ paths:
                 detail: "Story already has audio in this voice"
                 instance: "/api/v1/stories/1/tts"
                 code: "story.audio_exists"
-                hint: "Use ?force=true to overwrite the existing audio"
+                hint: "Repeat the request with force=true to overwrite this recording"
         '410':
           $ref: '#/components/responses/StoryDeleted'
         '422':

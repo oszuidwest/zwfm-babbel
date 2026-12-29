@@ -579,7 +579,7 @@ func (s *StoryService) alertTTSError(ctx context.Context, storyID int64, err err
 }
 
 var errStoryAudioExists = apperrors.Conflict("story.audio_exists", "Story already has audio in this voice",
-	"Use ?force=true to overwrite the existing audio")
+	"Repeat the request with force=true to overwrite this recording")
 
 func validateStoryTTSPrerequisites(story *models.Story, voice *models.Voice, force bool) error {
 	if story.Text == "" {
