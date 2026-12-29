@@ -3,6 +3,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -189,14 +190,18 @@ func TestBulletinService_MissingFileIsAShortage(t *testing.T) {
 	assertShortage(t, err, apperrors.CodeBulletinInsufficientStories, "1 playable stories for 2 story blocks")
 }
 
-// A breaking story that only another voice recorded raises the breaking alert
-// until that voice reads.
+// A stored bulletin without a breaking story that only another voice recorded
+// raises the breaking alert, until that voice reads.
 func TestBulletinService_AlertsBreakingStoryLeftOut(t *testing.T) {
 	f := newFormatFixture(t, 2)
 	f.setStoryBlocks(t, 2)
 	key := fmt.Sprintf("bulletin_breaking:%d", f.stationID)
 	_, breaking := f.addBreakingVoice(t)
 
+	notStored := func(context.Context, int64) error { return errors.New("not stored") }
+	if _, err := f.service.build(t.Context(), f.stationID, notStored); err == nil || len(f.alerts.events) != 0 {
+		t.Fatalf("build() = %v, alerts = %+v; want an error and no alert without a stored bulletin", err, f.alerts.events)
+	}
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatal(err)
 	}
