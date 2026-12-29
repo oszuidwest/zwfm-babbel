@@ -26,6 +26,7 @@ import (
 
 type formatFixture struct {
 	db                        *gorm.DB
+	stories                   []models.Story
 	cfg                       *config.Config
 	ffmpeg                    string
 	stationID, stationVoiceID int64
@@ -49,6 +50,7 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 			t.Errorf("delete stories: %v", err)
 		}
 	})
+	var created []models.Story
 	for i := range stories {
 		story := models.Story{Title: fmt.Sprintf("%s %d", t.Name(), i), Text: "Test", VoiceID: &stationVoice.VoiceID,
 			AudioFile: fmt.Sprintf("stored_%d.wav", i), Status: models.StoryStatusActive, Weekdays: 127,
@@ -56,6 +58,7 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 		if err := db.Create(&story).Error; err != nil {
 			t.Fatal(err)
 		}
+		created = append(created, story)
 		//nolint:gosec // Test fixture audio from the ffmpeg on PATH.
 		out, err := exec.CommandContext(t.Context(), ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1000:duration=1",
 			"-ar", "48000", "-ac", "1", "-y", filepath.Join(cfg.Audio.ProcessedPath, story.AudioFile)).CombinedOutput()
@@ -71,7 +74,7 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 
 	stations := repository.NewStationRepository(db)
 	alerts := &capturingAlerter{}
-	return &formatFixture{db: db, cfg: cfg, ffmpeg: ffmpegPath, stationID: stationVoice.StationID, stationVoiceID: stationVoice.ID, stations: stations,
+	return &formatFixture{db: db, stories: created, cfg: cfg, ffmpeg: ffmpegPath, stationID: stationVoice.StationID, stationVoiceID: stationVoice.ID, stations: stations,
 		alerts: alerts, service: NewBulletinService(BulletinServiceDeps{
 			TxManager: repository.NewTxManager(db), BulletinRepo: repository.NewBulletinRepository(db), StationRepo: stations,
 			StoryRepo: repository.NewStoryRepository(db), AssetRepo: repository.NewAssetRepository(db), AudioSvc: audio.NewService(cfg),
@@ -289,7 +292,8 @@ func TestBulletinService_ImpossibleTiming(t *testing.T) {
 	_, err := f.service.Create(t.Context(), id)
 	f.assertConfigConflict(t, err, apperrors.CodeBulletinInvalidTiming, fmt.Sprintf(
 		"The format of station %d does not fit its audio: the bed cannot backtime: the 1.000 s window cannot hold the 4.000 s head and the 2.000 s ending", id))
-	if want := []string{fmt.Sprintf("bulletin_shortage:%d", id)}; !slices.Equal(f.alerts.resolved, want) {
+	// A station that mixes voices also resolves its voice alerts.
+	if want := []string{fmt.Sprintf("bulletin_voice:%d", id), fmt.Sprintf("bulletin_breaking:%d", id), fmt.Sprintf("bulletin_shortage:%d", id)}; !slices.Equal(f.alerts.resolved, want) {
 		t.Errorf("resolved alerts = %v, want %v after filling the story block", f.alerts.resolved, want)
 	}
 }

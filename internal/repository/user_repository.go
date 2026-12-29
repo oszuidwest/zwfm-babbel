@@ -24,10 +24,12 @@ type UserUpdate struct {
 	PasswordChangedAt *time.Time
 	SuspendedAt       *time.Time
 	Metadata          *datatypes.JSONMap
+	VoiceID           *int64
 
 	ClearEmail       bool
 	ClearLockedUntil bool
 	ClearSuspendedAt bool
+	ClearVoiceID     bool
 }
 
 // CreateUserParams holds the parameters for creating a new user.
@@ -37,6 +39,7 @@ type CreateUserParams struct {
 	Email        *string
 	PasswordHash string
 	Role         string
+	VoiceID      *int64
 	Metadata     *datatypes.JSONMap
 }
 
@@ -60,6 +63,7 @@ func (r *UserRepository) Create(ctx context.Context, params CreateUserParams) (*
 		Email:        params.Email,
 		PasswordHash: params.PasswordHash,
 		Role:         models.UserRole(params.Role),
+		VoiceID:      params.VoiceID,
 		Metadata:     params.Metadata,
 	}
 

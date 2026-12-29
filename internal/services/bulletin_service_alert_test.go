@@ -60,7 +60,7 @@ func TestPrepareStoriesForPlaybackCapturesStationVoiceBeforeShuffle(t *testing.T
 func TestForgetStationResolvesEveryStationAlert(t *testing.T) {
 	alerts := &capturingAlerter{}
 	(&BulletinService{alerts: alerts}).ForgetStation(t.Context(), 7)
-	if want := []string{"bulletin:station:7", "bulletin_format:7", "bulletin_shortage:7"}; !slices.Equal(alerts.resolved, want) {
+	if want := []string{"bulletin:station:7", "bulletin_format:7", "bulletin_shortage:7", "bulletin_voice:7", "bulletin_breaking:7"}; !slices.Equal(alerts.resolved, want) {
 		t.Fatalf("resolved = %v, want %v", alerts.resolved, want)
 	}
 }

@@ -46,6 +46,16 @@ func NewAssetFilename() string {
 	return rand.Text() + ".wav"
 }
 
+// RecordingPrefix starts the name of every recording file, so the cleanup can
+// tell them from story audio in the processed audio directory.
+const RecordingPrefix = "recording_"
+
+// NewRecordingFilename returns a random filename for a voice's recording of
+// storyID. A name is never reused, so a replaced file can be removed later.
+func NewRecordingFilename(storyID, voiceID int64) string {
+	return fmt.Sprintf("%s%d_%d_%s.wav", RecordingPrefix, storyID, voiceID, rand.Text())
+}
+
 // BulletinPath returns the absolute filesystem path for a bulletin filename.
 func BulletinPath(config *config.Config, filename string) string {
 	return filepath.Join(config.Audio.OutputPath, filename)
