@@ -1412,17 +1412,17 @@ paths:
         - `filter[weekdays]=62` - Stories scheduled for Mon-Fri only
         - `filter[weekdays]=127` - Stories scheduled for all days
 
-        ## Voice Filtering
-        - `filter[voice_id]=5` - Stories with specific voice
-        - `filter[voice_id][null]=false` - Stories with any voice assigned
-        - `filter[voice_id][null]=true` - Stories without voice
+        ## Default Voice Filtering
+        - `filter[voice_id]=5` - Stories with voice 5 as the default voice
+        - `filter[voice_id][null]=false` - Stories with a default voice
+        - `filter[voice_id][null]=true` - Stories without a default voice
 
         ## Audio Filtering
         Filter stories by audio presence with an explicit boolean:
         - `filter[has_audio]=false` - Stories without audio
         - `filter[has_audio]=true` - Stories with audio
 
-        Filter by the voices that recorded a story, whatever voice is assigned to it:
+        Filter by the voices that recorded a story, whatever its default voice is:
         - `filter[recorded_by]=5` - Stories that voice 5 recorded
         - `filter[recorded_by][ne]=5` - Stories that voice 5 still has to record. Add the status and dates of
           the recording session, for example `filter[status][in]=draft,active&filter[end_date][gte]=2024-06-15`
@@ -1432,14 +1432,10 @@ paths:
         An exact match compares byte for byte. The `in` operator trims each value:
         - `filter[external_id]=177604&trashed=with`
 
-        Use cases:
-        - Quality control: Find stories missing audio before publication
-        - Bulk TTS: Identify stories that need text-to-speech generation
-
         ## Examples
         - Active stories on June 15, 2024: `?filter[start_date][lte]=2024-06-15&filter[end_date][gte]=2024-06-15`
         - Stories that play on Monday: `?filter[weekdays][band]=2`
-        - Weekend stories with voice: `?filter[weekdays][band]=65&filter[voice_id][null]=false`
+        - Weekend stories with a default voice: `?filter[weekdays][band]=65&filter[voice_id][null]=false`
         - Search with sorting: `?search=breaking&sort=-created_at`
       tags:
         - Stories

@@ -447,7 +447,7 @@ func (s *BulletinService) selectStories(
 ) ([]repository.BulletinStoryData, error) {
 	stationID := station.ID
 	recordings, err := s.storyRepo.GetRecordingsForBulletin(ctx, stationID, time.Now())
-	if err != nil {
+	if err != nil || len(recordings) == 0 { // Without recordings there is no reader to pick.
 		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 	}
 	incomplete, err := s.incompleteVoices(ctx, station)
@@ -503,20 +503,18 @@ func (s *BulletinService) incompleteVoices(ctx context.Context, station *models.
 }
 
 // pickReader returns up to limit stories in the voice that reads the
-// bulletin. recordings are in story priority, so each voice would read its
-// first ones. The voice that fills the most story blocks reads, then one that
-// is not incomplete, then the one with the most breaking stories, then the one
-// with the most stories the station did not play today. Voices that are still
-// equal draw lots, so readers with the same stories take turns at random.
+// bulletin. recordings has at least one and is in story priority, so each
+// voice would read its first ones. The voice that fills the most story blocks
+// reads, then one that is not incomplete, then the one with the most breaking
+// stories, then the one with the most stories the station did not play today.
+// Voices that are still equal draw lots, so readers with the same stories take
+// turns at random.
 func pickReader(recordings []repository.BulletinStoryData, incomplete map[int64]bool, limit int) []repository.BulletinStoryData {
 	byVoice := map[int64][]repository.BulletinStoryData{}
 	for _, recording := range recordings {
 		if stories := byVoice[recording.StationVoiceID]; len(stories) < limit {
 			byVoice[recording.StationVoiceID] = append(stories, recording)
 		}
-	}
-	if len(byVoice) == 0 {
-		return nil
 	}
 	rank := func(stories []repository.BulletinStoryData) []int {
 		complete, breaking, unplayed := 1, 0, 0

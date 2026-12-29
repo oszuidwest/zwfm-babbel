@@ -297,7 +297,7 @@ curl reads `[` and `]` in a URL as a range, so the examples with brackets use `-
 # List stories of every status, without deleted ones
 curl -b cookies.txt "http://localhost:8080/api/v1/stories"
 
-# Filter stories by voice
+# Filter stories by default voice; filter[recorded_by]=1 gives the stories that voice 1 recorded
 curl -g -b cookies.txt "http://localhost:8080/api/v1/stories?filter[voice_id]=1"
 
 # Get stories with Monday in weekdays (a bitmask, Monday is 2), of any status or date
