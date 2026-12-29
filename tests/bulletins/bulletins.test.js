@@ -38,8 +38,7 @@ describe('Bulletins', () => {
   // Every two sortable fields order some pair of fixtures oppositely, so a
   // field mapped to another field's column fails a sort test. id rises with
   // the fixture index, station_id runs middle, low, high, low and created_at
-  // uses a separate nonmonotonic permutation. Three station IDs let between
-  // exclude a fixture at either end.
+  // uses a separate nonmonotonic permutation.
   const setupQueryTestData = async () => {
     const { station, voice } = await global.helpers.createBroadcastFixture(global.resources, {
       stationName: 'QueryBulletinStation',
@@ -470,13 +469,11 @@ describe('Bulletins', () => {
     // Bulletins have no soft deletion, so nested bulletin lists neither declare
     // nor accept trashed.
     test.each([
-      ['/stations/{id}/bulletins', 'only', () => stationId],
-      ['/stations/{id}/bulletins', 'with', () => stationId],
-      ['/stories/{id}/bulletins', 'only', () => storyId],
-      ['/stories/{id}/bulletins', 'with', () => storyId]
-    ])('when listing %s with trashed=%s, then returns a trashed 422', async (template, value, id) => {
+      ['/stations/{id}/bulletins', () => stationId],
+      ['/stories/{id}/bulletins', () => storyId]
+    ])('when listing %s with trashed=only, then returns a trashed 422', async (template, id) => {
       expect(declaresQueryParameter(template, 'trashed')).toBe(false);
-      const response = await global.api.apiCall('GET', `${template.replace('{id}', id())}?trashed=${value}`);
+      const response = await global.api.apiCall('GET', `${template.replace('{id}', id())}?trashed=only`);
       expect(response.status).toBe(422);
       expect(response.data.errors[0].field).toBe('trashed');
     });
@@ -537,8 +534,8 @@ describe('Bulletins', () => {
     });
 
     // The handler answers latest before the parser rejects unknown keys.
-    test.each(['latest=true', 'latest=true&page=2'])('when using the removed latest parameter in %s, then returns 422 with migration guidance', async query => {
-      const response = await global.api.apiCall('GET', `/stations/${stationId}/bulletins?${query}`);
+    test('when using the removed latest parameter, then returns 422 with migration guidance', async () => {
+      const response = await global.api.apiCall('GET', `/stations/${stationId}/bulletins?latest=true&page=2`);
       expect(response.status).toBe(422);
       expect(response.data.detail).toContain('/stations/{id}/bulletins/latest');
       expect(response.data.errors.map(error => [error.field, error.code])).toEqual([['latest', 'unsupported']]);

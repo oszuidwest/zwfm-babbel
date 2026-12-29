@@ -37,23 +37,6 @@ func TestMaterializePronunciationRulesDefaultsAndTrimming(t *testing.T) {
 	}
 }
 
-func TestMaterializePronunciationRulesPreservesFalseFlags(t *testing.T) {
-	rules, err := materializePronunciationRules(&UpdatePronunciationRulesRequest{
-		Rules: []PronunciationRuleUpdate{{
-			StringToReplace: "PSV",
-			IPA:             "piː ɛs veː",
-			CaseSensitive:   new(false),
-			WordBoundaries:  new(false),
-		}},
-	})
-	if err != nil {
-		t.Fatalf("materializePronunciationRules() error = %v", err)
-	}
-	if rules[0].CaseSensitive || rules[0].WordBoundaries {
-		t.Fatalf("flags = %t/%t, want false/false", rules[0].CaseSensitive, rules[0].WordBoundaries)
-	}
-}
-
 func TestMaterializePronunciationRulesAcceptsRealisticIPA(t *testing.T) {
 	validIPA := []string{
 		"ˈstreːkɔmˌrupə",

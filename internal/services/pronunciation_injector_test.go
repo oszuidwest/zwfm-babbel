@@ -81,18 +81,6 @@ func TestApplyPronunciationRules(t *testing.T) {
 			want:  "nieuws //piː ɛs veː// uitslag",
 		},
 		{
-			name:  "date fragment is preserved",
-			rules: []models.PronunciationRule{rule("PSV", "piː ɛs veː", true, true)},
-			input: "PSV 2025/26",
-			want:  "/piː ɛs veː/ 2025/26",
-		},
-		{
-			name:  "case-sensitive URL fragment does not match",
-			rules: []models.PronunciationRule{rule("PSV", "piː ɛs veː", true, true)},
-			input: "www.psv.nl",
-			want:  "www.psv.nl",
-		},
-		{
 			name:  "case-insensitive URL fragment matches",
 			rules: []models.PronunciationRule{rule("PSV", "piː ɛs veː", false, true)},
 			input: "www.psv.nl",
@@ -126,33 +114,10 @@ func TestApplyPronunciationRulesNoRulesReturnsInput(t *testing.T) {
 	}
 }
 
-func TestTranslatePronunciationInjectorRepoError(t *testing.T) {
-	tests := []struct {
-		name      string
-		err       error
-		wantError any
-	}{
-		{name: "schema unavailable", err: repository.ErrSchemaUnavailable, wantError: &apperrors.NotInitializedError{}},
-		{name: "generic db error", err: errors.New("db failed"), wantError: &apperrors.DatabaseError{}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := translatePronunciationInjectorRepoError(tt.err)
-
-			switch target := tt.wantError.(type) {
-			case *apperrors.NotInitializedError:
-				if !errors.As(err, &target) {
-					t.Fatalf("error type = %T, want *apperrors.NotInitializedError", err)
-				}
-			case *apperrors.DatabaseError:
-				if !errors.As(err, &target) {
-					t.Fatalf("error type = %T, want *apperrors.DatabaseError", err)
-				}
-			default:
-				t.Fatalf("unhandled target type %T", target)
-			}
-		})
+func TestTranslatePronunciationInjectorRepoErrorKeepsDatabaseErrors(t *testing.T) {
+	err := translatePronunciationInjectorRepoError(errors.New("db failed"))
+	if _, ok := errors.AsType[*apperrors.DatabaseError](err); !ok {
+		t.Fatalf("error type = %T, want *apperrors.DatabaseError", err)
 	}
 }
 

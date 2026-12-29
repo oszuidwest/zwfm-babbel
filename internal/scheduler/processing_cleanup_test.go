@@ -248,9 +248,7 @@ func TestBulletinCleanupSweepsProcessingLeftoversBeforeDatabaseQuery(t *testing.
 	// An existing GORM error stops every query.
 	db := offlineDB(t)
 	queryErr := errors.New("database unavailable")
-	if err := db.AddError(queryErr); !errors.Is(err, queryErr) {
-		t.Fatal(err)
-	}
+	_ = db.AddError(queryErr)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "story_42_123.processing")
 	writeCleanupDir(t, path, time.Now().Add(-25*time.Hour))

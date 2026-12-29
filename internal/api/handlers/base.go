@@ -74,6 +74,21 @@ func NewHandlers(deps HandlersDeps) *Handlers {
 	}
 }
 
+// requireExists writes an error response and returns false if the lookup fails
+// or finds no resource with this ID.
+func requireExists(c *gin.Context, resource string, id int64, exists func(context.Context, int64) (bool, error)) bool {
+	found, err := exists(c.Request.Context(), id)
+	if err != nil {
+		handleServiceError(c, err, resource)
+		return false
+	}
+	if !found {
+		utils.ProblemNotFound(c, resource)
+		return false
+	}
+	return true
+}
+
 // handleServiceError maps domain errors to RFC 9457 Problem Details responses.
 func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 	// Timeouts take precedence over wrapped domain errors.

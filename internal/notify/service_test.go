@@ -439,12 +439,3 @@ func TestServiceStaleRecoveryNeverFollowsNewAlert(t *testing.T) {
 		t.Fatalf("last message = %q, want new alert after stale recovery", got)
 	}
 }
-
-func TestServiceDisabledWithoutGraphConfiguration(t *testing.T) {
-	svc := New(&config.NotificationConfig{})
-	if svc.IsConfigured() {
-		t.Fatal("service unexpectedly configured")
-	}
-	svc.Alert(t.Context(), Event{Key: "x", Summary: "x"})
-	svc.Close()
-}

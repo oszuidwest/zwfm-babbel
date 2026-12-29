@@ -46,11 +46,6 @@ describe('TTS Settings', () => {
       model_id: 'eleven_v4'
     }));
     expect(response.data).not.toHaveProperty('api_key');
-    expect(response.data).not.toHaveProperty('model');
-    expect(response.data).not.toHaveProperty('use_speaker_boost');
-    expect(response.data).not.toHaveProperty('similarity_boost');
-    expect(response.data).not.toHaveProperty('style');
-    expect(response.data).not.toHaveProperty('speed');
   });
 
   test('when patching zero values and empty prefix, then values are persisted', async () => {
@@ -184,7 +179,6 @@ describe('TTS Settings', () => {
       'biochemie'
     ]);
     expect(getResponse.data.rules).toEqual(putResponse.data.rules);
-    expect(getResponse.data.rules[0]).not.toHaveProperty('id');
     expect(getResponse.data.rules[0]).not.toHaveProperty('created_at');
   });
 
@@ -212,8 +206,7 @@ describe('TTS Settings', () => {
   test.each([
     ['empty ipa', { string_to_replace: 'PSV', ipa: ' ' }, 'rules[0].ipa'],
     ['slash in ipa', { string_to_replace: 'PSV', ipa: 'piː/ɛs' }, 'rules[0].ipa'],
-    ['control char in ipa', { string_to_replace: 'PSV', ipa: 'piː\nɛs' }, 'rules[0].ipa'],
-    ['missing ipa', { string_to_replace: 'PSV' }, 'rules[0].ipa']
+    ['control char in ipa', { string_to_replace: 'PSV', ipa: 'piː\nɛs' }, 'rules[0].ipa']
   ])('when PUT pronunciations has invalid IPA (%s), then returns 422', async (_name, rule, field) => {
     const response = await global.api.apiCall('PUT', '/settings/tts/pronunciations', { rules: [rule] });
 

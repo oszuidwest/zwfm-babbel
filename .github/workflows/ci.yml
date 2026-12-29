@@ -1,48 +1,63 @@
 ---
-# Hybrid: `go` delegates to go-ci.yml; `integration` stays inline (Node + compose + MySQL).
+# Hybrid: `go` delegates to go-ci.yml; the integration tests stay inline (Node + compose + MySQL).
 name: CI
 permissions:
   contents: read
+
+env:
+  TZ: Europe/Amsterdam
 
 on:
   pull_request:
     branches: [main]
   merge_group:
+  # Saves the Go cache with -race packages on main, the only cache that pull
+  # requests and the merge queue share. Its key changes with go.mod.
+  push:
+    branches: [main]
+    paths: [go.mod]
   workflow_dispatch:
 
 jobs:
   go:
     uses: oszuidwest/.github-templates/.github/workflows/go-ci.yml@v3
 
-  integration:
-    name: Integration
+  # The suites in bulletins/ take about as long as all others together. Each job
+  # has its own MySQL and API.
+  api-tests:
+    name: API tests (${{ matrix.suites }})
     runs-on: ubuntu-latest
-    env:
-      TZ: Europe/Amsterdam
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suites: bulletins
+            pattern: bulletins/
+          - suites: all others
+            pattern: ^(?!.*bulletins/)
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-
-      - name: Setup docker-compose compatibility
-        # Symlink for docker-compose v1 callers.
+      - name: Start building the image and pulling MySQL
+        # Best effort: the Jest setup also builds the image and pulls MySQL.
         run: |
-          sudo ln -sf /usr/libexec/docker/cli-plugins/docker-compose /usr/local/bin/docker-compose
-          docker --version
-          docker-compose --version
+          docker compose build > /dev/null 2>&1 &
+          docker compose pull mysql > /dev/null 2>&1 &
+
+      - name: Install FFmpeg
+        # packages.microsoft.com, also a source on the runner image, sometimes
+        # answers 403 and fails the update. FFmpeg comes from Ubuntu; without
+        # a usable package list the install still fails.
+        run: |
+          sudo apt-get update || true
+          sudo apt-get install -y ffmpeg
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '26.x'
           cache: 'npm'
-
-      - name: Setup Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
 
       - name: Install Node.js dependencies
         run: npm ci
@@ -53,21 +68,39 @@ jobs:
       - name: Run unit tests (offline, no Docker)
         run: npm run test:unit
 
-      - name: Run complete tests
+      - name: Run API tests
         run: |
-          mkdir -p audio/{processed,output,temp,voices,stories}
-          npm test || {
+          mkdir -p audio
+          npm test -- --testPathPatterns='${{ matrix.pattern }}' || {
             echo "Test failed, showing debug info:"
             echo "Audio directory contents:"
             find audio -type f -ls || true
             echo "Docker logs:"
-            docker-compose logs babbel || true
-            docker-compose logs mysql || true
+            docker compose logs babbel mysql || true
             exit 1
           }
 
-      - name: Stop API before repository integration tests
-        run: docker compose stop babbel
+  go-integration:
+    name: Go integration tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Run Go integration tests
         run: make test-integration
+
+  # The ruleset on main requires a check with this name. always() keeps it from
+  # being skipped after a failure: GitHub counts a skipped check as passed.
+  integration:
+    name: Integration
+    if: always()
+    needs: [api-tests, go-integration]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless all integration jobs succeeded
+        if: >-
+          contains(needs.*.result, 'failure') ||
+          contains(needs.*.result, 'cancelled') ||
+          contains(needs.*.result, 'skipped')
+        run: exit 1

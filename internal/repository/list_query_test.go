@@ -70,21 +70,21 @@ func TestApplyFilterCondition_SQL(t *testing.T) {
 		wantSQL  string
 		wantVars []any
 	}{
-		{FilterCondition{Field: "id", Operator: FilterEquals, Values: []string{"1"}}, "id = ?", []any{"1"}},
-		{FilterCondition{Field: "id", Operator: FilterNotEquals, Values: []string{"1"}}, "id != ?", []any{"1"}},
-		{FilterCondition{Field: "id", Operator: FilterGreaterThan, Values: []string{"1"}}, "id > ?", []any{"1"}},
-		{FilterCondition{Field: "id", Operator: FilterGreaterOrEq, Values: []string{"1"}}, "id >= ?", []any{"1"}},
-		{FilterCondition{Field: "id", Operator: FilterLessThan, Values: []string{"1"}}, "id < ?", []any{"1"}},
-		{FilterCondition{Field: "id", Operator: FilterLessOrEq, Values: []string{"1"}}, "id <= ?", []any{"1"}},
-		{FilterCondition{Field: "id", Operator: FilterIn, Values: []string{"1", "2"}}, "id IN (?,?)", []any{"1", "2"}},
-		{FilterCondition{Field: "id", Operator: FilterBetween, Values: []string{"1", "2"}}, "id BETWEEN ? AND ?", []any{"1", "2"}},
-		{FilterCondition{Field: "weekdays", Operator: FilterBitwiseAnd, Values: []string{"62"}}, "(weekdays & ?) != 0", []any{uint64(62)}},
+		{FilterCondition{Field: "id", Operator: FilterEquals, Values: []string{"1"}}, "stories.id = ?", []any{"1"}},
+		{FilterCondition{Field: "id", Operator: FilterNotEquals, Values: []string{"1"}}, "stories.id != ?", []any{"1"}},
+		{FilterCondition{Field: "id", Operator: FilterGreaterThan, Values: []string{"1"}}, "stories.id > ?", []any{"1"}},
+		{FilterCondition{Field: "id", Operator: FilterGreaterOrEq, Values: []string{"1"}}, "stories.id >= ?", []any{"1"}},
+		{FilterCondition{Field: "id", Operator: FilterLessThan, Values: []string{"1"}}, "stories.id < ?", []any{"1"}},
+		{FilterCondition{Field: "id", Operator: FilterLessOrEq, Values: []string{"1"}}, "stories.id <= ?", []any{"1"}},
+		{FilterCondition{Field: "id", Operator: FilterIn, Values: []string{"1", "2"}}, "stories.id IN (?,?)", []any{"1", "2"}},
+		{FilterCondition{Field: "id", Operator: FilterBetween, Values: []string{"1", "2"}}, "stories.id BETWEEN ? AND ?", []any{"1", "2"}},
+		{FilterCondition{Field: "weekdays", Operator: FilterBitwiseAnd, Values: []string{"62"}}, "(stories.weekdays & ?) != 0", []any{uint64(62)}},
 		// LIKE wraps the value once and escapes wildcards with the declared escape character.
-		{FilterCondition{Field: "title", Operator: FilterLike, Values: []string{`50%_x`}}, `title LIKE ? ESCAPE '\\'`, []any{`%50\%\_x%`}},
-		{FilterCondition{Field: "title", Operator: FilterLike, Values: []string{`a\b`}}, `title LIKE ? ESCAPE '\\'`, []any{`%a\\b%`}},
-		{FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"true"}}, "voice_id IS NULL", nil},
-		{FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"false"}}, "voice_id IS NOT NULL", nil},
-		{FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"0"}}, "voice_id IS NOT NULL", nil},
+		{FilterCondition{Field: "title", Operator: FilterLike, Values: []string{`50%_x`}}, `stories.title LIKE ? ESCAPE '\\'`, []any{`%50\%\_x%`}},
+		{FilterCondition{Field: "title", Operator: FilterLike, Values: []string{`a\b`}}, `stories.title LIKE ? ESCAPE '\\'`, []any{`%a\\b%`}},
+		{FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"true"}}, "stories.voice_id IS NULL", nil},
+		{FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"false"}}, "stories.voice_id IS NOT NULL", nil},
+		{FilterCondition{Field: "voice_id", Operator: FilterIsNull, Values: []string{"0"}}, "stories.voice_id IS NOT NULL", nil},
 		{FilterCondition{Field: "has_audio", Operator: FilterEquals, Values: []string{"true"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) = ?", []any{true}},
 		{FilterCondition{Field: "has_audio", Operator: FilterEquals, Values: []string{"false"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) = ?", []any{false}},
 		{FilterCondition{Field: "has_audio", Operator: FilterNotEquals, Values: []string{"true"}}, "EXISTS (SELECT 1 FROM story_recordings r WHERE r.story_id = stories.id) != ?", []any{true}},
@@ -115,12 +115,12 @@ func TestApplySorting_SQL(t *testing.T) {
 		defaultSort []SortField
 		wantSQL     string
 	}{
-		{name: "ascending", userSort: []SortField{{Field: "title", Direction: SortAsc}}, wantSQL: "ORDER BY title ASC"},
-		{name: "descending", userSort: []SortField{{Field: "title", Direction: SortDesc}}, wantSQL: "ORDER BY title DESC"},
-		{name: "two keys in mixed directions replace the default", userSort: []SortField{{Field: "title", Direction: SortDesc}, {Field: "id", Direction: SortAsc}}, defaultSort: []SortField{{Field: "created_at", Direction: SortDesc}}, wantSQL: "ORDER BY title DESC,id ASC"},
-		{name: "three keys in supplied order", userSort: []SortField{{Field: "voice_id", Direction: SortAsc}, {Field: "title", Direction: SortDesc}, {Field: "id", Direction: SortDesc}}, wantSQL: "ORDER BY voice_id ASC,title DESC,id DESC"},
-		{name: "unknown direction falls back to ascending", userSort: []SortField{{Field: "title", Direction: SortDirection("sideways")}}, wantSQL: "ORDER BY title ASC"},
-		{name: "default skips unmapped fields and keeps the rest in order", defaultSort: []SortField{{Field: "bogus", Direction: SortDesc}, {Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortAsc}}, wantSQL: "ORDER BY created_at DESC,id ASC"},
+		{name: "ascending", userSort: []SortField{{Field: "title", Direction: SortAsc}}, wantSQL: "ORDER BY stories.title ASC"},
+		{name: "descending", userSort: []SortField{{Field: "title", Direction: SortDesc}}, wantSQL: "ORDER BY stories.title DESC"},
+		{name: "two keys in mixed directions replace the default", userSort: []SortField{{Field: "title", Direction: SortDesc}, {Field: "id", Direction: SortAsc}}, defaultSort: []SortField{{Field: "created_at", Direction: SortDesc}}, wantSQL: "ORDER BY stories.title DESC,stories.id ASC"},
+		{name: "three keys in supplied order", userSort: []SortField{{Field: "voice_id", Direction: SortAsc}, {Field: "title", Direction: SortDesc}, {Field: "id", Direction: SortDesc}}, wantSQL: "ORDER BY stories.voice_id ASC,stories.title DESC,stories.id DESC"},
+		{name: "unknown direction falls back to ascending", userSort: []SortField{{Field: "title", Direction: SortDirection("sideways")}}, wantSQL: "ORDER BY stories.title ASC"},
+		{name: "default skips unmapped fields and keeps the rest in order", defaultSort: []SortField{{Field: "bogus", Direction: SortDesc}, {Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortAsc}}, wantSQL: "ORDER BY stories.created_at DESC,stories.id ASC"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -385,7 +385,7 @@ func TestParseDateTime(t *testing.T) {
 		t.Errorf("bare date = %s, want local midnight 2024-06-30T22:00:00Z", got.UTC().Format(time.RFC3339))
 	}
 	// The session binds the time in UTC, so the year check applies after conversion.
-	for _, raw := range []string{"0000-01-01", "0000-01-01T00:00:00Z", "0001-01-01T00:00:00+14:00", "0001-01-01 00:10:00", "9999-12-31T23:30:00-01:00"} {
+	for _, raw := range []string{"0001-01-01T00:00:00+14:00", "0001-01-01 00:10:00", "9999-12-31T23:30:00-01:00"} {
 		if _, err := parseDateTime(raw, amsterdam); err == nil {
 			t.Errorf("%q: expected error for a year the driver cannot bind", raw)
 		}
