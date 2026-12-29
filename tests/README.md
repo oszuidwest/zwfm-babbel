@@ -193,8 +193,7 @@ When adding new tests:
 3. Use `global.api`, `global.helpers`, and `global.resources` for shared functionality
 4. Track created resources with `global.resources.track()` for automatic cleanup
 5. For new resources, create a schema in `tests/lib/schemas/` and use generators
-6. Add the test file to `jest.testSequencer.js` in the correct position
-7. Add an npm script in `package.json`
+6. Add an npm script in `package.json`
 
 ## License
 

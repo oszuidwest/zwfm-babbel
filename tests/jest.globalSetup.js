@@ -19,7 +19,7 @@ function describeRequestError(error) {
   return error.message || String(error);
 }
 
-async function waitForApi(maxRetries = 30, retryDelay = 2000) {
+async function waitForApi(maxRetries = 120, retryDelay = 500) {
   let lastError = null;
   for (let i = 0; i < maxRetries; i++) {
     try {
