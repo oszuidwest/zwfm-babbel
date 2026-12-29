@@ -557,15 +557,13 @@ func (s *BulletinService) GetByID(ctx context.Context, id int64) (*models.Bullet
 	return bulletin, nil
 }
 
-// GetBulletinStories retrieves stories included in a specific bulletin with pagination.
-func (s *BulletinService) GetBulletinStories(
-	ctx context.Context, bulletinID int64, limit, offset int,
-) ([]models.BulletinStory, int64, error) {
-	stories, total, err := s.bulletinRepo.GetBulletinStories(ctx, bulletinID, limit, offset)
+// GetBulletinStories retrieves all stories of a bulletin in playback order.
+func (s *BulletinService) GetBulletinStories(ctx context.Context, bulletinID int64) ([]models.BulletinStory, error) {
+	stories, err := s.bulletinRepo.GetBulletinStories(ctx, bulletinID)
 	if err != nil {
-		return nil, 0, apperrors.TranslateRepoError("Bulletin", apperrors.OpQuery, err)
+		return nil, apperrors.TranslateRepoError("Bulletin", apperrors.OpQuery, err)
 	}
-	return stories, total, nil
+	return stories, nil
 }
 
 // GetStationBulletins retrieves bulletins for a specific station with pagination.

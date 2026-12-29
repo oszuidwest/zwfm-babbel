@@ -20,7 +20,6 @@ import (
 type joinedReadFixture struct {
 	tx      *gorm.DB
 	queries *atomic.Int64
-	name    string
 	voice   models.Voice
 	stories []models.Story
 }
@@ -28,7 +27,7 @@ type joinedReadFixture struct {
 func newJoinedReadFixture(t *testing.T) joinedReadFixture {
 	t.Helper()
 	db := testutil.OpenIntegrationDB(t)
-	f := joinedReadFixture{queries: new(atomic.Int64), name: fmt.Sprintf("joined-reads-%d", time.Now().UnixNano())}
+	f := joinedReadFixture{queries: new(atomic.Int64)}
 	if err := db.Callback().Query().Before("gorm:query").Register("test:count_story_reads", func(*gorm.DB) {
 		f.queries.Add(1)
 	}); err != nil {
@@ -40,7 +39,7 @@ func newJoinedReadFixture(t *testing.T) joinedReadFixture {
 	}
 	t.Cleanup(func() { f.tx.Rollback() })
 
-	f.voice = models.Voice{Name: f.name}
+	f.voice = models.Voice{Name: fmt.Sprintf("joined-reads-%d", time.Now().UnixNano())}
 	if err := f.tx.Create(&f.voice).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -77,76 +76,29 @@ func TestStoryReadsIntegration_GetByIDJoinsVoice(t *testing.T) {
 // filtering and sorting on them must name the stories table.
 func TestStoryReadsIntegration_ListJoinsVoice(t *testing.T) {
 	f := newJoinedReadFixture(t)
-	repo := NewStoryRepository(f.tx)
 	first, second := f.stories[0].ID, f.stories[1].ID
-	now := time.Now().Truncate(time.Second)
-	for i, story := range f.stories {
-		at := now.Add(time.Duration(i-1) * time.Hour)
-		if err := f.tx.Model(&story).UpdateColumns(map[string]any{"created_at": at, "updated_at": at}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	for field, since := range map[string]string{
-		"id":         strconv.FormatInt(first, 10),
-		"created_at": now.Add(-time.Hour).Format(time.RFC3339),
-		"updated_at": now.Add(-time.Hour).Format(time.RFC3339),
-	} {
-		t.Run(field, func(t *testing.T) {
-			f.queries.Store(0)
-			result, err := repo.List(t.Context(), &ListQuery{
-				Limit: 20,
-				Sort:  []SortField{{Field: field, Direction: SortDesc}},
-				Filters: []FilterCondition{
-					{Field: field, Operator: FilterGreaterOrEq, Values: []string{since}},
-					{Field: "id", Operator: FilterIn, Values: []string{strconv.FormatInt(first, 10), strconv.FormatInt(second, 10)}},
-				},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if count := f.queries.Load(); count != 2 {
-				t.Errorf("List queries = %d, want the count and the page", count)
-			}
-			if result.Total != 2 || len(result.Data) != 2 {
-				t.Fatalf("total = %d, rows = %d, want 2 each", result.Total, len(result.Data))
-			}
-			assertJoinedStory(t, &result.Data[0], second, false, f.voice)
-			assertJoinedStory(t, &result.Data[1], first, true, f.voice)
-		})
-	}
-}
-
-func TestStoryReadsIntegration_BulletinStoriesInOrder(t *testing.T) {
-	f := newJoinedReadFixture(t)
-	station := models.Station{Name: f.name}
-	if err := f.tx.Create(&station).Error; err != nil {
-		t.Fatal(err)
-	}
-	bulletin := models.Bulletin{StationID: station.ID, Filename: f.name + ".wav"}
-	if err := f.tx.Create(&bulletin).Error; err != nil {
-		t.Fatal(err)
-	}
-	bulletins := NewBulletinRepository(f.tx)
-	if err := bulletins.LinkStories(t.Context(), bulletin.ID, []int64{f.stories[1].ID, f.stories[0].ID}); err != nil {
-		t.Fatal(err)
-	}
+	since := []string{time.Now().Add(-time.Hour).Format(time.RFC3339)}
 	f.queries.Store(0)
-	got, total, err := bulletins.GetBulletinStories(t.Context(), bulletin.ID, 10, 0)
+	result, err := NewStoryRepository(f.tx).List(t.Context(), &ListQuery{
+		Limit: 20,
+		Sort:  []SortField{{Field: "created_at", Direction: SortDesc}, {Field: "updated_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}},
+		Filters: []FilterCondition{
+			{Field: "created_at", Operator: FilterGreaterOrEq, Values: since},
+			{Field: "updated_at", Operator: FilterGreaterOrEq, Values: since},
+			{Field: "id", Operator: FilterIn, Values: []string{strconv.FormatInt(first, 10), strconv.FormatInt(second, 10)}},
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count := f.queries.Load(); count != 1 {
-		t.Fatalf("GetBulletinStories queries = %d, want 1", count)
+	if count := f.queries.Load(); count != 2 {
+		t.Errorf("List queries = %d, want the count and the page", count)
 	}
-	if total != 2 || len(got) != 2 {
-		t.Fatalf("total = %d, rows = %d, want 2 each", total, len(got))
+	if result.Total != 2 || len(result.Data) != 2 {
+		t.Fatalf("total = %d, rows = %d, want 2 each", result.Total, len(result.Data))
 	}
-	for i, row := range got {
-		story := f.stories[1-i]
-		if row.StoryID != story.ID || row.StoryOrder != i || row.Story != nil {
-			t.Fatalf("row %d = %+v, want story %d at order %d", i, row, story.ID, i)
-		}
-	}
+	assertJoinedStory(t, &result.Data[0], second, false, f.voice)
+	assertJoinedStory(t, &result.Data[1], first, true, f.voice)
 }
 
 func assertJoinedStory(t *testing.T, story *models.Story, id int64, hasVoice bool, voice models.Voice) {

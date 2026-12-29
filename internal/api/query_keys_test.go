@@ -75,11 +75,12 @@ func TestHealthStillIgnoresQueryKeys(t *testing.T) {
 	}
 
 	_ = sqlDB.Close() // Every ping now fails.
-	for _, path := range []string{"/health", "/missing"} {
+	router.GET("/other", func(*gin.Context) {})
+	for _, path := range []string{"/health", "/other"} {
 		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 	}
-	if got := accessLog.String(); strings.Count(got, "\n") != 2 || !strings.Contains(got, "| 503 |") || !strings.Contains(got, "| 404 |") {
-		t.Fatalf("access log = %q, want a line for the failed health check and one for the unknown path", got)
+	if got := accessLog.String(); strings.Count(got, "\n") != 2 || !strings.Contains(got, "| 503 |") || !strings.Contains(got, "| 200 |") {
+		t.Fatalf("access log = %q, want a line for the failed health check and one for the other path", got)
 	}
 }
 

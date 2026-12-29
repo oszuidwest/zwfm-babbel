@@ -320,7 +320,7 @@ var storyFieldMapping = FieldMapping{
 	"deleted_at":       {Column: "stories.deleted_at", Type: filterDateTime, Nullable: true},
 }
 
-var storySearchFields = []string{"title", "text"}
+var storySearchFields = []string{"stories.title", "stories.text"}
 
 // List retrieves stories with filtering, sorting, and pagination.
 // query.Trashed controls inclusion of soft-deleted stories.
