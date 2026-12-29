@@ -165,7 +165,7 @@ func TestGetBulletinStoriesIntegration_Pages(t *testing.T) {
 			var page repository.ListResult[models.BulletinStory]
 			decodeHandlerJSON(t, recorder, &page)
 			sameStory := func(row models.BulletinStory, id int64) bool {
-				return row.StoryID == id && playback[row.StoryOrder] == id
+				return row.StoryID == id && row.StoryOrder == slices.Index(playback, id)
 			}
 			if page.Data == nil || !slices.EqualFunc(page.Data, test.want, sameStory) || page.Total != test.total || page.Offset != test.offset {
 				t.Fatalf("body = %s, want stories %v of %d from %d", recorder.Body, test.want, test.total, test.offset)
