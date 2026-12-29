@@ -73,7 +73,7 @@ type StationStatus struct {
 func (r *StationRepository) Statuses(ctx context.Context, date time.Time) ([]StationStatus, error) {
 	perVoice := bulletinRecordings(r.db, date).
 		Select("sv.station_id, COUNT(*) AS n").
-		Group("sv.id")
+		Group("sv.station_id, sv.id")
 	eligible := r.db.Table("(?) p", perVoice).
 		Select("station_id, MAX(n) AS n").
 		Group("station_id")
