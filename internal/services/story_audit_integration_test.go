@@ -109,12 +109,12 @@ func TestGenerateTTS_AudioUploadedDuringGeneration(t *testing.T) {
 			service := newAudioIntegrationService(t, db)
 			repo := &interleavingRepository{storyRepository: service.storyRepo}
 			service.storyRepo = repo
-			voice, other := createAudioIntegrationVoice(t, db, "a"), createAudioIntegrationVoice(t, db, "b")
-			story := createAudioIntegrationStory(t, db, &voice.ID)
+			voice := createAudioIntegrationVoice(t, db, "a")
 			uploaded := voice
 			if tt.otherVoice {
-				uploaded = other
+				uploaded = createAudioIntegrationVoice(t, db, "b")
 			}
+			story := createAudioIntegrationStory(t, db, &voice.ID)
 			speech, err := os.ReadFile(audioFixture(t, service, "sine=frequency=440:duration=1")) // #nosec G304 - test temp file.
 			if err != nil {
 				t.Fatal(err)

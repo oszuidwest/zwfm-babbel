@@ -4796,7 +4796,7 @@ components:
         voice_id:
           type: [integer, 'null']
           format: int64
-          description: Voice of new audio that names none, null if no voice is assigned
+          description: Default voice for new audio, null if no voice is assigned
           x-foreign-key: voices.id
         voice_name:
           type: string
@@ -4900,7 +4900,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Voice of new audio that names none
+          description: Default voice for new audio
         status:
           type: string
           enum: [draft, active, expired]
@@ -5003,7 +5003,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Voice of new audio that names none. Omit or send null to keep the current voice. Recordings stay as they are.
+          description: Default voice for new audio. Omit or send null to keep the current voice. Recordings stay as they are.
         status:
           type: [string, 'null']
           enum: [draft, active, expired, null]

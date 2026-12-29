@@ -285,7 +285,7 @@ func (s *StoryService) RecordingVoice(ctx context.Context, id int64, voiceID *in
 	if err != nil {
 		return nil, nil, err
 	}
-	if voiceID != nil {
+	if voiceID != nil && (story.Voice == nil || story.Voice.ID != *voiceID) {
 		voice, err := s.voiceRepo.GetByID(ctx, *voiceID)
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, nil, apperrors.Invalid("voice_id", apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", *voiceID))

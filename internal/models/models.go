@@ -29,7 +29,7 @@ type Story struct {
 	ID    int64  `gorm:"primaryKey;autoIncrement" json:"id"`
 	Title string `gorm:"size:500;not null" json:"title"`
 	Text  string `gorm:"type:text" json:"text"`
-	// VoiceID is the voice of new audio that names none.
+	// VoiceID is the default voice for new audio.
 	VoiceID   *int64      `gorm:"index" json:"voice_id"`
 	Status    StoryStatus `gorm:"size:20;not null;default:'draft';index" json:"status"`
 	StartDate Date        `gorm:"not null;index" json:"start_date"`
