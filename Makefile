@@ -1,4 +1,4 @@
-.PHONY: help build run test test-integration lint quality clean docs docs-all validate-spec docker docker-run docker-stop docker-logs db-reset test-all
+.PHONY: help build run test test-integration lint quality clean docs docs-all validate-spec check-docker docker docker-run docker-stop docker-logs db-reset test-all
 
 help:
 	@echo "Babbel Commands:"
@@ -32,8 +32,7 @@ test:
 # results.
 GO_IMAGE := $(shell sed -n 's/^FROM .*\(golang:[^ ]*\).*/\1/p' Dockerfile)
 
-test-integration:
-	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+test-integration: check-docker
 	docker compose up -d --wait --wait-timeout 60 mysql
 	docker compose stop babbel
 	docker compose exec -T mysql mysql -u babbel -pbabbel -e 'DROP DATABASE babbel; CREATE DATABASE babbel'
@@ -95,24 +94,22 @@ validate-spec:
 	@npm run --silent lint:openapi
 
 # Docker
-docker:
+check-docker:
 	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+
+docker: check-docker
 	docker build -t babbel:latest .
 
-docker-run:
-	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+docker-run: check-docker
 	docker compose up -d
 
-docker-stop:
-	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+docker-stop: check-docker
 	docker compose down
 
-docker-logs:
-	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+docker-logs: check-docker
 	docker compose logs -f
 
-db-reset:
-	@command -v docker >/dev/null || { echo "Docker not installed"; exit 1; }
+db-reset: check-docker
 	@# Build first: a failed build leaves the database as it was.
 	docker compose build babbel
 	docker compose stop babbel
