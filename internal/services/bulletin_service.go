@@ -477,19 +477,26 @@ func (s *BulletinService) selectStories(
 	return stories, nil
 }
 
-// incompleteVoices returns the station-voices that cannot play the station's
-// format, for example because staff linked the voice after they set the format
-// and did not upload its jingle yet.
+// incompleteVoices returns the station-voices for which the plan of the
+// station's format fails, for example because staff linked the voice after
+// they set the format and did not upload its jingle yet.
 func (s *BulletinService) incompleteVoices(ctx context.Context, station *models.Station) (map[int64]bool, error) {
 	assets, voices, err := s.assetRepo.FormatAssets(ctx, station.ID)
 	if err != nil {
 		return nil, apperrors.TranslateRepoError("Asset", apperrors.OpQuery, err)
 	}
 	incomplete := map[int64]bool{}
+	stories := make([]string, station.Format.StoryBlocks())
 	for _, voice := range voices {
-		if issues := checkFormatAssets(station.Format, assets, []repository.StationVoiceSlots{voice}); len(issues) > 0 {
+		resolve := func(scope models.AssetScope, slot string) (*models.Asset, error) {
+			if scope == models.AssetScopeStationVoice {
+				return voice.Assets[slot], nil
+			}
+			return assets[slot], nil
+		}
+		if _, err := buildPlan(station.Format, stories, resolve, assetOwners{station.ID, voice.ID}); err != nil {
 			incomplete[voice.ID] = true
-			logger.Warn("Newsreader cannot read the station's format", "station_id", station.ID, "voice", voice.VoiceName, "issues", issues)
+			logger.Warn("Newsreader cannot read the station's format", "station_id", station.ID, "voice", voice.VoiceName, "error", err)
 		}
 	}
 	return incomplete, nil

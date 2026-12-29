@@ -274,20 +274,23 @@ func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 		fmt.Sprintf("Required sound asset \"opener\" of station %d is missing", id))
 }
 
-// A voice linked after staff set the format has no intro yet. It does not
-// read, although only it recorded the breaking story.
-func TestBulletinService_VoiceWithoutRequiredAssetDoesNotRead(t *testing.T) {
+// A voice linked after staff set the format has no jingle yet, or one without
+// the mix point that the bed needs. It does not read, although only it
+// recorded the breaking story.
+func TestBulletinService_VoiceThatCannotPlayTheFormatDoesNotRead(t *testing.T) {
 	f := newFormatFixture(t, 1)
-	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoiceID, models.Asset{Slot: "intro", Kind: models.AssetSpeech},
-		"sine=frequency=3000:duration=1")
-	if err := f.stations.SetFormat(t.Context(), f.stationID, &models.Format{Version: 1, Elements: []models.FormatElement{
-		{ID: "intro", Type: models.ElementVoice, Scope: models.AssetScopeStationVoice, Slot: "intro"},
-		{ID: "s1", Type: models.ElementStory},
-	}}); err != nil {
+	jingle := models.Asset{Slot: "jingle", Kind: models.AssetSound, MixPoint: new(0.5)}
+	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoiceID, jingle, "sine=frequency=200:duration=3")
+	if err := f.stations.SetFormat(t.Context(), f.stationID, &models.Format{Version: 1,
+		Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}},
+		Bed: &models.FormatBed{Scope: models.AssetScopeStationVoice, Slot: "jingle", First: "s1", Last: "s1",
+			LeadIn: models.LeadIn{Cue: "mix_point"}, End: models.BedEndCut},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	added := createNamedVoice(t, f.db, t.Name()+"/added")
-	if err := f.db.Create(&models.StationVoice{StationID: f.stationID, VoiceID: added.ID}).Error; err != nil {
+	link := models.StationVoice{StationID: f.stationID, VoiceID: added.ID}
+	if err := f.db.Create(&link).Error; err != nil {
 		t.Fatal(err)
 	}
 	breaking := models.Story{Title: t.Name(), VoiceID: &added.ID, Status: models.StoryStatusActive, Weekdays: 127, IsBreaking: true,
@@ -299,7 +302,12 @@ func TestBulletinService_VoiceWithoutRequiredAssetDoesNotRead(t *testing.T) {
 	t.Cleanup(func() { f.db.Unscoped().Delete(&breaking) })
 
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
-		t.Fatalf("Create() = %v, want a bulletin by the voice with an intro", err)
+		t.Fatalf("Create() = %v, want a bulletin by the voice with a jingle", err)
+	}
+	jingle.MixPoint = nil
+	f.saveAsset(t, models.AssetScopeStationVoice, link.ID, jingle, "sine=frequency=200:duration=3")
+	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
+		t.Fatalf("Create() = %v, want a bulletin by the voice with a mix point", err)
 	}
 }
 

@@ -4591,8 +4591,8 @@ components:
         A station's bulletin: its blocks in playback order and an optional
         bed. One voice linked to the station reads the whole bulletin, so it
         needs a recording of a different eligible story for every story
-        block. A voice without a required asset reads only when no other
-        voice can fill as many story blocks. Each block starts at the
+        block. Of the voices that can fill the most story blocks, one whose
+        assets fit the format goes first. Each block starts at the
         preceding block's end plus its `offset`, so a pause is a `gap` block
         or a positive offset. A missing optional asset skips its block, and its offset,
         before the times are set.

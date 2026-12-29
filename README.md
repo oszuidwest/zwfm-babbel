@@ -55,7 +55,7 @@ Babbel selects the stories for a bulletin in this sequence:
 One newsreader reads the full bulletin. Each voice can have its own recording of a story, and Babbel selects the stories for each voice of the station from the recordings of that voice. Then Babbel selects the voice:
 
 1. The voice with the most stories for the `story` blocks, so a voice that can fill all blocks comes first.
-2. A voice that has all required assets of the format, for example its jingle.
+2. A voice whose assets fit the format, for example its jingle.
 3. The voice with the most breaking stories in its selection.
 4. The voice with the most stories in its selection that did not air today.
 5. If voices are equal, Babbel makes a random selection.

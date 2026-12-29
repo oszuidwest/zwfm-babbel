@@ -103,7 +103,7 @@ func (a planAssets) resolve(id string, scope models.AssetScope, slot string, kin
 	case asset == nil && required:
 		return nil, apperrors.MissingAsset(fmt.Sprintf("Required %s asset %s is missing", kind, a.owners.name(scope, slot)))
 	case asset == nil:
-		logger.Info("Skipping missing optional bulletin asset", "element", id, "scope", scope, "slot", slot)
+		logger.Info("Skipping missing optional bulletin asset", "element", id, "scope", scope, "owner_id", a.owners.id(scope), "slot", slot)
 		return nil, nil
 	case asset.Kind != kind:
 		return nil, apperrors.MissingAsset(fmt.Sprintf("Asset %s is %s, but the format needs %s",

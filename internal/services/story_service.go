@@ -294,7 +294,7 @@ func (s *StoryService) RecordingVoice(ctx context.Context, id int64, voiceID *in
 	}
 	if story.Voice == nil {
 		return nil, nil, apperrors.Conflict("story.no_voice", "Story has no voice assigned for new audio",
-			"Assign a voice to the story first")
+			"Give a voice_id, or assign a voice to the story first")
 	}
 	return story, story.Voice, nil
 }
@@ -637,7 +637,7 @@ func translateTTSError(err error) error {
 			)
 		case http.StatusNotFound:
 			return apperrors.ConflictWithCause("voice.elevenlabs_not_found", "ElevenLabs does not know the configured voice ID",
-				"Check elevenlabs_voice_id on the story's voice", apiErr)
+				"Check elevenlabs_voice_id on the voice", apiErr)
 		case http.StatusTooManyRequests:
 			return apperrors.RateLimited("TTS", apiErr.RetryAfter, apiErr)
 		case http.StatusUnprocessableEntity:

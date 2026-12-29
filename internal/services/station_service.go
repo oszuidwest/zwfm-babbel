@@ -123,11 +123,11 @@ func (s *StationService) SetFormat(ctx context.Context, id int64, format *models
 // asset kind by slot: a required reference must exist, and any stored asset
 // must be of the kind the reference plays.
 func checkFormatAssets(
-	format *models.Format, station map[string]models.AssetKind, voices []repository.StationVoiceSlots,
+	format *models.Format, station map[string]*models.Asset, voices []repository.StationVoiceSlots,
 ) []apperrors.FieldError {
 	var issues []apperrors.FieldError
 	check := func(field string, scope models.AssetScope, slot string, kind models.AssetKind, required bool) {
-		owners := []repository.StationVoiceSlots{{VoiceName: "", Kinds: station}}
+		owners := []repository.StationVoiceSlots{{VoiceName: "", Assets: station}}
 		if scope == models.AssetScopeStationVoice {
 			owners = voices
 		}
@@ -136,14 +136,14 @@ func checkFormatAssets(
 			if scope == models.AssetScopeStationVoice {
 				name = fmt.Sprintf("station-voice %q", owner.VoiceName)
 			}
-			got, ok := owner.Kinds[slot]
+			got, ok := owner.Assets[slot]
 			switch {
 			case !ok && required:
 				issues = append(issues, apperrors.FieldError{Field: field, Code: apperrors.CodeNotFound,
 					Message: fmt.Sprintf("%s has no %q asset", name, slot)})
-			case ok && got != kind:
+			case ok && got.Kind != kind:
 				issues = append(issues, apperrors.FieldError{Field: field, Code: apperrors.CodeInvalidChoice,
-					Message: fmt.Sprintf("%s has %s audio in %q, this reference plays %s", name, got, slot, kind)})
+					Message: fmt.Sprintf("%s has %s audio in %q, this reference plays %s", name, got.Kind, slot, kind)})
 			}
 		}
 	}
