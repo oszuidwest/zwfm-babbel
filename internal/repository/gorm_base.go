@@ -18,7 +18,7 @@ func NewGormRepository[T any](db *gorm.DB) *GormRepository[T] {
 
 // GetByID retrieves a record by its primary key.
 func (r *GormRepository[T]) GetByID(ctx context.Context, id int64) (*T, error) {
-	return r.GetByIDWithPreload(ctx, id)
+	return r.GetByIDWithJoins(ctx, id)
 }
 
 // Exists reports whether a record with the given ID exists.
@@ -46,22 +46,6 @@ func (r *GormRepository[T]) Delete(ctx context.Context, id int64) error {
 		return ErrNotFound
 	}
 	return nil
-}
-
-// IsFieldValueTaken reports whether a field value is already in use.
-// If excludeID is provided, that record is excluded from the check.
-func (r *GormRepository[T]) IsFieldValueTaken(ctx context.Context, field, value string, excludeID *int64) (bool, error) {
-	var count int64
-	var model T
-	db := DBFromContext(ctx, r.db)
-	query := db.WithContext(ctx).Model(&model).Where(field+" = ?", value)
-	if excludeID != nil {
-		query = query.Where("id != ?", *excludeID)
-	}
-	if err := query.Count(&count).Error; err != nil {
-		return false, ParseDBError(err)
-	}
-	return count > 0, nil
 }
 
 // Trashed values accepted by [ApplySoftDeleteFilter].
@@ -97,20 +81,6 @@ func (r *GormRepository[T]) UpdateByID(ctx context.Context, id int64, updates an
 		return ErrNotFound
 	}
 	return nil
-}
-
-// GetByIDWithPreload loads a record and preloads the named GORM relations.
-func (r *GormRepository[T]) GetByIDWithPreload(ctx context.Context, id int64, preloads ...string) (*T, error) {
-	var result T
-	db := DBFromContext(ctx, r.db)
-	query := db.WithContext(ctx)
-	for _, p := range preloads {
-		query = query.Preload(p)
-	}
-	if err := query.First(&result, id).Error; err != nil {
-		return nil, ParseDBError(err)
-	}
-	return &result, nil
 }
 
 // GetByIDWithJoins loads a record and joins the named GORM relations.

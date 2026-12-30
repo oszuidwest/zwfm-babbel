@@ -177,22 +177,13 @@ func (r *StoryRepository) SoftDelete(ctx context.Context, id int64, actorUserID 
 // is restored only when that delete audit event is its current deletion.
 func (r *StoryRepository) Restore(ctx context.Context, id int64, actorUserID, deleteEventID *int64, ifMatch []string) error {
 	_, err := r.withAudit(ctx, id, models.AuditActionRestore, actorUserID, ifMatch, func(ctx context.Context, before *storyAuditRow) error {
-		db := DBFromContext(ctx, r.db)
 		if deleteEventID != nil && before.DeletedAt != nil {
 			if err := r.checkCurrentDeletion(ctx, id, *deleteEventID); err != nil {
 				return err
 			}
 		}
-		result := db.WithContext(ctx).Unscoped().Model(&models.Story{}).
-			Where("id = ?", id).
-			Update("deleted_at", nil)
-		if result.Error != nil {
-			return ParseDBError(result.Error)
-		}
-		if result.RowsAffected == 0 {
-			return ErrNotFound
-		}
-		return nil
+		return ParseDBError(DBFromContext(ctx, r.db).WithContext(ctx).Unscoped().Model(&models.Story{}).
+			Where("id = ?", id).Update("deleted_at", nil).Error)
 	})
 	return err
 }

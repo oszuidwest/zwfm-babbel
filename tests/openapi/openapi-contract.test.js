@@ -6,6 +6,7 @@ const OpenApiContractValidator = require('../lib/OpenApiContractValidator');
 const TestHelpers = require('../lib/TestHelpers');
 
 const SPEC_PATH = path.join(__dirname, '../../openapi.yaml');
+const CONTRACT_AUDIO = path.join(os.tmpdir(), `babbel-contract-${process.pid}.wav`);
 const TTS_ENABLED = process.env.BABBEL_TEST_TTS_ENABLED === 'true';
 
 describe('OpenAPI Contract', () => {
@@ -15,8 +16,11 @@ describe('OpenAPI Contract', () => {
 
   beforeAll(async () => {
     validator = await OpenApiContractValidator.fromFile(SPEC_PATH);
+    global.helpers.createTestAudioFile(CONTRACT_AUDIO, 1);
     ctx = await createContractContext();
   });
+
+  afterAll(() => fs.rmSync(CONTRACT_AUDIO, { force: true }));
 
   test('when contract suite is loaded, then every OpenAPI operation is covered', () => {
     const documentedOperations = validator.getOperationKeys();
@@ -237,7 +241,7 @@ describe('OpenAPI Contract', () => {
           expect(response.status).toBe(304);
           return response;
         }, 'GET /api/v1/stories/{id}/audio/{voice_id} conditional request'),
-      uploadScenario('/api/v1/stories/{id}/audio/{voice_id}', storyAudioPath, 'audio', { audio: 'contract.wav' }),
+      uploadScenario('/api/v1/stories/{id}/audio/{voice_id}', storyAudioPath),
       scenario('POST', '/api/v1/stories/{id}/audio/{voice_id}', async () => {
           const oversizedPath = createOversizedWavFixture();
           try {
@@ -247,7 +251,7 @@ describe('OpenAPI Contract', () => {
             expect(response.data.type).toBe('https://babbel.api/problems/payload-too-large');
             return response;
           } finally {
-            cleanupFile(oversizedPath);
+            fs.rmSync(oversizedPath, { force: true });
           }
         }, 'POST /api/v1/stories/{id}/audio/{voice_id} oversized upload'),
       // The preceding upload leaves the contract story with audio. Enabled TTS
@@ -393,7 +397,7 @@ describe('OpenAPI Contract', () => {
           const endpoint = `/station-voices/${stationVoice.id}`;
           for (const slot of ['intro', 'jingle']) {
             const uploaded = await uploadCall('/api/v1/station-voices/{id}/assets/{slot}', `${endpoint}/assets/${slot}`,
-              'audio', { audio: 'contract.wav', kind: 'speech' }, { kind: 'speech' });
+              { kind: 'speech' });
             expect(uploaded.status).toBe(201);
           }
 
@@ -451,9 +455,9 @@ describe('OpenAPI Contract', () => {
     });
   }
 
-  function uploadScenario(operationPath, endpoint, fileFieldName, requestBody) {
+  function uploadScenario(operationPath, endpoint) {
     return scenario('POST', operationPath, async () => {
-      const response = await uploadCall(operationPath, resolve(endpoint), fileFieldName, requestBody);
+      const response = await uploadCall(operationPath, resolve(endpoint));
       expect(response.status).toBe(201);
       return response;
     });
@@ -464,8 +468,7 @@ describe('OpenAPI Contract', () => {
   function assetScenarios(base, owner) {
     const slot = 'contract_sound';
     const upload = async () => {
-      const response = await uploadCall(`${base}/{slot}`, `${owner()}/assets/${slot}`, 'audio',
-        { audio: 'contract.wav', kind: 'sound' }, { kind: 'sound' });
+      const response = await uploadCall(`${base}/{slot}`, `${owner()}/assets/${slot}`, { kind: 'sound' });
       expect([200, 201]).toContain(response.status);
       return response;
     };
@@ -613,11 +616,11 @@ describe('OpenAPI Contract', () => {
     return normalized;
   }
 
-  async function uploadCall(operationPath, endpoint, fileFieldName, requestBody, formFields = {}) {
+  async function uploadCall(operationPath, endpoint, formFields = {}) {
     validator.validateRequest({
       method: 'POST',
       operationPath,
-      body: requestBody,
+      body: { audio: path.basename(CONTRACT_AUDIO), ...formFields },
       mediaType: 'multipart/form-data'
     });
     validator.validateRequestParameters({
@@ -627,14 +630,9 @@ describe('OpenAPI Contract', () => {
       query: queryParamsFromEndpoint(endpoint)
     });
 
-    const audioPath = createWavFixture();
-    try {
-      const response = await global.api.uploadFile(endpoint, formFields, audioPath, fileFieldName);
-      validator.validateResponse({ method: 'POST', operationPath, response });
-      return response;
-    } finally {
-      cleanupFile(audioPath);
-    }
+    const response = await global.api.uploadFile(endpoint, formFields, CONTRACT_AUDIO, 'audio');
+    validator.validateResponse({ method: 'POST', operationPath, response });
+    return response;
   }
 
   function expectSparseListFields(response, fields) {
@@ -649,13 +647,7 @@ describe('OpenAPI Contract', () => {
 });
 
 async function createContractContext() {
-  const station = await global.helpers.createStation(global.resources, 'Contract Station');
-  const voice = await global.helpers.createVoice(global.resources, 'Contract Voice');
-
-  const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
-
-  const story = await global.helpers.createStory(global.resources, storyBody('Contract Story', voice.id));
-  await uploadFixture(`/stories/${story.id}/audio/${voice.id}`, 'audio');
+  const { station, voice, stationVoice, story } = await global.helpers.createBroadcastFixture(global.resources);
 
   const bulletinResponse = await global.helpers.generateBulletin(station.id);
   expect(bulletinResponse.status).toBe(200);
@@ -674,18 +666,7 @@ async function createContractContext() {
   };
 }
 
-async function uploadFixture(endpoint, fileFieldName) {
-  const audioPath = createWavFixture();
-  try {
-    const response = await global.api.uploadFile(endpoint, {}, audioPath, fileFieldName);
-    expect(response.status).toBe(201);
-    return response;
-  } finally {
-    cleanupFile(audioPath);
-  }
-}
-
-function storyBody(prefix, voiceId = null) {
+function storyBody(prefix) {
   const now = new Date();
   const startDate = now.toISOString().split('T')[0];
   const endDate = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -693,7 +674,7 @@ function storyBody(prefix, voiceId = null) {
   return {
     title: uniqueName(prefix),
     text: 'Contract validation story content.',
-    voice_id: voiceId,
+    voice_id: null,
     status: 'active',
     start_date: startDate,
     end_date: endDate,
@@ -715,12 +696,6 @@ function uniqueName(prefix) {
   return `${prefix} ${Date.now()} ${process.pid} ${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function createWavFixture() {
-  const filePath = path.join(os.tmpdir(), `babbel-contract-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.wav`);
-  fs.writeFileSync(filePath, wavBuffer());
-  return filePath;
-}
-
 // Creates a file just over the documented 100 MB upload limit. The content is
 // irrelevant (the server rejects the upload on size before any processing), so
 // a sparse file avoids allocating and writing 100 MB of zeroes.
@@ -734,45 +709,4 @@ function createOversizedWavFixture() {
     fs.closeSync(fd);
   }
   return filePath;
-}
-
-function cleanupFile(filePath) {
-  try {
-    fs.unlinkSync(filePath);
-  } catch (error) {
-    if (error.code !== 'ENOENT') {
-      throw error;
-    }
-  }
-}
-
-function wavBuffer() {
-  const sampleRate = 44100;
-  const durationSeconds = 1;
-  const channelCount = 1;
-  const bytesPerSample = 2;
-  const sampleCount = sampleRate * durationSeconds;
-  const dataSize = sampleCount * channelCount * bytesPerSample;
-  const buffer = Buffer.alloc(44 + dataSize);
-
-  buffer.write('RIFF', 0);
-  buffer.writeUInt32LE(36 + dataSize, 4);
-  buffer.write('WAVE', 8);
-  buffer.write('fmt ', 12);
-  buffer.writeUInt32LE(16, 16);
-  buffer.writeUInt16LE(1, 20);
-  buffer.writeUInt16LE(channelCount, 22);
-  buffer.writeUInt32LE(sampleRate, 24);
-  buffer.writeUInt32LE(sampleRate * channelCount * bytesPerSample, 28);
-  buffer.writeUInt16LE(channelCount * bytesPerSample, 32);
-  buffer.writeUInt16LE(8 * bytesPerSample, 34);
-  buffer.write('data', 36);
-  buffer.writeUInt32LE(dataSize, 40);
-
-  for (let i = 0; i < sampleCount; i++) {
-    const sample = Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 32767 * 0.25);
-    buffer.writeInt16LE(sample, 44 + i * bytesPerSample);
-  }
-
-  return buffer;
 }

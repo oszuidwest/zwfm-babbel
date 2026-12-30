@@ -98,12 +98,12 @@ func (h *Handlers) GetStationFormat(c *gin.Context) {
 		return
 	}
 
-	format, err := h.stationSvc.GetFormat(c.Request.Context(), id)
+	station, err := h.stationSvc.GetByID(c.Request.Context(), id)
 	if err != nil {
 		handleServiceError(c, err, "Station")
 		return
 	}
-	utils.Success(c, gin.H{"format": format})
+	utils.Success(c, gin.H{"format": station.Format})
 }
 
 // SetStationFormat replaces a station's bulletin format whole.

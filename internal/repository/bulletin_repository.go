@@ -8,17 +8,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// CreateBulletinParams holds the parameters for creating a new bulletin.
-type CreateBulletinParams struct {
-	StationID  int64
-	VoiceID    int64
-	Filename   string
-	AudioFile  string
-	Duration   float64
-	FileSize   int64
-	StoryCount int
-}
-
 // BulletinRepository provides bulletin data access using GORM.
 type BulletinRepository struct {
 	*GormRepository[models.Bulletin]
@@ -31,24 +20,9 @@ func NewBulletinRepository(db *gorm.DB) *BulletinRepository {
 	}
 }
 
-// Create inserts a new bulletin and returns the created ID.
-func (r *BulletinRepository) Create(ctx context.Context, params CreateBulletinParams) (int64, error) {
-	bulletin := &models.Bulletin{
-		StationID:       params.StationID,
-		VoiceID:         &params.VoiceID,
-		Filename:        params.Filename,
-		AudioFile:       params.AudioFile,
-		DurationSeconds: params.Duration,
-		FileSize:        params.FileSize,
-		StoryCount:      params.StoryCount,
-	}
-
-	db := DBFromContext(ctx, r.db)
-	if err := db.WithContext(ctx).Create(bulletin).Error; err != nil {
-		return 0, ParseDBError(err)
-	}
-
-	return bulletin.ID, nil
+// Create inserts bulletin and sets its ID.
+func (r *BulletinRepository) Create(ctx context.Context, bulletin *models.Bulletin) error {
+	return ParseDBError(DBFromContext(ctx, r.db).WithContext(ctx).Create(bulletin).Error)
 }
 
 // GetByID retrieves a bulletin by ID with its station and voice.

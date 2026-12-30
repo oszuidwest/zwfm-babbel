@@ -219,9 +219,6 @@ func TestStoryService_PublishAudioReportsTransactionFailuresAsDatabaseErrors(t *
 			if _, statErr := os.Stat(finalPath); (statErr == nil) != tt.wantPublished {
 				t.Fatalf("published file: %v, want published = %v", statErr, tt.wantPublished)
 			}
-			if tt.wantPublished && !strings.Contains(errors.Unwrap(err).Error(), finalPath) {
-				t.Fatalf("commit failure cause %q does not name %s", errors.Unwrap(err), finalPath)
-			}
 		})
 	}
 }

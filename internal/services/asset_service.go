@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -130,12 +131,10 @@ func (s *AssetService) publish(ctx context.Context, scope models.AssetScope, own
 	convertedPath string,
 ) (*models.Asset, bool, error) {
 	finalPath := utils.AssetPath(s.config, asset.File)
-	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
-	defer cancel()
 	var stored *models.Asset
 	var created bool
 	renamed := false
-	err := inTransaction(publishCtx, s.txManager, "Asset", apperrors.OpUpdate, func(txCtx context.Context) error {
+	err := inPublishTransaction(ctx, s.txManager, "Asset", apperrors.OpUpdate, func(txCtx context.Context) error {
 		if err := s.repo.LockOwner(txCtx, scope, ownerID); err != nil {
 			return apperrors.TranslateRepoErrorWithID(scope.Owner().Resource, ownerID, apperrors.OpQuery, err)
 		}
@@ -156,7 +155,7 @@ func (s *AssetService) publish(ctx context.Context, scope models.AssetScope, own
 		if renamed {
 			// Uploading the asset again records it.
 			logger.Error("Asset audio is live but its database record may be missing",
-				"scope", scope, "owner_id", ownerID, "slot", asset.Slot, "path", finalPath, "error", err)
+				"scope", scope, "owner_id", ownerID, "slot", asset.Slot, "path", finalPath, "error", errors.Unwrap(err))
 		}
 		return nil, false, err
 	}
@@ -168,9 +167,7 @@ func (s *AssetService) publish(ctx context.Context, scope models.AssetScope, own
 // cleanup sweeps its file. The delete ignores request cancellation;
 // audioPublishTimeout bounds it.
 func (s *AssetService) Delete(ctx context.Context, scope models.AssetScope, ownerID int64, slot string) error {
-	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
-	defer cancel()
-	return inTransaction(deleteCtx, s.txManager, "Asset", apperrors.OpDelete, func(txCtx context.Context) error {
+	return inPublishTransaction(ctx, s.txManager, "Asset", apperrors.OpDelete, func(txCtx context.Context) error {
 		if err := s.repo.LockOwner(txCtx, scope, ownerID); err != nil {
 			return apperrors.TranslateRepoErrorWithID(scope.Owner().Resource, ownerID, apperrors.OpQuery, err)
 		}

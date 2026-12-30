@@ -277,8 +277,7 @@ func (s *BulletinJobService) processJob(workerCtx context.Context, job *models.B
 		return s.releaseInterrupted(workerCtx, job)
 	default:
 		code, detail := bulletinJobError(err)
-		// A refused generation is an operational signal, as on the HTTP
-		// path: generation already alerted, so it logs at Warn.
+		// Generation already alerted on these conflicts.
 		logFailure := logger.Error
 		if bulletinConflict(err) != nil {
 			logFailure = logger.Warn

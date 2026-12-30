@@ -37,7 +37,7 @@ func (r probingStoryRepository) SaveRecording(ctx context.Context, id int64, u r
 
 func TestStoryService_RestoreAppliesUpdateAtomically(t *testing.T) {
 	db := testutil.OpenIntegrationDB(t)
-	station, story := createSelectableDeletedStory(t, db)
+	stationID, story := createSelectableDeletedStory(t, db)
 	today := time.Now()
 	later := today.AddDate(0, 0, 10)
 	start := later.Format(time.DateOnly)
@@ -52,13 +52,12 @@ func TestStoryService_RestoreAppliesUpdateAtomically(t *testing.T) {
 			probe: func() {
 				probed = true
 				var err error
-				midRestore, err = reader.GetRecordingsForBulletin(context.Background(), station.ID, today)
+				midRestore, err = reader.GetRecordingsForBulletin(context.Background(), stationID, today)
 				if err != nil {
 					t.Errorf("GetRecordingsForBulletin() during restore: %v", err)
 				}
 			},
 		},
-		voiceRepo: repository.NewVoiceRepository(db),
 		txManager: repository.NewTxManager(db),
 	}
 
@@ -77,7 +76,7 @@ func TestStoryService_RestoreAppliesUpdateAtomically(t *testing.T) {
 	if containsStory(midRestore, story.ID) {
 		t.Fatal("bulletin selection saw the restored story with its old window before the update committed")
 	}
-	selected, err := reader.GetRecordingsForBulletin(t.Context(), station.ID, later)
+	selected, err := reader.GetRecordingsForBulletin(t.Context(), stationID, later)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +107,6 @@ func TestStoryService_RestoreRollsBackWhenUpdateFails(t *testing.T) {
 	_, story := createSelectableDeletedStory(t, db)
 	service := &StoryService{
 		storyRepo: repository.NewStoryRepository(db),
-		voiceRepo: repository.NewVoiceRepository(db),
 		txManager: repository.NewTxManager(db),
 	}
 
@@ -138,45 +136,32 @@ func TestStoryService_RestoreRollsBackWhenUpdateFails(t *testing.T) {
 }
 
 // createSelectableDeletedStory creates a deleted story eligible for today's bulletin.
-func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (models.Station, models.Story) {
+func createSelectableDeletedStory(t *testing.T, db *gorm.DB) (int64, models.Story) {
 	t.Helper()
-	station := createTestStation(t, db)
-	voice := createNamedVoice(t, db, t.Name())
-	if err := db.Create(&models.StationVoice{StationID: station.ID, VoiceID: voice.ID}).Error; err != nil {
-		t.Fatal(err)
-	}
+	sv := createStationVoiceFixture(t, db)
 
 	repo := repository.NewStoryRepository(db)
 	today := time.Now()
 	story, err := repo.Create(t.Context(), &repository.StoryCreateData{
-		Title: t.Name(), Text: "News", VoiceID: &voice.ID, Status: string(models.StoryStatusActive),
+		Title: t.Name(), Text: "News", VoiceID: &sv.VoiceID, Status: string(models.StoryStatusActive),
 		StartDate: today.AddDate(0, 0, -1), EndDate: today.AddDate(0, 0, 1), Weekdays: models.WeekdaysAll,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		for _, err := range []error{
-			db.Unscoped().Where("voice_id = ?", voice.ID).Delete(&models.Story{}).Error,
-			db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Delete(&models.AuditEvent{}).Error,
-		} {
-			if err != nil {
-				t.Errorf("cleanup: %v", err)
-			}
-		}
-	})
+	cleanupIntegrationStory(t, db, story.ID)
 	if _, err := repo.SaveRecording(t.Context(), story.ID, repository.RecordingUpdate{
-		Action: models.AuditActionAudio, VoiceID: voice.ID, AudioFile: "restore.wav", DurationSeconds: 10,
+		Action: models.AuditActionAudio, VoiceID: sv.VoiceID, AudioFile: "restore.wav", DurationSeconds: 10,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if selected, err := repo.GetRecordingsForBulletin(t.Context(), station.ID, today); err != nil || !containsStory(selected, story.ID) {
+	if selected, err := repo.GetRecordingsForBulletin(t.Context(), sv.StationID, today); err != nil || !containsStory(selected, story.ID) {
 		t.Fatalf("precondition: live story not selectable today (err %v)", err)
 	}
 	if err := repo.SoftDelete(t.Context(), story.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	return station, *story
+	return sv.StationID, *story
 }
 
 func containsStory(stories []repository.BulletinStoryData, id int64) bool {
@@ -204,5 +189,32 @@ func TestStoryService_UpdateAnswersWithItsOwnRevision(t *testing.T) {
 	saved, err := service.Update(t.Context(), story.ID, &UpdateStoryRequest{Title: new("Own edit")})
 	if err != nil || saved.Revision != story.Revision+1 {
 		t.Fatalf("Update() = revision %v, %v; want %d", saved, err, story.Revision+1)
+	}
+}
+
+func TestStoryService_UnknownVoice(t *testing.T) {
+	db := testutil.OpenIntegrationTx(t)
+	live, deleted := createAudioIntegrationStory(t, db, nil), createAudioIntegrationStory(t, db, nil)
+	if err := db.Delete(&deleted).Error; err != nil {
+		t.Fatal(err)
+	}
+	service := &StoryService{storyRepo: repository.NewStoryRepository(db)}
+	unknown, today := int64(424242), time.Now().Format(time.DateOnly)
+
+	_, createErr := service.Create(t.Context(), &CreateStoryRequest{Title: t.Name(), VoiceID: &unknown, StartDate: today, EndDate: today})
+	_, updateErr := service.Update(t.Context(), live.ID, &UpdateStoryRequest{VoiceID: &unknown})
+	for name, err := range map[string]error{"Create": createErr, "Update": updateErr} {
+		if invalid, ok := errors.AsType[*apperrors.ValidationError](err); !ok || invalid.Errors[0].Field != "voice_id" || invalid.Errors[0].Code != apperrors.CodeNotFound {
+			t.Errorf("%s() with an unknown voice = %v, want voice_id not_found", name, err)
+		}
+	}
+	// A missing or deleted story wins from the unknown voice and a stale ETag.
+	_, err := service.Update(t.Context(), deleted.ID, &UpdateStoryRequest{VoiceID: &unknown, IfMatch: []string{`"stale"`}})
+	if _, ok := errors.AsType[*repository.StoryDeletedError](err); !ok {
+		t.Errorf("Update() of a deleted story = %v, want StoryDeletedError", err)
+	}
+	_, err = service.Update(t.Context(), deleted.ID+1000, &UpdateStoryRequest{VoiceID: &unknown})
+	if missing, ok := errors.AsType[*apperrors.NotFoundError](err); !ok || missing.Resource != "Story" {
+		t.Errorf("Update() of a missing story = %v, want Story not found", err)
 	}
 }

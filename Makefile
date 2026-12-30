@@ -57,7 +57,9 @@ quality: lint
 	@echo "✅ Unit tests passed!"
 	@echo "Running code quality checks..."
 	@echo "Checking for dead code..."
+	@# Only tests reach internal/testutil.
 	@deadcode_output=$$(go tool deadcode ./...) || exit $$?; \
+	deadcode_output=$$(echo "$$deadcode_output" | grep -v '^internal/testutil/'); \
 	if [ -n "$$deadcode_output" ]; then \
 		echo "❌ Found dead code:"; \
 		echo "$$deadcode_output"; \

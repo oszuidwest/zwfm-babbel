@@ -44,12 +44,12 @@ function generateQueryTests(schema, setupFn, { tiedSortField, sharedCode = false
     return response;
   };
   // Optional fields may be absent from the fixtures.
-  const expectItemsWith = (response, field) => {
-    const items = (response.data.data || []).filter(item => item[field] !== null && item[field] !== undefined);
+  const expectItemsWith = (rows, field) => {
+    const items = rows.filter(item => item[field] !== null && item[field] !== undefined);
     expect(items.length).toBeGreaterThan(0);
     return items;
   };
-  const expectValuesFor = (response, field) => expectItemsWith(response, field).map(item => item[field]);
+  const expectValuesFor = (rows, field) => expectItemsWith(rows, field).map(item => item[field]);
   const mysql = createMySQLExecutor();
   const table = endpoint.slice(1).replaceAll('-', '_');
   // Returns numeric sort keys. Strings follow the column collation, which
@@ -58,7 +58,7 @@ function generateQueryTests(schema, setupFn, { tiedSortField, sharedCode = false
   // Assumes each field is a same-named column of the table named after the
   // endpoint.
   const sortKeys = (response, field) => {
-    const items = expectItemsWith(response, field);
+    const items = expectItemsWith(response.data.data, field);
     const { value } = filters[field];
     if (value.format === 'date' || value.format === 'date-time') return items.map(item => Date.parse(item[field]));
     if (value.type === 'string') {
@@ -169,17 +169,12 @@ function generateQueryTests(schema, setupFn, { tiedSortField, sharedCode = false
       // two distinct values among them: a filter must drop one fixture and
       // keep another.
       describe('Filtering', () => {
-        let listed;
-        beforeAll(async () => {
-          listed = await listFixtures();
-        });
-
         // MySQL comparisons never match NULL, so keep only sees fixtures
         // with a value. Every value and bound below drops a fixture, so an
         // ignored filter fails; an empty expected set would also let a filter
         // that matches nothing pass.
         const expectFiltered = async (field, qs, keep) => {
-          const expected = expectItemsWith(listed, field).filter(item => keep(item[field])).map(item => item.id);
+          const expected = expectItemsWith(fixtureItems, field).filter(item => keep(item[field])).map(item => item.id);
           expect(expected.length).toBeGreaterThan(0);
           await listFixtures(`&${qs}`, expected);
         };
@@ -188,7 +183,7 @@ function generateQueryTests(schema, setupFn, { tiedSortField, sharedCode = false
           if (!filters[field]) throw new Error(`${name} filterableFields: ${field} is not a documented filter for ${endpoint}`);
           test(`when filtering ${field} with not, then excludes the fixtures with that value`, async () => {
             expect.hasAssertions();
-            const [excluded] = expectValuesFor(listed, field);
+            const [excluded] = expectValuesFor(fixtureItems, field);
             await expectFiltered(field, `filter[${field}][not]=${encodeURIComponent(excluded)}`, value => value !== excluded);
           });
         });
@@ -219,7 +214,7 @@ function generateQueryTests(schema, setupFn, { tiedSortField, sharedCode = false
               ['between', ({ secondLowest }) => [`${secondLowest},${secondLowest}`, value => value === secondLowest]]
             ])(`when filtering ${field} with %s, then lists only the fixtures in range`, async (operator, bounds) => {
               expect.hasAssertions();
-              const levels = sorted([...new Set(expectValuesFor(listed, field))], 1);
+              const levels = sorted([...new Set(expectValuesFor(fixtureItems, field))], 1);
               expect(levels.length).toBeGreaterThanOrEqual(operator === 'between' ? 3 : 2);
               const [raw, inRange] = bounds({ secondLowest: levels[1], secondHighest: levels.at(-2) });
               await expectFiltered(field, `filter[${field}][${operator}]=${raw}`, inRange);

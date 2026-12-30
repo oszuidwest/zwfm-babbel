@@ -30,7 +30,7 @@ type assetFixture struct {
 func newAssetFixture(t *testing.T) assetFixture {
 	t.Helper()
 	ffmpegPath, ffprobePath := requireAudioTools(t)
-	db := testutil.OpenIntegrationDB(t)
+	db := testutil.OpenIntegrationTx(t)
 	cfg := &config.Config{Audio: config.AudioConfig{
 		FFmpegPath: ffmpegPath, FFprobePath: ffprobePath, ProcessedPath: t.TempDir(),
 	}}

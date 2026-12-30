@@ -76,9 +76,12 @@ func (r *UserRepository) Update(ctx context.Context, id int64, u *UserUpdate) er
 	return updateFields(ctx, id, u, r.UpdateByID)
 }
 
-// IsEmailTaken reports whether the email is already in use.
-func (r *UserRepository) IsEmailTaken(ctx context.Context, email string, excludeID *int64) (bool, error) {
-	return r.IsFieldValueTaken(ctx, "email", email, excludeID)
+// IsEmailTaken reports whether a user other than excludeID, 0 for none, has email.
+func (r *UserRepository) IsEmailTaken(ctx context.Context, email string, excludeID int64) (bool, error) {
+	var count int64
+	err := DBFromContext(ctx, r.db).WithContext(ctx).Model(&models.User{}).
+		Where("email = ? AND id != ?", email, excludeID).Count(&count).Error
+	return count > 0, ParseDBError(err)
 }
 
 // LockActiveAdminIDs returns the IDs of non-suspended admins and locks their

@@ -21,3 +21,12 @@ func inTransaction(ctx context.Context, txManager repository.TxManager, resource
 	}
 	return apperrors.TranslateRepoError(resource, op, err)
 }
+
+// inPublishTransaction is inTransaction for writes that belong to a live file:
+// it ignores cancellation of ctx, so a client disconnect cannot undo them, and
+// is bounded by audioPublishTimeout.
+func inPublishTransaction(ctx context.Context, txManager repository.TxManager, resource string, op apperrors.Operation, fn func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
+	defer cancel()
+	return inTransaction(ctx, txManager, resource, op, fn)
+}

@@ -48,7 +48,7 @@ const (
 	minTrimmedStorySeconds = 0.1
 )
 
-// conversionTimeout bounds all passes of one story, TTS or jingle conversion.
+// conversionTimeout bounds all passes of one story, TTS or asset conversion.
 // It must stay well below the cleanup sweeps' 24-hour processingMinAge.
 var conversionTimeout = 3 * time.Minute
 
@@ -110,7 +110,7 @@ func (l loudnormStats) tooQuiet() bool {
 	return l.Integrated < minStoryLoudnessLUFS
 }
 
-// bulletinSampleRate is the sample rate of converted jingles and of the
+// bulletinSampleRate is the sample rate of every converted file and of the
 // bulletin, which aloop counts its loop in.
 const bulletinSampleRate = 48000
 
@@ -678,7 +678,7 @@ func (t timeline) graph() (inputs, filters []string) {
 		filters = append(filters, shaped+"[bed]")
 		mix.WriteString("[bed]")
 	}
-	// Halving the sum keeps a loud jingle's mix below the 0 LUFS that
+	// Halving the sum keeps a loud sound's mix below the 0 LUFS that
 	// loudnorm accepts as measured_I; the second pass restores the level.
 	filters = append(filters, fmt.Sprintf("%samix=inputs=%d:normalize=0:duration=longest,volume=0.5,apad=whole_len=%d[mixed]",
 		mix.String(), len(inputs)/2, t.end))

@@ -15,7 +15,7 @@ import (
 // A format write checks required slots on every station-voice of the
 // station.
 func TestStationService_SetFormat(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
+	db := testutil.OpenIntegrationTx(t)
 	service := NewStationService(repository.NewStationRepository(db), repository.NewAssetRepository(db))
 	stationVoice := createStationVoiceFixture(t, db)
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{
@@ -36,9 +36,9 @@ func TestStationService_SetFormat(t *testing.T) {
 	if err := service.SetFormat(t.Context(), stationVoice.StationID, format); err != nil {
 		t.Fatal(err)
 	}
-	got, err := service.GetFormat(t.Context(), stationVoice.StationID)
-	if err != nil || got == nil || got.Elements[0].Slot != "intro" {
-		t.Fatalf("GetFormat() = %+v, %v; want the stored format", got, err)
+	got, err := service.GetByID(t.Context(), stationVoice.StationID)
+	if err != nil || got.Format == nil || got.Format.Elements[0].Slot != "intro" {
+		t.Fatalf("GetByID() = %+v, %v; want the stored format", got, err)
 	}
 	if err := service.SetFormat(t.Context(), 1<<30, format); !errors.As(err, new(*apperrors.NotFoundError)) {
 		t.Fatalf("SetFormat() on a missing station error = %v, want not found", err)

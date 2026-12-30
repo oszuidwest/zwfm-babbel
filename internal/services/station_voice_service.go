@@ -41,27 +41,35 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 }
 
 // Create inserts stationVoice, which then carries its ID, after validating
-// both parents in a single transaction. The unique key refuses a second
-// station-voice for the same pair.
+// both parents. The unique key refuses a second station-voice for the same
+// pair.
 func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.StationVoice) error {
-	return inTransaction(ctx, s.txManager, "StationVoice", apperrors.OpCreate, func(txCtx context.Context) error {
-		if err := requireReference(txCtx, s.stationRepo.Exists, "StationVoice", "station_id", stationVoice.StationID); err != nil {
-			return err
-		}
-		if err := requireReference(txCtx, s.voiceRepo.Exists, "StationVoice", "voice_id", stationVoice.VoiceID); err != nil {
-			return err
-		}
+	if err := requireStationVoiceParent(ctx, s.stationRepo.Exists, "station_id", stationVoice.StationID); err != nil {
+		return err
+	}
+	if err := requireStationVoiceParent(ctx, s.voiceRepo.Exists, "voice_id", stationVoice.VoiceID); err != nil {
+		return err
+	}
 
-		if err := s.stationVoiceRepo.Create(txCtx, stationVoice); err != nil {
-			if errors.Is(err, repository.ErrDuplicateKey) {
-				return apperrors.DuplicateWithCause("StationVoice", "station_id/voice_id",
-					fmt.Sprintf("%d/%d", stationVoice.StationID, stationVoice.VoiceID), err)
-			}
-			return apperrors.TranslateRepoError("StationVoice", apperrors.OpCreate, err)
-		}
+	err := s.stationVoiceRepo.Create(ctx, stationVoice)
+	if errors.Is(err, repository.ErrDuplicateKey) {
+		return apperrors.DuplicateWithCause("StationVoice", "station_id/voice_id",
+			fmt.Sprintf("%d/%d", stationVoice.StationID, stationVoice.VoiceID), err)
+	}
+	return apperrors.TranslateRepoError("StationVoice", apperrors.OpCreate, err)
+}
 
-		return nil
-	})
+// requireStationVoiceParent returns a 422 for field when the request body
+// references an id that does not exist.
+func requireStationVoiceParent(ctx context.Context, exists func(context.Context, int64) (bool, error), field string, id int64) error {
+	ok, err := exists(ctx, id)
+	if err != nil {
+		return apperrors.TranslateRepoError("StationVoice", apperrors.OpQuery, err)
+	}
+	if !ok {
+		return apperrors.Invalid(field, apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", id))
+	}
+	return nil
 }
 
 // GetByID loads a station-voice relationship and maps repository misses to a

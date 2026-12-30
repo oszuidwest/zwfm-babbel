@@ -13,10 +13,7 @@ import (
 // records at level and above. It swaps process-wide loggers, so it panics in a
 // parallel test. The guard does not reach subtests of the capturing test, so
 // those must not call t.Parallel either.
-//
-// It is a variable rather than a function because deadcode, which runs without
-// -test, reports functions that no binary reaches but not function literals.
-var CaptureLogs = func(t *testing.T, level slog.Level) *bytes.Buffer {
+func CaptureLogs(t *testing.T, level slog.Level) *bytes.Buffer {
 	t.Helper()
 	// Nothing reads this variable: Setenv panics if the test or an ancestor
 	// called t.Parallel, and makes a later t.Parallel call panic.
