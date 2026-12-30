@@ -230,9 +230,9 @@ func dateOrderError(field string) error {
 	return apperrors.Invalid(field, apperrors.CodeDateOrder, "end_date cannot be before start_date")
 }
 
-// parseStoryDate parses a YYYY-MM-DD date in the server's local timezone.
+// parseStoryDate parses a YYYY-MM-DD date to midnight UTC, as models.Date holds it.
 func parseStoryDate(field, value string) (time.Time, error) {
-	parsed, err := time.ParseInLocation(time.DateOnly, value, time.Local)
+	parsed, err := time.Parse(time.DateOnly, value)
 	if err != nil {
 		return time.Time{}, apperrors.Invalid(field, apperrors.CodeInvalidFormat, "must be in YYYY-MM-DD format")
 	}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 )
 
@@ -35,5 +36,31 @@ func TestStoryService_UpdateChecksTargetBeforeReferences(t *testing.T) {
 				t.Fatalf("Update() error = %v, want %v", err, tt.err)
 			}
 		})
+	}
+}
+
+// Daylight saving time starts at midnight in Santiago, so 2026-09-06 starts at
+// 01:00 there. A parsed and a stored date must both keep their day.
+func TestStoryDatesWithoutLocalMidnight(t *testing.T) {
+	santiago, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := time.Local
+	time.Local = santiago
+	t.Cleanup(func() { time.Local = local })
+
+	parsed, err := parseStoryDate("start_date", "2026-09-06")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored models.Date
+	if err := stored.Scan(time.Date(2026, 9, 6, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	for name, date := range map[string]models.Date{"parsed": models.Date(parsed), "stored": stored} {
+		if day, err := date.Value(); err != nil || day != "2026-09-06" {
+			t.Errorf("%s date = %v, %v; want 2026-09-06", name, day, err)
+		}
 	}
 }
