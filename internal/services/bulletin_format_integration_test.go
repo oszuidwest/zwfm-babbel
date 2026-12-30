@@ -357,7 +357,7 @@ func TestBulletinService_ImpossibleTiming(t *testing.T) {
 	f := newFormatFixture(t, 1)
 	id := f.stationID
 	f.saveAsset(t, models.AssetScopeStation, id,
-		models.Asset{Slot: "bed", Kind: models.AssetSound, LoopStart: new(4.0), LoopEnd: new(8.0)}, "sine=frequency=200:duration=10")
+		models.Asset{Slot: "bed", Kind: models.AssetSound, DurationSeconds: 10, LoopStart: new(4.0), LoopEnd: new(8.0)}, "sine=frequency=200:duration=10")
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}},
 		Bed: &models.FormatBed{Scope: models.AssetScopeStation, Slot: "bed", First: "s1", Last: "s1",
 			LeadIn: models.LeadIn{Seconds: new(0.0)}, End: models.BedEndBacktime}}
@@ -369,5 +369,29 @@ func TestBulletinService_ImpossibleTiming(t *testing.T) {
 		"The format of station %d does not fit its audio: the bed cannot backtime: the 1.000 s window cannot hold the 4.000 s head and the 2.000 s ending", id))
 	if want := []string{fmt.Sprintf("bulletin_shortage:%d", id)}; !slices.Equal(f.alerts.resolved, want) {
 		t.Errorf("resolved alerts = %v, want %v after filling the story block", f.alerts.resolved, want)
+	}
+}
+
+// A jingle without a recorded ending after its loop cannot backtime, so a voice
+// whose jingle has one reads instead.
+func TestBulletinService_BacktimeNeedsRecordedEnding(t *testing.T) {
+	f := newFormatFixture(t, 1)
+	added, _ := f.addBreakingVoice(t)
+	format := &models.Format{Version: 1, Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}},
+		Bed: &models.FormatBed{Scope: models.AssetScopeStationVoice, Slot: "jingle", Required: new(false), First: "s1", Last: "s1",
+			LeadIn: models.LeadIn{Cue: "mix_point"}, Loop: true, End: models.BedEndBacktime}}
+	if err := f.stations.SetFormat(t.Context(), f.stationID, format); err != nil {
+		t.Fatal(err)
+	}
+	jingle := models.Asset{Slot: "jingle", Kind: models.AssetSound, DurationSeconds: 3,
+		MixPoint: new(0.5), LoopStart: new(0.5), LoopEnd: new(2.5)}
+	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoiceID, jingle, "sine=frequency=200:duration=3")
+	// No loop, and a loop to the end of the file.
+	for _, loop := range [][2]*float64{{nil, nil}, {new(0.5), new(3.0)}} {
+		jingle.LoopStart, jingle.LoopEnd = loop[0], loop[1]
+		f.saveAsset(t, models.AssetScopeStationVoice, added.ID, jingle, "sine=frequency=200:duration=3")
+		if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
+			t.Errorf("Create() = %v, want a bulletin by the voice with a recorded ending", err)
+		}
 	}
 }

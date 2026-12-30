@@ -111,7 +111,7 @@ type StationVoiceSlots struct {
 
 // FormatAssets returns the asset by slot of a station and of every
 // station-voice a bulletin for it can select, ordered by voice name. The
-// assets of station-voices have only their slot, kind and mix point.
+// assets of station-voices have only what the choice of a reader needs.
 func (r *AssetRepository) FormatAssets(ctx context.Context, stationID int64) (map[string]*models.Asset, []StationVoiceSlots, error) {
 	assets, err := r.List(ctx, models.AssetScopeStation, stationID)
 	if err != nil {
@@ -127,7 +127,8 @@ func (r *AssetRepository) FormatAssets(ctx context.Context, stationID int64) (ma
 		Name           string
 		models.Asset
 	}
-	if err := DBFromContext(ctx, r.db).WithContext(ctx).Table("station_voices sv").Select("sv.id AS station_voice_id, v.name, a.slot, a.kind, a.mix_point").
+	if err := DBFromContext(ctx, r.db).WithContext(ctx).Table("station_voices sv").
+		Select("sv.id AS station_voice_id, v.name, a.slot, a.kind, a.duration_seconds, a.mix_point, a.loop_end").
 		Joins("JOIN voices v ON v.id = sv.voice_id").
 		Joins("LEFT JOIN station_voice_assets a ON a.station_voice_id = sv.id").
 		Where("sv.station_id = ?", stationID).Order("v.name, sv.id").

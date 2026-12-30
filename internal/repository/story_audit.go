@@ -27,11 +27,11 @@ func (r *StoryRepository) withAudit(ctx context.Context, id int64, action models
 		if err != nil {
 			return err
 		}
-		if ifMatch != nil && !slices.Contains(ifMatch, models.StoryETag(before.Revision)) {
-			return ErrModified
-		}
 		if before.DeletedAt != nil && action != models.AuditActionDelete && action != models.AuditActionRestore {
 			return &StoryDeletedError{ID: id, DeletedAt: *before.DeletedAt}
+		}
+		if ifMatch != nil && !slices.Contains(ifMatch, models.StoryETag(before.Revision)) {
+			return ErrModified
 		}
 		if err := write(ctx, before); err != nil {
 			return err

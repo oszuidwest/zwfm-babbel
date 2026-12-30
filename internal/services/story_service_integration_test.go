@@ -223,8 +223,8 @@ func TestStoryService_UnknownVoice(t *testing.T) {
 			t.Errorf("%s() with an unknown voice = %v, want voice_id not_found", name, err)
 		}
 	}
-	// A missing or deleted story wins from the unknown voice.
-	_, err := service.Update(t.Context(), deleted.ID, &UpdateStoryRequest{VoiceID: &unknown})
+	// A missing or deleted story wins from the unknown voice and a stale ETag.
+	_, err := service.Update(t.Context(), deleted.ID, &UpdateStoryRequest{VoiceID: &unknown, IfMatch: []string{`"stale"`}})
 	if _, ok := errors.AsType[*repository.StoryDeletedError](err); !ok {
 		t.Errorf("Update() of a deleted story = %v, want StoryDeletedError", err)
 	}

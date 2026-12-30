@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
@@ -122,20 +123,18 @@ func (a planAssets) bed(bed *models.FormatBed, first, last int) (*audio.Bed, err
 	}
 	planBed := &audio.Bed{Path: asset.File, First: first, Last: last, Gain: bed.Gain, Loop: bed.Loop, End: bed.End,
 		LoopStart: asset.LoopStart, LoopEnd: asset.LoopEnd}
-	switch {
-	case bed.LeadIn.Seconds != nil:
-		planBed.LeadIn = *bed.LeadIn.Seconds
-	case asset.MixPoint != nil:
-		planBed.LeadIn = *asset.MixPoint
-	default:
+	leadIn := cmp.Or(bed.LeadIn.Seconds, asset.MixPoint)
+	if leadIn == nil {
 		return nil, apperrors.MissingAsset(fmt.Sprintf("Bed asset %s has no mix point for the lead-in",
 			a.owners.name(bed.Scope, bed.Slot)))
 	}
-	switch {
-	case bed.FadeSeconds != nil:
-		planBed.FadeSeconds = *bed.FadeSeconds
-	case asset.FadeSeconds != nil:
-		planBed.FadeSeconds = *asset.FadeSeconds
+	planBed.LeadIn = *leadIn
+	if fade := cmp.Or(bed.FadeSeconds, asset.FadeSeconds); fade != nil {
+		planBed.FadeSeconds = *fade
+	}
+	if bed.End == models.BedEndBacktime && (asset.LoopEnd == nil || *asset.LoopEnd >= asset.DurationSeconds) {
+		return nil, apperrors.InvalidTiming(fmt.Sprintf("Bed asset %s has no recorded ending after its loop to backtime",
+			a.owners.name(bed.Scope, bed.Slot)))
 	}
 	return planBed, nil
 }
