@@ -98,7 +98,7 @@ func NewStoryService(deps StoryServiceDeps) *StoryService {
 }
 
 // CreateStoryRequest carries the fields for creating a scheduled story.
-// Dates use YYYY-MM-DD in the server's local timezone.
+// Dates are calendar days in YYYY-MM-DD format.
 type CreateStoryRequest struct {
 	ActorUserID *int64
 
@@ -117,7 +117,7 @@ type CreateStoryRequest struct {
 }
 
 // UpdateStoryRequest carries PATCH-style story fields; nil leaves a field unchanged.
-// Dates use YYYY-MM-DD in the server's local timezone.
+// Dates are calendar days in YYYY-MM-DD format.
 type UpdateStoryRequest struct {
 	ActorUserID *int64
 	// IfMatch, if not nil, lists the entity tags of which the story must have one.
@@ -187,7 +187,12 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 		return nil, err
 	}
 
-	startDate, endDate, err := s.parseDateUpdates(req)
+	startDate, err := parseOptionalStoryDate("start_date", req.StartDate)
+	if err != nil {
+		return nil, err
+	}
+
+	endDate, err := parseOptionalStoryDate("end_date", req.EndDate)
 	if err != nil {
 		return nil, err
 	}
@@ -205,8 +210,8 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 		Text:        req.Text,
 		VoiceID:     req.VoiceID,
 		Status:      req.Status,
-		StartDate:   (*models.Date)(startDate),
-		EndDate:     (*models.Date)(endDate),
+		StartDate:   startDate,
+		EndDate:     endDate,
 		Weekdays:    req.Weekdays,
 		Metadata:    req.Metadata,
 		IsBreaking:  req.IsBreaking,
@@ -230,7 +235,7 @@ func dateOrderError(field string) error {
 	return apperrors.Invalid(field, apperrors.CodeDateOrder, "end_date cannot be before start_date")
 }
 
-// parseStoryDate parses a YYYY-MM-DD date to midnight UTC, as models.Date holds it.
+// parseStoryDate returns midnight UTC for a YYYY-MM-DD calendar date.
 func parseStoryDate(field, value string) (time.Time, error) {
 	parsed, err := time.Parse(time.DateOnly, value)
 	if err != nil {
@@ -239,26 +244,17 @@ func parseStoryDate(field, value string) (time.Time, error) {
 	return parsed, nil
 }
 
-func (s *StoryService) parseDateUpdates(req *UpdateStoryRequest) (*time.Time, *time.Time, error) {
-	var startDate, endDate *time.Time
-
-	if req.StartDate != nil {
-		parsed, err := parseStoryDate("start_date", *req.StartDate)
-		if err != nil {
-			return nil, nil, err
-		}
-		startDate = &parsed
+// parseOptionalStoryDate is parseStoryDate for an update, where nil leaves the
+// date unchanged.
+func parseOptionalStoryDate(field string, value *string) (*models.Date, error) {
+	if value == nil {
+		return nil, nil
 	}
-
-	if req.EndDate != nil {
-		parsed, err := parseStoryDate("end_date", *req.EndDate)
-		if err != nil {
-			return nil, nil, err
-		}
-		endDate = &parsed
+	parsed, err := parseStoryDate(field, *value)
+	if err != nil {
+		return nil, err
 	}
-
-	return startDate, endDate, nil
+	return (*models.Date)(&parsed), nil
 }
 
 // GetByID loads a story and maps repository misses to a domain not-found error.

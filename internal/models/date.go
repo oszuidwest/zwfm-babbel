@@ -6,8 +6,8 @@ import (
 )
 
 // Date is a calendar day, serialized as YYYY-MM-DD without timezone conversion.
-// It holds midnight UTC, as the database driver returns it: local midnight does
-// not exist on a day when daylight saving time starts at 00:00.
+// Parsing and database reads use midnight UTC, because daylight saving time can
+// skip local midnight.
 type Date time.Time
 
 // MarshalJSON implements json.Marshaler for a calendar date.
