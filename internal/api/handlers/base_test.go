@@ -288,7 +288,7 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 		{
 			name:       "dependency blocks delete",
 			respond:    serviceError(apperrors.TranslateRepoError("Voice", apperrors.OpDelete, blockedDelete)),
-			wantStatus: http.StatusConflict, wantLevel: "DEBUG", wantType: "has_dependencies", wantCause: blockedDelete.Error(),
+			wantStatus: http.StatusConflict, wantLevel: "DEBUG", wantType: "conflict", wantCause: blockedDelete.Error(),
 		},
 		{
 			name:       "body validation",
@@ -484,10 +484,10 @@ func TestHandleServiceError_ContractStatuses(t *testing.T) {
 			wantCode:   apperrors.CodeTooLong,
 		},
 		{
-			name:       "state conflict",
-			err:        apperrors.Conflict("story.no_text", "Story has no text for TTS generation", "Add text"),
+			name:       "dependency blocks delete",
+			err:        apperrors.TranslateRepoError("Voice", apperrors.OpDelete, repository.ErrForeignKeyViolation),
 			wantStatus: http.StatusConflict,
-			wantCode:   "story.no_text",
+			wantCode:   "voice.has_dependencies",
 		},
 		{
 			name:       "story changed since If-Match",

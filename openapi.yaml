@@ -6006,7 +6006,7 @@ components:
                 detail: "cannot delete Station: has associated assets, bulletins or station_voices"
                 instance: "/api/v1/stations/1"
                 code: "station.has_dependencies"
-                hint: "Delete or reassign the associated assets, bulletins or station_voices first"
+                hint: "A station with bulletins cannot be deleted. Without bulletins, delete its assets and station-voices first"
             last_admin:
               summary: Deleting the last admin user
               value:

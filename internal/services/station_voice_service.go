@@ -80,6 +80,10 @@ func (s *StationVoiceService) GetByID(ctx context.Context, id int64) (*models.St
 func (s *StationVoiceService) Delete(ctx context.Context, id int64, slots []string) error {
 	if len(slots) == 0 {
 		err := s.stationVoiceRepo.Delete(ctx, id)
+		if errors.Is(err, repository.ErrForeignKeyViolation) {
+			return apperrors.DependencyWithCause("StationVoice", "assets",
+				"Delete its assets first, or name their slots in the assets query parameter", err)
+		}
 		return apperrors.TranslateRepoErrorWithID("StationVoice", id, apperrors.OpDelete, err)
 	}
 	return inTransaction(ctx, s.txManager, "StationVoice", apperrors.OpDelete, func(txCtx context.Context) error {
