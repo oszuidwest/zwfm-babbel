@@ -390,8 +390,9 @@ func TestBulletinService_BacktimeNeedsRecordedEnding(t *testing.T) {
 	for _, loop := range [][2]*float64{{nil, nil}, {new(0.5), new(3.0)}} {
 		jingle.LoopStart, jingle.LoopEnd = loop[0], loop[1]
 		f.saveAsset(t, models.AssetScopeStationVoice, added.ID, jingle, "sine=frequency=200:duration=3")
-		if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
-			t.Errorf("Create() = %v, want a bulletin by the voice with a recorded ending", err)
+		bulletin, err := f.service.Create(t.Context(), f.stationID)
+		if err != nil || bulletin.VoiceID == nil || *bulletin.VoiceID == added.VoiceID {
+			t.Errorf("Create() = %+v, %v, want a bulletin by the voice with a recorded ending", bulletin, err)
 		}
 	}
 }
