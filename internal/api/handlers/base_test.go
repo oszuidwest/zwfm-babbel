@@ -288,7 +288,7 @@ func TestErrorLogLevelsByClass(t *testing.T) {
 		{
 			name:       "dependency blocks delete",
 			respond:    serviceError(apperrors.TranslateRepoError("Voice", apperrors.OpDelete, blockedDelete)),
-			wantStatus: http.StatusConflict, wantLevel: "DEBUG", wantType: "has_dependencies", wantCause: blockedDelete.Error(),
+			wantStatus: http.StatusConflict, wantLevel: "DEBUG", wantType: "conflict", wantCause: blockedDelete.Error(),
 		},
 		{
 			name:       "body validation",

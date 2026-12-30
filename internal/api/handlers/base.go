@@ -151,16 +151,6 @@ func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 		return
 	}
 
-	if dependency, ok := errors.AsType[*apperrors.DependencyError](err); ok {
-		logErrorWithCause(dependency.Resource, "has_dependencies", err, dependency.Unwrap())
-		utils.ProblemExtended(c, http.StatusConflict,
-			dependency.Error(),
-			strings.ToLower(dependency.Resource)+".has_dependencies",
-			dependency.Hint,
-		)
-		return
-	}
-
 	if validation, ok := errors.AsType[*apperrors.ValidationError](err); ok {
 		logErrorWithCause(strings.ToLower(fallbackResource), "validation_failed", err, validation.Unwrap())
 		utils.ProblemValidationError(c, "The request contains invalid data", validation.Errors...)
@@ -344,7 +334,7 @@ func conflictType(code string) string {
 // failures log at Error.
 func errorLevel(errorType string) slog.Level {
 	switch errorType {
-	case "not_found", "duplicate", "has_dependencies", "modified", "validation_failed", "conflict", "deleted", "client_canceled":
+	case "not_found", "duplicate", "modified", "validation_failed", "conflict", "deleted", "client_canceled":
 		// Client errors and disconnects: the response tells the client what
 		// to fix, or nobody reads it, and the access log records the status.
 		return slog.LevelDebug

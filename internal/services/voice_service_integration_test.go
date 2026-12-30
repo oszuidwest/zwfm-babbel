@@ -60,7 +60,8 @@ func TestDeleteRefusesReferencedRow(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.run(t, testutil.OpenIntegrationDB(t))
-			if _, ok := errors.AsType[*apperrors.DependencyError](err); !ok || !errors.Is(err, repository.ErrForeignKeyViolation) {
+			conflict, ok := errors.AsType[*apperrors.ConflictError](err)
+			if !ok || !strings.HasSuffix(conflict.Code, ".has_dependencies") || !errors.Is(err, repository.ErrForeignKeyViolation) {
 				t.Fatalf("Delete() = %v, want a dependency error wrapping ErrForeignKeyViolation", err)
 			}
 		})

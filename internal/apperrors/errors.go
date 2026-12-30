@@ -66,28 +66,6 @@ func DuplicateWithCause(resource, field, value string, cause error) *DuplicateEr
 	return &DuplicateError{Resource: resource, Field: field, Value: value, cause: cause}
 }
 
-// DependencyError indicates the resource cannot be deleted due to dependencies.
-type DependencyError struct {
-	Resource   string
-	Dependency string
-	// Hint tells the client what it can do about the dependency.
-	Hint  string
-	cause error
-}
-
-// Error formats the dependency that blocks deletion.
-func (e *DependencyError) Error() string {
-	return fmt.Sprintf("cannot delete %s: has associated %s", e.Resource, e.Dependency)
-}
-
-// Unwrap exposes the captured dependency-check cause for errors.Is/As.
-func (e *DependencyError) Unwrap() error { return e.cause }
-
-// DependencyWithCause creates a DependencyError with an underlying cause.
-func DependencyWithCause(resource, dependency, hint string, cause error) *DependencyError {
-	return &DependencyError{Resource: resource, Dependency: dependency, Hint: hint, cause: cause}
-}
-
 // Field-error codes identify why a request value was rejected. The list is
 // closed: clients may branch on these values.
 const (
@@ -173,6 +151,13 @@ func Conflict(code, message, hint string) *ConflictError {
 // ConflictWithCause creates a ConflictError with an underlying cause.
 func ConflictWithCause(code, message, hint string, cause error) *ConflictError {
 	return &ConflictError{Code: code, Message: message, Hint: hint, cause: cause}
+}
+
+// DependencyWithCause creates the ConflictError of a delete that dependency
+// blocks. The hint names what the client can do about it.
+func DependencyWithCause(resource, dependency, hint string, cause error) *ConflictError {
+	return ConflictWithCause(strings.ToLower(resource)+".has_dependencies",
+		fmt.Sprintf("cannot delete %s: has associated %s", resource, dependency), hint, cause)
 }
 
 // ModifiedError reports a conditional write whose If-Match names no current
