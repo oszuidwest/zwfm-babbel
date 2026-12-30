@@ -21,36 +21,14 @@ describe('Voices', () => {
   generateQueryTests(voicesSchema, setupQueryTestData);
   generateValidationTests(voicesSchema);
 
-  describe('Voice with Associated Stories', () => {
-    let voiceId;
+  test('when deleting voice with stories, then returns dependency conflict', async () => {
+    const voice = await global.helpers.createVoice(global.resources, 'AssociatedVoice');
+    await global.helpers.createStory(global.resources, { voice_id: voice.id });
 
-    beforeAll(async () => {
-      const voice = await global.helpers.createVoice(global.resources, 'AssociatedVoice');
-      voiceId = voice.id;
-    });
-
-    test('when deleting voice with stories, then returns dependency conflict', async () => {
-      const storyData = {
-        title: 'Voice Association Test Story',
-        text: 'Test content for voice association.',
-        voice_id: voiceId,
-        status: 'active',
-        start_date: new Date().toISOString().split('T')[0],
-        end_date: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        weekdays: 127
-      };
-
-      const storyResponse = await global.api.apiCall('POST', '/stories', storyData);
-      expect(storyResponse.status).toBe(201);
-
-      global.resources.track('stories', storyResponse.data.id);
-
-      const deleteResponse = await global.api.apiCall('DELETE', `/voices/${voiceId}`);
-
-      expect(deleteResponse.status).toBe(409);
-      expect(deleteResponse.data.code).toBe('voice.has_dependencies');
-      expect(deleteResponse.data.detail).toContain('stories, recordings or station_voices');
-      expect(deleteResponse.data.hint).toContain('Give its stories another voice');
-    });
+    const deleteResponse = await global.api.apiCall('DELETE', `/voices/${voice.id}`);
+    expect(deleteResponse.status).toBe(409);
+    expect(deleteResponse.data.code).toBe('voice.has_dependencies');
+    expect(deleteResponse.data.detail).toContain('stories, recordings or station_voices');
+    expect(deleteResponse.data.hint).toContain('Give its stories another voice');
   });
 });
