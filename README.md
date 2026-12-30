@@ -256,6 +256,8 @@ Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with fo
 
 The import runs at startup, before migration 5 drops the old columns. If a configured file is missing or a cue falls outside its recording, Babbel logs the station, voice and slot, keeps the old columns and starts without migration 5. Restore the file, upload the slot to `/api/v1/station-voices/{id}/assets/{slot}`, or delete the station-voice after removing all its assets, then restart. `-check-migrations` only reports that migration 5 is pending; the startup log names what holds it.
 
+The old files, `station_<id>_voice_<id>_jingle.wav`, `_intro.wav` and `_outro.wav` in `audio/processed`, stay on disk, because Babbel 1.x needs them if you go back. Delete them yourself once `schema_migrations` records version 5 and you will not go back to 1.x. The imported assets keep working without them. An imported asset and its old file share the same data, so that disk space comes free only when both are gone.
+
 ### Audio tools
 
 Babbel uses FFmpeg for the audio mixing, the loudness normalization, and the audio analysis.
