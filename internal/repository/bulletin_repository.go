@@ -11,6 +11,7 @@ import (
 // CreateBulletinParams holds the parameters for creating a new bulletin.
 type CreateBulletinParams struct {
 	StationID  int64
+	VoiceID    int64
 	Filename   string
 	AudioFile  string
 	Duration   float64
@@ -34,6 +35,7 @@ func NewBulletinRepository(db *gorm.DB) *BulletinRepository {
 func (r *BulletinRepository) Create(ctx context.Context, params CreateBulletinParams) (int64, error) {
 	bulletin := &models.Bulletin{
 		StationID:       params.StationID,
+		VoiceID:         &params.VoiceID,
 		Filename:        params.Filename,
 		AudioFile:       params.AudioFile,
 		DurationSeconds: params.Duration,
@@ -49,9 +51,9 @@ func (r *BulletinRepository) Create(ctx context.Context, params CreateBulletinPa
 	return bulletin.ID, nil
 }
 
-// GetByID retrieves a bulletin by ID with its associated station.
+// GetByID retrieves a bulletin by ID with its station and voice.
 func (r *BulletinRepository) GetByID(ctx context.Context, id int64) (*models.Bulletin, error) {
-	return r.GetByIDWithJoins(ctx, id, "Station")
+	return r.GetByIDWithJoins(ctx, id, "Station", "Voice")
 }
 
 // GetLatest retrieves the most recent unpurged bulletin for a station.
@@ -64,6 +66,7 @@ func (r *BulletinRepository) GetLatest(
 
 	query := r.db.WithContext(ctx).
 		Joins("Station").
+		Joins("Voice").
 		Where("bulletins.station_id = ?", stationID).
 		Where("bulletins.file_purged_at IS NULL")
 
@@ -125,10 +128,10 @@ var bulletinFieldMapping = FieldMapping{
 
 var bulletinSearchFields = []string{"bulletins.filename"}
 
-// listBulletins lists the bulletins that db selects, with their station.
+// listBulletins lists the bulletins that db selects, with their station and voice.
 func listBulletins(db *gorm.DB, query *ListQuery) (*ListResult[models.Bulletin], error) {
 	return ApplyListQuery[models.Bulletin](db.Model(&models.Bulletin{}), query, bulletinFieldMapping, bulletinSearchFields,
-		[]SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}}, "Station")
+		[]SortField{{Field: "created_at", Direction: SortDesc}, {Field: "id", Direction: SortDesc}}, "Station", "Voice")
 }
 
 // List retrieves bulletins with pagination, filtering, and sorting.

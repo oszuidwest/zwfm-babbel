@@ -118,8 +118,8 @@ curl -b cookies.txt -X POST http://localhost:8080/api/v1/voices \
   -H "Content-Type: application/json" \
   -d '{"name":"Main Newsreader"}'
 
-# Link the voice to the station. A bulletin only uses stories whose voice is linked
-# to the station. Its audio is optional, see Station-Voice Assets below.
+# Link the voice to the station. A bulletin only uses recordings by voices that are
+# linked to the station. Its audio is optional, see Station-Voice Assets below.
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/station-voices \
   -H "Content-Type: application/json" \
   -d '{"station_id":1,"voice_id":1}'
@@ -154,8 +154,8 @@ curl -b cookies.txt -X POST http://localhost:8080/api/v1/stories \
     "status": "active"
   }'
 
-# Upload audio separately (replace 1 with the story ID from previous response)
-curl -b cookies.txt -X POST http://localhost:8080/api/v1/stories/1/audio \
+# Upload audio separately (replace the first 1 with the story ID from previous response, the second with the voice ID)
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/stories/1/audio/1 \
   -F "audio=@test.wav"
 ```
 
@@ -265,7 +265,7 @@ A newer MySQL version in the compose file upgrades the database files on its fir
 - Verify FFmpeg: `docker compose exec babbel ffmpeg -version`
 - Ensure stories have audio files uploaded
 - Check that stories are scheduled for the current day, by their dates and their weekdays
-- Check that the voice of each story is linked to the station in `/api/v1/station-voices`
+- Check that one voice recorded enough stories for all story blocks, and is linked to the station in `/api/v1/station-voices`
 - For TTS, verify `BABBEL_ELEVENLABS_API_KEY` is set and the selected voice has an `elevenlabs_voice_id`
 - If `GET /api/v1/settings/tts` returns `tts_settings.not_initialized`, restore the `tts_settings` table from the database backup; with `tts_settings.row_missing`, restore its row with `id = 1`
 
@@ -297,7 +297,7 @@ curl reads `[` and `]` in a URL as a range, so the examples with brackets use `-
 # List stories of every status, without deleted ones
 curl -b cookies.txt "http://localhost:8080/api/v1/stories"
 
-# Filter stories by voice
+# Filter stories by default voice; filter[recorded_by]=1 gives the stories that voice 1 recorded
 curl -g -b cookies.txt "http://localhost:8080/api/v1/stories?filter[voice_id]=1"
 
 # Get stories with Monday in weekdays (a bitmask, Monday is 2), of any status or date

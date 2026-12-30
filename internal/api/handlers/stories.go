@@ -29,7 +29,7 @@ func (h *Handlers) ListStories(c *gin.Context) {
 	utils.PaginatedListResponse(c, params, result)
 }
 
-// GetStory returns a story with its voice and computed audio URL.
+// GetStory returns a story with its voice and its recordings.
 func (h *Handlers) GetStory(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok || !utils.RejectQueryParams(c) {
@@ -288,7 +288,7 @@ func deleteEventIDError(id utils.Optional[int64], deletedAt *string) *apperrors.
 }
 
 // GenerateStoryTTS generates audio for a story using text-to-speech.
-// Pass ?force=true to overwrite existing audio.
+// Pass ?force=true to overwrite the voice's existing recording.
 func (h *Handlers) GenerateStoryTTS(c *gin.Context) {
 	if !h.requireTTSEnabled(c) {
 		return
@@ -328,7 +328,7 @@ func (h *Handlers) GenerateStoryTTS(c *gin.Context) {
 	storyAudioCreated(c, revision, "TTS audio generated successfully")
 }
 
-// optionalVoiceID reads the voice_id query parameter that sets the voice with new audio.
+// optionalVoiceID reads the voice_id query parameter that selects a recording's voice.
 func optionalVoiceID(c *gin.Context) (*int64, bool) {
 	raw, ok := utils.SingleQueryValue(c, "voice_id")
 	if _, present := c.GetQuery("voice_id"); !ok || !present {

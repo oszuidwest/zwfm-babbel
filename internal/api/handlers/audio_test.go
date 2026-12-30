@@ -25,7 +25,7 @@ type audioPathRepository struct {
 	err  error
 }
 
-func (r audioPathRepository) GetFilePath(context.Context, string, int64) (string, error) {
+func (r audioPathRepository) GetFilePath(context.Context, string, int64, int64) (string, error) {
 	return r.path, r.err
 }
 
@@ -75,7 +75,7 @@ func TestServeAudioLogsServerFailures(t *testing.T) {
 			h := &Handlers{audioRepo: tt.repo, config: &config.Config{Audio: config.AudioConfig{ProcessedPath: processed}}}
 			router := gin.New()
 			router.GET("/stories/:id/audio", func(c *gin.Context) {
-				h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
+				h.ServeAudio(c, AudioConfig{TableName: "stories"})
 			})
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/stories/1/audio", nil))
@@ -107,7 +107,7 @@ func TestServeAudio_MissingFileLogsWarning(t *testing.T) {
 	c, recorder := newProblemContext(t)
 	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/stories/7/audio", nil)
 	c.Params = gin.Params{{Key: "id", Value: "7"}}
-	h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
+	h.ServeAudio(c, AudioConfig{TableName: "stories"})
 
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNotFound)
@@ -133,7 +133,7 @@ func TestServeAudio_DirectoryReturnsProblem(t *testing.T) {
 	h := &Handlers{audioRepo: audioPathRepository{path: "story.wav"}, config: &config.Config{Audio: config.AudioConfig{ProcessedPath: dir}}}
 	c, recorder := newProblemContext(t)
 	c.Params = gin.Params{{Key: "id", Value: "7"}}
-	h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
+	h.ServeAudio(c, AudioConfig{TableName: "stories"})
 	if recorder.Code != http.StatusInternalServerError || recorder.Header().Get("Content-Disposition") != "" {
 		t.Fatalf("status = %d, headers = %v", recorder.Code, recorder.Header())
 	}
@@ -163,7 +163,7 @@ func TestServeAudio_UnreadableFileReturnsProblem(t *testing.T) {
 	h := &Handlers{audioRepo: audioPathRepository{path: "unreadable.wav"}, config: &config.Config{Audio: config.AudioConfig{ProcessedPath: dir}}}
 	c, recorder := newProblemContext(t)
 	c.Params = gin.Params{{Key: "id", Value: "7"}}
-	h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
+	h.ServeAudio(c, AudioConfig{TableName: "stories"})
 	if recorder.Code != http.StatusInternalServerError || recorder.Header().Get("Content-Disposition") != "" {
 		t.Fatalf("status = %d, headers = %v", recorder.Code, recorder.Header())
 	}
@@ -190,7 +190,7 @@ func TestServeAudio_RangeResponses(t *testing.T) {
 		wantHeaders map[string]string
 	}{
 		{name: "range", headers: http.Header{"Range": {"bytes=2-4"}}, wantStatus: http.StatusPartialContent, wantBody: "234",
-			wantHeaders: map[string]string{"Content-Type": "audio/wav"}},
+			wantHeaders: map[string]string{"Content-Type": "audio/wav", "Content-Disposition": `inline; filename="story.wav"`}},
 		{name: "malformed", headers: http.Header{"Range": {"bytes=x"}}, wantStatus: http.StatusRequestedRangeNotSatisfiable,
 			wantHeaders: map[string]string{"Content-Range": "bytes */10", "Cache-Control": "no-store", "Content-Disposition": ""}},
 		{name: "not modified before range", headers: http.Header{"Range": {"bytes=x"}, "If-None-Match": {"*"}}, wantStatus: http.StatusNotModified},
@@ -202,7 +202,7 @@ func TestServeAudio_RangeResponses(t *testing.T) {
 			c.Params = gin.Params{{Key: "id", Value: "7"}}
 			c.Request.Header = tt.headers
 			c.Header("Cache-Control", "no-store")
-			h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
+			h.ServeAudio(c, AudioConfig{TableName: "stories"})
 			c.Writer.WriteHeaderNow()
 			if recorder.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d", recorder.Code, tt.wantStatus)

@@ -2,7 +2,7 @@ const fs = require('fs');
 const { spawnSync } = require('child_process');
 const storiesSchema = require('../lib/schemas/stories.schema');
 const { generateQueryTests, generateTrashedTests } = require('../lib/generators');
-const { createMySQLExecutor, sqlInteger } = require('../lib/MySQLHelper');
+const { createMySQLExecutor } = require('../lib/MySQLHelper');
 
 const NONEXISTENT_STORY_ID = 2147483647;
 
@@ -213,7 +213,7 @@ describe('Stories', () => {
       ['PUT title', 'PUT', '', { title: 'Changed' }],
       ['PUT start_date', 'PUT', '', { start_date: '2026-09-27' }],
       ['PATCH status', 'PATCH', '', { status: 'draft' }],
-      ['POST audio', 'POST', '/audio', null]
+      ['POST audio', 'POST', '/audio/1', null]
     ])('%s distinguishes deleted and missing stories', async (name, method, suffix, body) => {
       const story = await createStoryWithDeps(name, 'To be deleted', 'WriteVoice');
       const deletion = await global.api.apiCall('DELETE', `/stories/${story.id}`);
@@ -261,21 +261,23 @@ describe('Stories', () => {
         voice_id: voice.id
       });
       const path = `/stories/${story.id}`;
+      const audio = `${path}/audio/${voice.id}`;
       const download = async (url) => {
         const response = await global.api.apiCall('GET', url, null, { responseType: 'arraybuffer' });
         expect(response.status).toBe(200);
         return Buffer.from(response.data);
       };
-      const before = await download(`${path}/audio`);
+      const before = await download(audio);
       expect((await global.api.apiCall('DELETE', path)).status).toBe(204);
 
       const trash = await global.api.apiCall('GET', `/stories?trashed=only&filter[id]=${story.id}`);
       expect(trash.status).toBe(200);
-      expect(trash.data.data.map((item) => item.audio_url)).toEqual([`${path}/audio`]);
-      expect((await download(trash.data.data[0].audio_url)).equals(before)).toBe(true);
+      const [recording] = trash.data.data[0].recordings;
+      expect(recording.audio_url).toBe(audio);
+      expect((await download(recording.audio_url)).equals(before)).toBe(true);
 
       expect((await global.api.apiCall('PATCH', path, { deleted_at: '' })).status).toBe(200);
-      expect((await download(`${path}/audio`)).equals(before)).toBe(true);
+      expect((await download(audio)).equals(before)).toBe(true);
     });
 
     describe('restore with fields', () => {
@@ -539,7 +541,7 @@ describe('Stories', () => {
     beforeAll(() => {
       // Keep this file under 256 KiB. When the API rejects an upload without
       // reading it, Go reads at most that much before it closes the connection;
-      // a larger upload then sometimes fails with EPIPE instead of the 409.
+      // a larger upload then sometimes fails with EPIPE instead of the 422.
       global.helpers.createTestAudioFile(testAudio, 1);
     });
 
@@ -550,23 +552,23 @@ describe('Stories', () => {
     test('when uploading audio, then attached to story', async () => {
       const result = await createStoryWithDeps('AudioUpload', 'Has audio', 'AudioVoice');
 
-      const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, testAudio, 'audio');
+      const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio/${result.voiceId}`, {}, testAudio, 'audio');
 
       expect(uploadResponse.status).toBe(201);
 
       const getResponse = await global.api.apiCall('GET', `/stories/${result.id}`);
-      expect(getResponse.data.audio_file).not.toBe('');
+      expect(getResponse.data.recordings).toHaveLength(1);
     });
 
-    test('when the story has no voice, then returns 409 and stores no audio', async () => {
+    test('when the voice does not exist, then returns 422 and stores no audio', async () => {
       const story = await global.helpers.createStory(global.resources, { title: global.helpers.uniqueName('AudioNoVoice') });
 
-      const response = await global.api.uploadFile(`/stories/${story.id}/audio`, {}, testAudio, 'audio');
+      const response = await global.api.uploadFile(`/stories/${story.id}/audio/2147483647`, {}, testAudio, 'audio');
 
-      expect(response.status).toBe(409);
-      expect(response.data.code).toBe('story.no_voice');
+      expect(response.status).toBe(422);
+      expect(response.data.errors).toEqual([expect.objectContaining({ field: 'voice_id', code: 'not_found' })]);
       const after = await global.api.apiCall('GET', `/stories/${story.id}`);
-      expect(after.data.audio_file).toBe('');
+      expect(after.data.recordings).toEqual([]);
     });
 
     test('when uploading a file that is not audio, then returns 422 undecodable_audio', async () => {
@@ -575,26 +577,26 @@ describe('Stories', () => {
         fs.writeFileSync(notAudio, 'this is not audio\n');
         const result = await createStoryWithDeps('NotAudio', 'Reject non-audio', 'NotAudioVoice');
 
-        const response = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, notAudio, 'audio');
+        const response = await global.api.uploadFile(`/stories/${result.id}/audio/${result.voiceId}`, {}, notAudio, 'audio');
         expect(response.status).toBe(422);
         expect(response.data.errors).toEqual([expect.objectContaining({ field: 'audio', code: 'undecodable_audio' })]);
         const after = await global.api.apiCall('GET', `/stories/${result.id}`);
-        expect(after.data.audio_file).toBe('');
+        expect(after.data.recordings).toEqual([]);
       } finally {
         global.helpers.cleanupTempFile(notAudio);
       }
     });
 
-    // Audio downloads ignore query keys: the frontend loads /audio?v=<timestamp>
+    // Audio downloads ignore query keys: the frontend adds v=<timestamp>
     // after replacing the audio, to bypass the browser cache.
     test('when downloading audio with a cache-busting key, then returns the file', async () => {
       const outputAudio = `${global.helpers.uniqueName('/tmp/test_story_cache_bust')}.wav`;
       try {
         const result = await createStoryWithDeps('CacheBustAudio', 'Has audio', 'CacheBustVoice');
-        const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, testAudio, 'audio');
+        const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio/${result.voiceId}`, {}, testAudio, 'audio');
         expect(uploadResponse.status).toBe(201);
 
-        expect(await global.api.downloadFile(`/stories/${result.id}/audio?v=1`, outputAudio)).toBe(200);
+        expect(await global.api.downloadFile(`/stories/${result.id}/audio/${result.voiceId}?v=1`, outputAudio)).toBe(200);
       } finally {
         global.helpers.cleanupTempFile(outputAudio);
       }
@@ -608,7 +610,7 @@ describe('Stories', () => {
       try {
         runFFmpeg(['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono:d=1', '-y', inputAudio]);
         const result = await createStoryWithDeps('SilentAudio', 'Reject silence', 'SilentVoice');
-        const endpoint = `/stories/${result.id}/audio`;
+        const endpoint = `/stories/${result.id}/audio/${result.voiceId}`;
 
         const validUpload = await global.api.uploadFile(endpoint, {}, testAudio, 'audio');
         expect(validUpload.status).toBe(201);
@@ -619,7 +621,7 @@ describe('Stories', () => {
         expect(replacement.status).toBe(422);
         expect(replacement.data.errors).toEqual([expect.objectContaining({ field: 'audio', code: 'silent_audio' })]);
         const after = await global.api.apiCall('GET', `/stories/${result.id}`);
-        expect(after.data.duration_seconds).toBe(before.data.duration_seconds);
+        expect(after.data.recordings).toEqual(before.data.recordings);
         expect(after.data.updated_at).toBe(before.data.updated_at);
         expect(await global.api.downloadFile(endpoint, afterAudio)).toBe(200);
         expect(fs.readFileSync(afterAudio)).toEqual(fs.readFileSync(beforeAudio));
@@ -630,13 +632,32 @@ describe('Stories', () => {
       }
     });
 
-    test('when fetching story, then audio fields present', async () => {
-      const result = await createStoryWithDeps('AudioFields', 'Check fields', 'FieldsVoice');
+    test('when two voices record a story, then each keeps, serves and loses its own recording', async () => {
+      const first = await global.helpers.createVoice(global.resources, 'FirstReader');
+      const second = await global.helpers.createVoice(global.resources, 'SecondReader');
+      const story = await global.helpers.createStoryWithAudio(global.resources, {
+        title: global.helpers.uniqueName('TwoReaders'), voice_id: first.id
+      });
+      const audio = `/stories/${story.id}/audio`;
 
-      const response = await global.api.apiCall('GET', `/stories/${result.id}`);
+      expect((await global.api.apiCall('GET', `${audio}/${second.id}`)).status).toBe(404);
+      const toRecord = `/stories?filter[id]=${story.id}&filter[recorded_by][ne]=${second.id}`;
+      expect((await global.api.apiCall('GET', toRecord)).data.total).toBe(1);
 
-      expect(response.data).toHaveProperty('audio_url');
-      expect(response.data).toHaveProperty('audio_file');
+      expect((await global.api.uploadFile(`${audio}/${second.id}`, {}, testAudio, 'audio')).status).toBe(201);
+      expect((await global.api.apiCall('GET', toRecord)).data.total).toBe(0);
+      const { data: both } = await global.api.apiCall('GET', `/stories/${story.id}`);
+      expect(both.voice_id).toBe(first.id);
+      expect(both.recordings.map((recording) => recording.voice_id)).toEqual([first.id, second.id]);
+
+      const deleted = await global.api.apiCall('DELETE', `${audio}/${first.id}`);
+      expect(deleted.status).toBe(204);
+      const { data: left, headers } = await global.api.apiCall('GET', `/stories/${story.id}`);
+      expect(deleted.headers.etag).toBe(headers.etag);
+      expect(left.recordings.map((recording) => recording.voice_id)).toEqual([second.id]);
+      expect((await global.api.apiCall('GET', left.recordings[0].audio_url)).status).toBe(200);
+      expect((await global.api.apiCall('GET', `${audio}/${first.id}`)).status).toBe(404);
+      expect((await global.api.apiCall('DELETE', `${audio}/${first.id}`)).status).toBe(404);
     });
 
     test('when uploading quiet story audio, then normalizes loudness to -16 LUFS', async () => {
@@ -652,10 +673,10 @@ describe('Stories', () => {
           'LoudnessVoice'
         );
 
-        const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio`, {}, inputAudio, 'audio');
+        const uploadResponse = await global.api.uploadFile(`/stories/${result.id}/audio/${result.voiceId}`, {}, inputAudio, 'audio');
         expect(uploadResponse.status).toBe(201);
 
-        const downloadStatus = await global.api.downloadFile(`/stories/${result.id}/audio`, outputAudio);
+        const downloadStatus = await global.api.downloadFile(`/stories/${result.id}/audio/${result.voiceId}`, outputAudio);
         expect(downloadStatus).toBe(200);
 
         const { integratedLUFS, truePeakDBTP } = measureLoudness(outputAudio);
@@ -672,26 +693,19 @@ describe('Stories', () => {
     const testAudio = `/tmp/test_has_audio_filter_${process.pid}.wav`;
     // Unique prefix scopes every list query to this block's fixtures.
     const titlePrefix = `HasAudioFilter_${Date.now()}`;
-    let withAudioId, withoutAudioId, nullAudioId;
+    let withAudioId, withoutAudioId;
 
     beforeAll(async () => {
       global.helpers.createTestAudioFile(testAudio, 1);
 
       const withAudio = await createStoryWithDeps(`${titlePrefix} uploaded`, 'With audio', 'HasAudioVoice1');
       const withoutAudio = await createStoryWithDeps(`${titlePrefix} empty`, 'Without audio', 'HasAudioVoice2');
-      const nullAudio = await createStoryWithDeps(`${titlePrefix} null`, 'NULL audio', 'HasAudioVoice3');
 
-      const uploadResponse = await global.api.uploadFile(`/stories/${withAudio.id}/audio`, {}, testAudio, 'audio');
+      const uploadResponse = await global.api.uploadFile(`/stories/${withAudio.id}/audio/${withAudio.voiceId}`, {}, testAudio, 'audio');
       expect(uploadResponse.status).toBe(201);
-
-      // SQL is needed to test NULL audio_file values; the API writes strings.
-      createMySQLExecutor().execSQL(
-        `UPDATE stories SET audio_file = NULL WHERE id = ${sqlInteger(nullAudio.id, 'story ID')}`
-      );
 
       withAudioId = withAudio.id;
       withoutAudioId = withoutAudio.id;
-      nullAudioId = nullAudio.id;
     });
 
     afterAll(() => {
@@ -711,8 +725,8 @@ describe('Stories', () => {
       expect(await listScopedIds('true')).toEqual([withAudioId]);
     });
 
-    test('when filtering has_audio=false, then includes empty and NULL audio stories', async () => {
-      expect((await listScopedIds('false')).sort()).toEqual([withoutAudioId, nullAudioId].sort());
+    test('when filtering has_audio=false, then returns only stories without audio', async () => {
+      expect(await listScopedIds('false')).toEqual([withoutAudioId]);
     });
 
     test('when filtering has_audio with non-boolean value, then returns 422', async () => {

@@ -26,7 +26,7 @@ func TestBulletinService_SaveWithDeletedStoryIsConflict(t *testing.T) {
 	_, err := service.saveBulletinToDatabase(t.Context(), saveBulletinParams{
 		StationID:    station.ID,
 		BulletinPath: t.Name() + ".wav",
-		Stories:      []repository.BulletinStoryData{{ID: math.MaxInt32}},
+		Stories:      []repository.BulletinStoryData{{ID: math.MaxInt32, VoiceID: createNamedVoice(t, db, t.Name()).ID}},
 	}, nil)
 	conflict, ok := errors.AsType[*apperrors.ConflictError](err)
 	if !ok || conflict.Code != "bulletin.reference_missing" {

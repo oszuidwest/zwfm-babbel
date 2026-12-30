@@ -48,6 +48,23 @@ func OpenIntegrationDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+// OpenIntegrationTx is OpenIntegrationDB with a transaction that is rolled
+// back after the test, so writes leave no data.
+func OpenIntegrationTx(t *testing.T) *gorm.DB {
+	t.Helper()
+
+	tx := OpenIntegrationDB(t).Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	t.Cleanup(func() {
+		if err := tx.Rollback().Error; err != nil {
+			t.Error(err)
+		}
+	})
+	return tx
+}
+
 // RejectAuditWrites fails every audit_events insert on db with the current err().
 func RejectAuditWrites(t *testing.T, db *gorm.DB, err func() error) {
 	t.Helper()

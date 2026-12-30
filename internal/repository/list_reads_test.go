@@ -80,15 +80,15 @@ func TestListsJoinNamesOnlyOnThePage(t *testing.T) {
 		{"bulletins", func(db *gorm.DB) error {
 			_, err := NewBulletinRepository(db).List(t.Context(), query)
 			return err
-		}, stationName, "SELECT count(*) FROM `bulletins`"},
+		}, stationName + voiceName, "SELECT count(*) FROM `bulletins`"},
 		{"bulletins of a station", func(db *gorm.DB) error {
 			_, err := NewBulletinRepository(db).GetStationBulletins(t.Context(), 1, query)
 			return err
-		}, stationName, "SELECT count(*) FROM `bulletins` WHERE bulletins.station_id = ?"},
+		}, stationName + voiceName, "SELECT count(*) FROM `bulletins` WHERE bulletins.station_id = ?"},
 		{"bulletins of a story", func(db *gorm.DB) error {
 			_, err := NewBulletinRepository(db).GetStoryBulletinHistory(t.Context(), 1, query)
 			return err
-		}, stationName, "SELECT count(*) FROM `bulletins` JOIN bulletin_stories ON bulletins.id = bulletin_stories.bulletin_id WHERE bulletin_stories.story_id = ?"},
+		}, stationName + voiceName, "SELECT count(*) FROM `bulletins` JOIN bulletin_stories ON bulletins.id = bulletin_stories.bulletin_id WHERE bulletin_stories.story_id = ?"},
 		{"station voices", func(db *gorm.DB) error {
 			_, err := NewStationVoiceRepository(db).List(t.Context(), query)
 			return err

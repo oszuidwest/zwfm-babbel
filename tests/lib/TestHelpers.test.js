@@ -131,7 +131,7 @@ describe('TestHelpers', () => {
     jest.spyOn(helpers, 'createTestAudioFile').mockImplementation(() => {});
     jest.spyOn(helpers, 'createStory').mockResolvedValue({ id: 40 });
     jest.spyOn(helpers, 'cleanupTempFile').mockImplementation(() => {});
-    await expect(helpers.createStoryWithAudio({ track: jest.fn() }, {})).rejects.toThrow('POST /stories/40/audio failed: HTTP 422; body {"errors":[{"code":"undecodable_audio"}]}');
+    await expect(helpers.createStoryWithAudio({ track: jest.fn() }, { voice_id: 3 })).rejects.toThrow('POST /stories/40/audio/3 failed: HTTP 422; body {"errors":[{"code":"undecodable_audio"}]}');
     expect(helpers.cleanupTempFile).toHaveBeenCalledTimes(1);
   });
 

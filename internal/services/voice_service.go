@@ -83,12 +83,12 @@ func (s *VoiceService) Update(ctx context.Context, id int64, req *UpdateVoiceReq
 	return s.GetByID(ctx, id)
 }
 
-// Delete removes a voice. The foreign keys from stories and station_voices
-// refuse it while either still references the voice.
+// Delete removes a voice. The foreign keys from stories, story_recordings and
+// station_voices refuse it while any still references the voice.
 func (s *VoiceService) Delete(ctx context.Context, id int64) error {
 	err := s.repo.Delete(ctx, id)
 	if errors.Is(err, repository.ErrForeignKeyViolation) {
-		return apperrors.DependencyWithCause("Voice", "stories or station_voices", err)
+		return apperrors.DependencyWithCause("Voice", "stories, recordings or station_voices", err)
 	}
 	return apperrors.TranslateRepoErrorWithID("Voice", id, apperrors.OpDelete, err)
 }

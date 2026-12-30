@@ -39,9 +39,12 @@ const (
 	filterBitmask filterType = "bitmask"
 	// filterEnum accepts only the field's Enum values.
 	filterEnum filterType = "enum"
-	// filterPresence is a boolean SQL expression that treats NULL and "" as
-	// absent. Only eq/ne apply, and applySorting rejects it.
+	// filterPresence is a boolean SQL expression that tests whether a related
+	// row exists. Only eq/ne apply, and applySorting rejects it.
 	filterPresence filterType = "presence"
+	// filterMember is a filterPresence whose expression has a ? for the integer
+	// that the related row must have.
+	filterMember filterType = "member"
 )
 
 // SortDirection represents ascending or descending sort order.
@@ -305,7 +308,7 @@ func applySorting(db *gorm.DB, userSort, defaultSort []SortField, fieldMapping F
 	}
 	for _, sf := range userSort {
 		field, ok := fieldMapping[sf.Field]
-		if !ok || field.Type == filterPresence {
+		if !ok || field.Type == filterPresence || field.Type == filterMember {
 			return nil, &UnknownFieldError{Kind: "sort", Key: "sort", Field: sf.Field}
 		}
 		db = db.Order(field.Column + " " + sortDirectionSQL(sf.Direction))
@@ -349,7 +352,10 @@ func applyFilterCondition(db *gorm.DB, filter FilterCondition, fieldMapping Fiel
 	case FilterBitwiseAnd:
 		return db.Where("("+col+" & ?) != 0", args[0]), nil
 	}
-	return db.Where(col+comparisonSQL[filter.Operator], args[0]), nil
+	if field.Type == filterMember {
+		args = append(args, true) // The value is in col; compare the presence.
+	}
+	return db.Where(col+comparisonSQL[filter.Operator], args...), nil
 }
 
 // bind checks the operator and value count, then parses every value into its
@@ -414,7 +420,7 @@ func (f FilterField) allowsOperator(op FilterOperator) bool {
 	case FilterLike:
 		return f.Type == filterString
 	case FilterIn:
-		return f.Type != filterBitmask && f.Type != filterPresence
+		return f.Type != filterBitmask && f.Type != filterPresence && f.Type != filterMember
 	case FilterGreaterThan, FilterGreaterOrEq, FilterLessThan, FilterLessOrEq, FilterBetween:
 		switch f.Type {
 		case filterInteger, filterNumber, filterDate, filterDateTime:
@@ -436,6 +442,8 @@ func (f FilterField) parseValue(raw string) (any, error) {
 		return parseBool(raw)
 	case filterDateTime:
 		return parseDateTime(raw, time.Local)
+	case filterMember:
+		return FilterField{Type: filterInteger}.parseValue(raw)
 	case filterBitmask:
 		mask, err := strconv.ParseUint(raw, 10, 64)
 		switch {

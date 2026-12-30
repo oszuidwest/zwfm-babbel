@@ -193,15 +193,11 @@ class TestHelpers {
     try {
       this.createTestAudioFile(audioFile, 3, 220);
       const story = await this.createStory(resourceManager, data);
+      const endpoint = `/stories/${story.id}/audio/${data.voice_id}`;
 
-      const uploadResponse = await this.api.uploadFile(
-        `/stories/${story.id}/audio`,
-        {},
-        audioFile,
-        'audio'
-      );
+      const uploadResponse = await this.api.uploadFile(endpoint, {}, audioFile, 'audio');
 
-      this.fixtureResponse(uploadResponse, 'POST', `/stories/${story.id}/audio`, 201, false);
+      this.fixtureResponse(uploadResponse, 'POST', endpoint, 201, false);
       return story;
     } finally {
       this.cleanupTempFile(audioFile);

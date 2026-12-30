@@ -24,15 +24,15 @@ func (o assetOwners) name(scope models.AssetScope, slot string) string {
 	return fmt.Sprintf("%q of %s %d", slot, scope.Owner().Name, o.id(scope))
 }
 
-// assetResolver returns the pinned asset in slot of the owner in scope, or
+// assetResolver returns the asset in slot of the owner in scope, or
 // nil when there is none.
 type assetResolver func(scope models.AssetScope, slot string) (*models.Asset, error)
 
-// buildPlan fills the format's story blocks from left to right with the
-// pinned story files in playback order and resolves its asset references
-// with resolve, on the owners. A missing optional asset drops its block, or
-// the bed, before offsets are applied; a missing required one or an asset of
-// the wrong kind fails with bulletin.missing_asset.
+// buildPlan fills the format's story blocks from left to right with the story
+// files in playback order and resolves its asset references with resolve, on
+// the owners. A missing optional asset drops its block, or the bed, before
+// offsets are applied; a missing required one, an asset of the wrong kind or a
+// bed without the mix point it needs fails with bulletin.missing_asset.
 func buildPlan(
 	format *models.Format, stories []string, resolve assetResolver, owners assetOwners,
 ) (audio.Plan, error) {
@@ -103,7 +103,7 @@ func (a planAssets) resolve(id string, scope models.AssetScope, slot string, kin
 	case asset == nil && required:
 		return nil, apperrors.MissingAsset(fmt.Sprintf("Required %s asset %s is missing", kind, a.owners.name(scope, slot)))
 	case asset == nil:
-		logger.Info("Skipping missing optional bulletin asset", "element", id, "scope", scope, "slot", slot)
+		logger.Info("Skipping missing optional bulletin asset", "element", id, "scope", scope, "owner_id", a.owners.id(scope), "slot", slot)
 		return nil, nil
 	case asset.Kind != kind:
 		return nil, apperrors.MissingAsset(fmt.Sprintf("Asset %s is %s, but the format needs %s",

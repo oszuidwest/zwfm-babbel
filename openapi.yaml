@@ -9,7 +9,7 @@ info:
 
     Stories and station-voice relationships use JSON bodies:
     - Story create/update: Use `POST /stories` and `PUT /stories/{id}` with JSON body
-    - Audio upload: Use separate endpoint `POST /stories/{id}/audio` with binary audio data
+    - Audio upload: Use separate endpoint `POST /stories/{id}/audio/{voice_id}` with binary audio data. Each voice has its own recording of a story
     - StationVoice create: Use `POST /station-voices` with JSON body
     - Station and station-voice audio: Use the named asset endpoints `POST /stations/{id}/assets/{slot}` and `POST /station-voices/{id}/assets/{slot}`
     - Metadata: Returned as a JSON object
@@ -17,13 +17,14 @@ info:
     ## Concurrent story edits
 
     Every story has a `revision`, a number that rises with each recorded
-    change: an update, a delete or restore, new audio and the expiry at the
+    change: an update, a delete or restore, new or deleted audio and the expiry at the
     end date. `GET /stories/{id}` and the 200 responses of `PUT` and `PATCH
     /stories/{id}` send it as the `ETag` header, quoted: revision 7 is
     `"7"`. A list response carries `revision` in each story, unless
-    `fields` leaves it out. The 201 responses of `POST /stories/{id}/audio`
-    and `POST /stories/{id}/tts` send the revision the new audio made, as
-    `ETag` and as `revision` in the body. Use it for your next write only when it is one above the
+    `fields` leaves it out. The 201 responses of `POST
+    /stories/{id}/audio/{voice_id}` and `POST /stories/{id}/tts` send the revision the new audio made, as
+    `ETag` and as `revision` in the body. The 204 response of `DELETE
+    /stories/{id}/audio/{voice_id}` sends it as `ETag` only. Use it for your next write only when it is one above the
     revision you held: a larger step means another write landed since your
     read, so read the story again first.
 
@@ -47,7 +48,7 @@ info:
     - **422 Unprocessable Entity** (type
       `https://babbel.api/problems/validation-error`): the request is
       well-formed, but the API rejects a value. This covers field rules,
-      cross-field rules such as date order, body references to resources
+      cross-field rules such as date order, references to resources
       that do not exist (such as `voice_id` or `station_id`), an update that
       sets no field, an invalid path `id`, a query string that cannot be
       decoded on any endpoint, unknown or invalid query parameters, and a
@@ -69,8 +70,8 @@ info:
     - `field` names the rejected value. For the body it is a path with JSON
       names, a dot for members and `[n]` for array indices: `title`,
       `rules[0].ipa`. For a query parameter it is the key as sent: `limit`,
-      `sort`, `filter[status][not]`. The path parameter is `id`. An uploaded
-      file uses its multipart field name. `request` means the body as a
+      `sort`, `filter[status][not]`. A path parameter uses its name, such as
+      `id`. An uploaded file uses its multipart field name. `request` means the body as a
       whole; `query` means a query string that cannot be decoded.
     - `code` is one of `required`, `blank`, `too_short`, `too_long`,
       `out_of_range`, `invalid_format`, `invalid_choice`, `invalid_type`,
@@ -329,7 +330,8 @@ paths:
         - If `max_age = 0`: Always generates a fresh bulletin
         - If endpoint is disabled (no API key configured): Returns 404
         - If the station has no bulletin format: Returns 409 `bulletin.no_format`
-        - If fewer playable stories than story blocks are available: Returns 409
+        - If no voice linked to the station can fill all story blocks, or the audio file of a
+          selected story is missing: Returns 409
           `bulletin.no_stories` for none, otherwise `bulletin.insufficient_stories`,
           with a detail such as "2 playable stories for 3 story blocks"
         - If a required asset of the format is missing, an asset has the wrong kind, or the
@@ -1410,30 +1412,30 @@ paths:
         - `filter[weekdays]=62` - Stories scheduled for Mon-Fri only
         - `filter[weekdays]=127` - Stories scheduled for all days
 
-        ## Voice Filtering
-        - `filter[voice_id]=5` - Stories with specific voice
-        - `filter[voice_id][null]=false` - Stories with any voice assigned
-        - `filter[voice_id][null]=true` - Stories without voice
+        ## Default Voice Filtering
+        - `filter[voice_id]=5` - Stories with voice 5 as the default voice
+        - `filter[voice_id][null]=false` - Stories with a default voice
+        - `filter[voice_id][null]=true` - Stories without a default voice
 
         ## Audio Filtering
         Filter stories by audio presence with an explicit boolean:
         - `filter[has_audio]=false` - Stories without audio
         - `filter[has_audio]=true` - Stories with audio
 
+        Filter by the voices that recorded a story, whatever its default voice is:
+        - `filter[recorded_by]=5` - Stories that voice 5 recorded
+        - `filter[recorded_by][ne]=5` - Stories that voice 5 still has to record. Add the status and dates of
+          the recording session, for example `filter[status][in]=draft,active&filter[end_date][gte]=2024-06-15`
+
         ## External ID Filtering
         Find the story a sending system already created, also when it is deleted.
         An exact match compares byte for byte. The `in` operator trims each value:
         - `filter[external_id]=177604&trashed=with`
 
-        Use cases:
-        - Quality control: Find stories missing audio before publication
-        - Bulk TTS: Identify stories that need text-to-speech generation
-        - Dashboard: Sort by audio presence with `sort=audio_url:asc`
-
         ## Examples
         - Active stories on June 15, 2024: `?filter[start_date][lte]=2024-06-15&filter[end_date][gte]=2024-06-15`
         - Stories that play on Monday: `?filter[weekdays][band]=2`
-        - Weekend stories with voice: `?filter[weekdays][band]=65&filter[voice_id][null]=false`
+        - Weekend stories with a default voice: `?filter[weekdays][band]=65&filter[voice_id][null]=false`
         - Search with sorting: `?search=breaking&sort=-created_at`
       tags:
         - Stories
@@ -1462,9 +1464,11 @@ paths:
                         text: "This is an important news update."
                         voice_id: 1
                         voice_name: "Sarah Johnson"
-                        audio_file: "story_101.wav"
-                        audio_url: "/stories/101/audio"
-                        duration_seconds: 12.5
+                        recordings:
+                          - voice_id: 1
+                            voice_name: "Sarah Johnson"
+                            duration_seconds: 12.5
+                            audio_url: "/stories/101/audio/1"
                         status: "active"
                         start_date: "2024-01-20"
                         end_date: "2024-01-27"
@@ -1491,7 +1495,7 @@ paths:
       operationId: postStories
       summary: Create a new story
       description: |
-        Create a new story with JSON body. Audio file must be uploaded separately via POST /stories/{id}/audio.
+        Create a new story with JSON body. Audio file must be uploaded separately via POST /stories/{id}/audio/{voice_id}.
         A `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
         An `end_date` before `start_date` fails with 422 (`end_date`, `date_order`).
       tags:
@@ -1547,21 +1551,22 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
-  /api/v1/stories/{id}/audio:
+  /api/v1/stories/{id}/audio/{voice_id}:
     get:
-      operationId: getStoriesIdAudio
+      operationId: getStoriesIdAudioVoiceId
       summary: Download story audio file
       description: |
-        Streams the processed story WAV file.
+        Streams the processed WAV file of a voice's recording of the story.
 
         Audio of a soft-deleted story stays downloadable with `stories:read`,
-        so a trash view can play the `audio_url` from
+        so a trash view can play each `audio_url` from
         `GET /stories?trashed=only`, although `GET /stories/{id}` returns 404
         until the story is restored.
       tags:
         - Stories
       parameters:
         - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/recordingVoiceId'
         - $ref: '#/components/parameters/rangeHeader'
         - $ref: '#/components/parameters/ifModifiedSinceHeader'
       responses:
@@ -1585,11 +1590,47 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
-    post:
-      operationId: postStoriesIdAudio
-      summary: Upload story audio file
+    delete:
+      operationId: deleteStoriesIdAudioVoiceId
+      summary: Delete a voice's recording of a story
       description: |
-        Upload audio file for a story. Accepts WAV, MP3, M4A, AAC, OGG, FLAC, and Opus files.
+        Removes the recording and its file. Recordings by other voices stay.
+        New text does not remove recordings, so delete the ones that no longer
+        match it, or record them again.
+      tags:
+        - Stories
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/recordingVoiceId'
+      responses:
+        '204':
+          description: Recording deleted
+          headers:
+            ETag:
+              $ref: '#/components/headers/StoryETag'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/StoryDeleted'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+    post:
+      operationId: postStoriesIdAudioVoiceId
+      summary: Upload a voice's recording of a story
+      description: |
+        Replaces the voice's previous recording of the story, if any;
+        recordings by other voices stay. The voice does not have to be the
+        story's default voice. Accepts WAV, MP3, M4A, AAC, OGG, FLAC, and Opus files.
         Audio duration is automatically calculated and stored.
         New audio raises the story's `revision`, so its ETag changes even when
         the duration stays the same.
@@ -1597,10 +1638,9 @@ paths:
         Errors:
         - 400: the body is not valid multipart form data (`request`, `invalid_format`).
         - 408: the upload did not complete within the time limit.
-        - 409: the story has no voice and no `voice_id` is given (`story.no_voice`),
-          or its voice was deleted while the file was processed (`story.reference_missing`).
+        - 409: the voice was deleted while the file was processed (`story.reference_missing`).
         - 413: the file is larger than 100 MB.
-        - 422: the `audio` file is missing (`required`), has an unsupported
+        - 422: the voice does not exist (`not_found`), or the `audio` file is missing (`required`), has an unsupported
           extension (`unsupported`), cannot be decoded as audio
           (`undecodable_audio`), or is silent, below -50 LUFS, or shorter
           than 100 ms after silence trimming (`silent_audio`). Existing audio
@@ -1612,7 +1652,7 @@ paths:
         - Stories
       parameters:
         - $ref: '#/components/parameters/id'
-        - $ref: '#/components/parameters/audioVoiceId'
+        - $ref: '#/components/parameters/recordingVoiceId'
       requestBody:
         required: true
         content:
@@ -1644,7 +1684,7 @@ paths:
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '409':
-          description: The story has no voice and no `voice_id` is given (`story.no_voice`), or its voice was deleted meanwhile (`story.reference_missing`).
+          description: The voice was deleted while the file was processed (`story.reference_missing`).
           content:
             application/problem+json:
               schema:
@@ -1672,9 +1712,9 @@ paths:
       summary: Generate story audio via text-to-speech
       description: |
         Generates audio for a story using the ElevenLabs text-to-speech API.
-        The generated audio is stored as the story audio. If the story already has audio,
-        the request fails unless `force=true` is provided, in which case the existing
-        story audio is replaced.
+        The generated audio is stored as the voice's recording of the story. If the voice
+        already has a recording, the request fails unless `force=true` is provided, in which
+        case that recording is replaced. Recordings by other voices stay.
 
         TTS request options are read from the global settings row exposed at
         `GET/PATCH /api/v1/settings/tts`. The API key remains environment configuration,
@@ -1689,7 +1729,7 @@ paths:
         - Story must have non-empty `text`
         - The requested or assigned voice must have an `elevenlabs_voice_id` configured
 
-        **Audio pipeline:** ElevenLabs returns Opus (`opus_48000_128`) → converted to 48kHz mono WAV → stored as story audio.
+        **Audio pipeline:** ElevenLabs returns Opus (`opus_48000_128`) → converted to 48kHz mono WAV → stored as the voice's recording.
       tags:
         - Stories
       parameters:
@@ -1701,8 +1741,8 @@ paths:
             type: boolean
             default: false
           description: |
-            Set to `true` to overwrite existing audio. Without it, a story that
-            already has audio fails with 409 `story.audio_exists`. A value that
+            Set to `true` to overwrite the voice's recording. Without it, a story that
+            already has audio in this voice fails with 409 `story.audio_exists`. A value that
             is not a boolean fails with 422 (`errors[].field` is `force`, code
             `invalid_format`).
         - $ref: '#/components/parameters/audioVoiceId'
@@ -1724,7 +1764,7 @@ paths:
         '409':
           description: |
             The story or its voice is not ready for TTS. `code` is one of:
-            - `story.audio_exists` - the story already has audio; retry with `?force=true` to overwrite it
+            - `story.audio_exists` - the story already has audio in this voice; repeat the request with `force=true` to overwrite it
             - `story.no_text` - the story has no text
             - `story.no_voice` - the story has no voice assigned and no `voice_id` is given
             - `voice.no_elevenlabs_id` - the voice has no ElevenLabs voice ID configured
@@ -1739,10 +1779,10 @@ paths:
                 type: "https://babbel.api/problems/story.audio_exists"
                 title: "Conflict"
                 status: 409
-                detail: "Story already has audio"
+                detail: "Story already has audio in this voice"
                 instance: "/api/v1/stories/1/tts"
                 code: "story.audio_exists"
-                hint: "Use ?force=true to overwrite the existing audio"
+                hint: "Repeat the request with force=true to overwrite this recording"
         '410':
           $ref: '#/components/responses/StoryDeleted'
         '422':
@@ -1953,7 +1993,7 @@ paths:
       summary: Update story (full update)
       description: |
         Update story with JSON body. All fields are optional - only provided fields will be updated.
-        Audio file must be uploaded separately via POST /stories/{id}/audio.
+        Audio file must be uploaded separately via POST /stories/{id}/audio/{voice_id}.
         A body that sets no field fails with 422 (`request`, `empty_update`);
         a `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
         With `If-Match`, the update fails with 412 (`story.modified`) when the
@@ -2242,6 +2282,8 @@ paths:
                       - id: 150
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140500.123456789.wav"
                         audio_url: "/bulletins/150/audio"
                         duration_seconds: 185.4
@@ -2251,6 +2293,8 @@ paths:
                       - id: 149
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140200.987654321.wav"
                         audio_url: "/bulletins/149/audio"
                         duration_seconds: 178.2
@@ -2577,6 +2621,8 @@ paths:
                       - id: 150
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140500.123456789.wav"
                         audio_url: "/bulletins/150/audio"
                         duration_seconds: 185.4
@@ -2586,6 +2632,8 @@ paths:
                       - id: 149
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140200.987654321.wav"
                         audio_url: "/bulletins/149/audio"
                         duration_seconds: 178.2
@@ -2613,6 +2661,7 @@ paths:
 
         The response includes computed fields:
         - `station_name` - Name of the associated station
+        - `voice_name` - Name of the voice that read the bulletin
         - `audio_url` - URL to download the bulletin audio file
       tags:
         - Bulletin
@@ -2629,6 +2678,8 @@ paths:
                 id: 150
                 station_id: 1
                 station_name: "Radio Station 1"
+                voice_id: 2
+                voice_name: "Jane Smith"
                 filename: "bulletin_1_20240120_140500.123456789.wav"
                 audio_url: "/bulletins/150/audio"
                 duration_seconds: 185.4
@@ -2903,6 +2954,8 @@ paths:
                       - id: 150
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140500.123456789.wav"
                         audio_url: "/bulletins/150/audio"
                         duration_seconds: 185.4
@@ -2912,6 +2965,8 @@ paths:
                       - id: 149
                         station_id: 1
                         station_name: "Radio Station 1"
+                        voice_id: 2
+                        voice_name: "Jane Smith"
                         filename: "bulletin_1_20240120_140200.987654321.wav"
                         audio_url: "/bulletins/149/audio"
                         duration_seconds: 178.2
@@ -3621,10 +3676,19 @@ components:
         type: integer
         minimum: 1
       description: |
-        Voice heard in the new audio. Babbel saves it as the story's voice in the
-        same write as the audio. The default is the story's voice when processing starts.
+        Voice of the new recording. The default is the story's voice.
         Malformed or out-of-range IDs return 422 (`invalid_format`). Unknown IDs
         return 422 (`not_found`). Both errors identify `voice_id` in `errors[].field`.
+    recordingVoiceId:
+      name: voice_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+      description: |
+        Voice of the recording. An invalid value is rejected as for `id`,
+        with `errors[].field` `voice_id`.
     rangeHeader:
       name: Range
       in: header
@@ -3796,7 +3860,8 @@ components:
       style: deepObject
       explode: true
       description: |
-        Typed story filters. Use `has_audio` to filter by audio presence.
+        Typed story filters. Use `has_audio` to filter by audio presence and
+        `recorded_by` to filter by the voices that recorded the story.
         The default excludes deleted stories; `deleted_at` conditions other
         than `[null]=true` need `trashed=only` or `trashed=with` to match.
       schema:
@@ -3807,12 +3872,11 @@ components:
           title: { $ref: '#/components/schemas/StringFilter' }
           text: { $ref: '#/components/schemas/StringFilter' }
           voice_id: { $ref: '#/components/schemas/NullableIntegerFilter' }
-          audio_url: { $ref: '#/components/schemas/StringFilter', deprecated: true, description: 'Use `has_audio` for presence filtering.' }
           has_audio: { $ref: '#/components/schemas/PresenceFilter' }
+          recorded_by: { $ref: '#/components/schemas/MemberFilter' }
           status: { $ref: '#/components/schemas/StoryStatusFilter' }
           start_date: { $ref: '#/components/schemas/DateFilter' }
           end_date: { $ref: '#/components/schemas/DateFilter' }
-          duration_seconds: { $ref: '#/components/schemas/NullableNumberFilter' }
           weekdays: { $ref: '#/components/schemas/BitmaskFilter' }
           is_breaking: { $ref: '#/components/schemas/BooleanFilter' }
           external_id: { $ref: '#/components/schemas/NullableStringFilter' }
@@ -3906,12 +3970,12 @@ components:
           description: |
             Only changed values, keyed by field name. Creation uses null old values.
             Story timestamps maintained automatically are omitted; deleted_at is included.
-            Audio changes contain filenames and durations, never audio bytes.
+            Story audio changes appear in `recordings`: the duration in seconds by voice ID, null without recordings.
             For pronunciation_rules, keys are string_to_replace; values are rule objects
             containing ipa, case_sensitive, and word_boundaries, or null for additions/removals.
             Identical writes produce no audit event. Audio and TTS publications are
-            always recorded because they overwrite the story's audio file; their
-            changes are empty when the filename and duration stay the same.
+            always recorded because they overwrite the audio file of the voice. Their
+            changes are empty, without the voice, when the duration stays the same.
           additionalProperties:
             type: object
             required: [old, new]
@@ -4006,10 +4070,6 @@ components:
       oneOf:
         - type: number
         - $ref: '#/components/schemas/NumberFilterOperators'
-    NullableNumberFilter:
-      oneOf:
-        - type: number
-        - $ref: '#/components/schemas/NullableNumberFilterOperators'
     NumberFilterOperators:
       type: object
       additionalProperties: false
@@ -4023,20 +4083,6 @@ components:
         lte: { type: number }
         in: { type: string, description: Comma-separated numbers. }
         between: { type: string, description: Two comma-separated inclusive numeric bounds. }
-    NullableNumberFilterOperators:
-      type: object
-      additionalProperties: false
-      properties:
-        eq: { type: number }
-        ne: { type: number }
-        not: { type: number, description: Alias for `ne`. }
-        gt: { type: number }
-        gte: { type: number }
-        lt: { type: number }
-        lte: { type: number }
-        in: { type: string, description: Comma-separated numbers. }
-        between: { type: string, description: Two comma-separated inclusive numeric bounds. }
-        'null': { type: boolean, description: True selects null values; false selects non-null values. }
     DateFilter:
       oneOf:
         - type: string
@@ -4125,6 +4171,15 @@ components:
             eq: { type: boolean }
             ne: { type: boolean }
             not: { type: boolean, description: Alias for `ne`. }
+    MemberFilter:
+      oneOf:
+        - type: integer
+        - type: object
+          additionalProperties: false
+          properties:
+            eq: { type: integer }
+            ne: { type: integer }
+            not: { type: integer, description: Alias for `ne`. }
     BitmaskFilter:
       oneOf:
         - type: integer
@@ -4545,11 +4600,12 @@ components:
       additionalProperties: false
       description: |
         A station's bulletin: its blocks in playback order and an optional
-        bed. Every story block must be filled from the station's eligible
-        stories, so the number of story blocks is the number of playable
-        stories a bulletin needs. Each block starts at the preceding block's
-        end plus its `offset`, so a pause is a `gap` block or a positive
-        offset. A missing optional asset skips its block, and its offset,
+        bed. One voice linked to the station reads the whole bulletin, so it
+        needs a recording of a different eligible story for every story
+        block. Of the voices that can fill the most story blocks, one whose
+        assets fit the format goes first. Each block starts at the
+        preceding block's end plus its `offset`, so a pause is a `gap` block
+        or a positive offset. A missing optional asset skips its block, and its offset,
         before the times are set.
       required: [version, elements]
       properties:
@@ -4724,9 +4780,7 @@ components:
         - title
         - text
         - voice_id
-        - audio_file
-        - audio_url
-        - duration_seconds
+        - recordings
         - status
         - start_date
         - end_date
@@ -4753,20 +4807,16 @@ components:
         voice_id:
           type: [integer, 'null']
           format: int64
-          description: Voice ID if assigned, null if no voice is assigned
+          description: Default voice for text to speech, null if no voice is assigned
           x-foreign-key: voices.id
         voice_name:
           type: string
           description: Name of the assigned voice (from JOIN query)
-        audio_file:
-          type: string
-          description: Filename of audio file (empty string if no audio uploaded)
-        audio_url:
-          type: string
-          description: API URL to download the audio file (always present, may return 404 if no file exists)
-        duration_seconds:
-          type: [number, 'null']
-          format: float
+        recordings:
+          type: array
+          description: The recordings of the story, one per voice, by voice ID. Empty if nobody recorded it.
+          items:
+            $ref: '#/components/schemas/StoryRecording'
         status:
           type: string
           enum: [draft, active, expired]
@@ -4814,6 +4864,27 @@ components:
           minimum: 1
           description: Rises with every recorded change. The story's `ETag` is this number in double quotes.
 
+    StoryRecording:
+      type: object
+      required:
+        - voice_id
+        - voice_name
+        - duration_seconds
+        - audio_url
+      properties:
+        voice_id:
+          type: integer
+          format: int64
+          description: Voice that made the recording
+        voice_name:
+          type: string
+        duration_seconds:
+          type: number
+          format: float
+        audio_url:
+          type: string
+          description: API URL to download the recording
+
     StoryCreate:
       type: object
       additionalProperties: false
@@ -4824,7 +4895,7 @@ components:
         - end_date
       description: |
         Story creation schema for JSON API.
-        Audio file must be uploaded separately via POST /stories/{id}/audio.
+        Audio file must be uploaded separately via POST /stories/{id}/audio/{voice_id}.
       properties:
         title:
           type: string
@@ -4840,7 +4911,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: Optional voice ID. Stories without a voice will not be included in bulletin generation
+          description: Default voice for text to speech
         status:
           type: string
           enum: [draft, active, expired]
@@ -4905,7 +4976,7 @@ components:
         All fields are optional - only provided fields will be updated. Null is treated as omit.
         At least one non-null field must be provided; an object containing only
         null values is rejected.
-        Audio file must be uploaded separately via POST /stories/{id}/audio.
+        Audio file must be uploaded separately via POST /stories/{id}/audio/{voice_id}.
       not:
         # Keep this list aligned with the updatable properties below.
         description: Rejects objects whose provided updatable fields are all null.
@@ -4943,9 +5014,7 @@ components:
         voice_id:
           type: [integer, 'null']
           minimum: 1
-          description: |
-            Omit or send null to keep the current voice. Replacing an assigned voice on a story with audio
-            returns 409 (`story.voice_locked`). To replace it, send `voice_id` with an upload or forced TTS.
+          description: Default voice for text to speech. Omit or send null to keep the current voice. Recordings stay as they are.
         status:
           type: [string, 'null']
           enum: [draft, active, expired, null]
@@ -5205,6 +5274,7 @@ components:
       required:
         - id
         - station_id
+        - voice_id
         - filename
         - duration_seconds
         - file_size
@@ -5223,6 +5293,16 @@ components:
         station_name:
           type: string
           description: Name of the station (omitted when not populated)
+        voice_id:
+          type: [integer, 'null']
+          format: int64
+          description: |
+            Voice that read the bulletin. Null for a bulletin from before 2.0
+            and after the voice was deleted.
+          x-foreign-key: voices.id
+        voice_name:
+          type: string
+          description: Name of the voice that read the bulletin (omitted or empty when `voice_id` is null)
         audio_url:
           type: string
           description: URL to download the audio file (omitted when the audio file has been purged)
@@ -5341,8 +5421,7 @@ components:
         - `bulletin.missing_asset` - 409 a required asset of the format is missing, an asset has the wrong kind, or the bed's lead-in needs a mix point its asset lacks
         - `bulletin.invalid_timing` - 409 the format does not fit its audio
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
-          `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS.
-          `story.no_voice` also applies to an audio upload.
+          `voice.elevenlabs_not_found`, `story.tts_text_too_long` - 409 story or voice not ready for TTS
         - `tts.upstream_failed` - 502 ElevenLabs could not be reached, failed, rejected the request or returned silent or undecodable audio
           (503 when ElevenLabs rejects the API credentials)
         - `audio.processing_failed` - 500 FFmpeg processing error
@@ -5419,7 +5498,7 @@ components:
             - a query parameter key exactly as sent, such as `limit`, `sort`,
               `fields`, `filter[status]` or `filter[status][not]`; see
               "Error labels" under "List queries"
-            - `id` for the path parameter
+            - the name of a path parameter, such as `id`, `voice_id` or `slot`
             - `If-Match` for that request header
             - the multipart field name of an uploaded file
             - `request` for the body as a whole
@@ -5447,7 +5526,7 @@ components:
             - `invalid_json` - the body is malformed JSON or has trailing content (400)
             - `unknown_field` - an unknown body member (400), or an unknown
               list query key or filter, sort or fields name (422)
-            - `not_found` - a body reference, such as `voice_id` or
+            - `not_found` - a reference, such as `voice_id` or
               `station_id`, names a resource that does not exist
             - `date_order` - `end_date` is before `start_date`; `field` is
               `start_date` when only `start_date` changed, otherwise `end_date`
@@ -5801,7 +5880,7 @@ components:
                 title: "Bad Request"
                 status: 400
                 detail: "Request body is not valid multipart form data"
-                instance: "/api/v1/stories/1/audio"
+                instance: "/api/v1/stories/1/audio/2"
                 errors:
                   - field: "request"
                     code: "invalid_format"
@@ -5903,7 +5982,6 @@ components:
         - `story.audio_exists`, `story.no_text`, `story.no_voice`, `voice.no_elevenlabs_id`,
           `voice.elevenlabs_not_found`, `story.tts_text_too_long` - The story or voice is not ready for TTS
         - `story.delete_event_mismatch` - A conditional restore named a delete audit event that is not the story's latest delete event
-        - `story.voice_locked` - The story has audio, so its voice can only change with new audio
       content:
         application/problem+json:
           schema:
@@ -6091,8 +6169,8 @@ components:
     UnprocessableEntity:
       description: |
         The request is well-formed, but the API rejects one or more values.
-        `errors[]` names each rejected body field, query parameter, path `id`
-        or uploaded file, or `query` for a query string that cannot be decoded.
+        `errors[]` names each rejected body field, query parameter, path
+        parameter or uploaded file, or `query` for a query string that cannot be decoded.
       content:
         application/problem+json:
           schema:
@@ -6192,7 +6270,7 @@ components:
                 title: "Validation Error"
                 status: 422
                 detail: "The request contains invalid data"
-                instance: "/api/v1/stories/1/audio"
+                instance: "/api/v1/stories/1/audio/2"
                 errors:
                   - field: "audio"
                     code: "silent_audio"
@@ -6204,7 +6282,7 @@ components:
                 title: "Validation Error"
                 status: 422
                 detail: "The request contains invalid data"
-                instance: "/api/v1/stories/1/audio"
+                instance: "/api/v1/stories/1/audio/2"
                 errors:
                   - field: "audio"
                     code: "undecodable_audio"

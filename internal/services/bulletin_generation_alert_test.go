@@ -75,7 +75,9 @@ func TestBulletinJobSaveFailureLogsCauseAlertsAndRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs.generateBulletin = func(ctx context.Context, stationID int64, finalize func(context.Context, int64) error) (int64, error) {
-		id, err := bulletins.saveBulletinToDatabase(ctx, saveBulletinParams{StationID: stationID, BulletinPath: path}, finalize)
+		id, err := bulletins.saveBulletinToDatabase(ctx, saveBulletinParams{
+			StationID: stationID, BulletinPath: path, Stories: []repository.BulletinStoryData{{ID: 1, VoiceID: 2}},
+		}, finalize)
 		bulletins.ReportOutcome(ctx, stationID, err) // as create does
 		return id, err
 	}

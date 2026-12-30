@@ -51,14 +51,15 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 	})
 	for i := range stories {
 		story := models.Story{Title: fmt.Sprintf("%s %d", t.Name(), i), Text: "Test", VoiceID: &stationVoice.VoiceID,
-			AudioFile: fmt.Sprintf("stored_%d.wav", i), Status: models.StoryStatusActive, Weekdays: 127,
-			StartDate: models.Date(time.Now().AddDate(0, 0, -1)), EndDate: models.Date(time.Now().AddDate(0, 0, 1))}
+			Status: models.StoryStatusActive, Weekdays: 127,
+			Recordings: []models.StoryRecording{{VoiceID: stationVoice.VoiceID, AudioFile: fmt.Sprintf("stored_%d.wav", i)}},
+			StartDate:  models.Date(time.Now().AddDate(0, 0, -1)), EndDate: models.Date(time.Now().AddDate(0, 0, 1))}
 		if err := db.Create(&story).Error; err != nil {
 			t.Fatal(err)
 		}
 		//nolint:gosec // Test fixture audio from the ffmpeg on PATH.
 		out, err := exec.CommandContext(t.Context(), ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1000:duration=1",
-			"-ar", "48000", "-ac", "1", "-y", filepath.Join(cfg.Audio.ProcessedPath, story.AudioFile)).CombinedOutput()
+			"-ar", "48000", "-ac", "1", "-y", filepath.Join(cfg.Audio.ProcessedPath, story.Recordings[0].AudioFile)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("render story audio: %v: %s", err, out)
 		}
@@ -153,6 +154,20 @@ func TestBulletinService_FormatAndShortage(t *testing.T) {
 	if !slices.Contains(f.alerts.resolved, formatKey) || !slices.Contains(f.alerts.resolved, shortageKey) {
 		t.Fatalf("resolved = %v, want %s and %s", f.alerts.resolved, formatKey, shortageKey)
 	}
+}
+
+// A selected story whose file is missing gets no replacement.
+func TestBulletinService_MissingFileIsAShortage(t *testing.T) {
+	f := newFormatFixture(t, 3)
+	f.setStoryBlocks(t, 2)
+	if err := f.db.Model(&models.Story{}).Where("title = ?", t.Name()+" 0").Update("is_breaking", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.cfg.Audio.ProcessedPath, "stored_0.wav")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.service.Create(t.Context(), f.stationID)
+	assertShortage(t, err, apperrors.CodeBulletinInsufficientStories, "1 playable stories for 2 story blocks")
 }
 
 func TestBulletinService_ZeroPlayableStories(t *testing.T) {
@@ -257,6 +272,43 @@ func TestBulletinService_RendersFormatWithAssets(t *testing.T) {
 	_, err = f.service.Create(t.Context(), id)
 	f.assertConfigConflict(t, err, apperrors.CodeBulletinMissingAsset,
 		fmt.Sprintf("Required sound asset \"opener\" of station %d is missing", id))
+}
+
+// A voice linked after staff set the format has no jingle yet, or one without
+// the mix point that the bed needs. It does not read, although only it
+// recorded the breaking story.
+func TestBulletinService_VoiceThatCannotPlayTheFormatDoesNotRead(t *testing.T) {
+	f := newFormatFixture(t, 1)
+	jingle := models.Asset{Slot: "jingle", Kind: models.AssetSound, MixPoint: new(0.5)}
+	f.saveAsset(t, models.AssetScopeStationVoice, f.stationVoiceID, jingle, "sine=frequency=200:duration=3")
+	if err := f.stations.SetFormat(t.Context(), f.stationID, &models.Format{Version: 1,
+		Elements: []models.FormatElement{{ID: "s1", Type: models.ElementStory}},
+		Bed: &models.FormatBed{Scope: models.AssetScopeStationVoice, Slot: "jingle", First: "s1", Last: "s1",
+			LeadIn: models.LeadIn{Cue: "mix_point"}, End: models.BedEndCut},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	added := createNamedVoice(t, f.db, t.Name()+"/added")
+	link := models.StationVoice{StationID: f.stationID, VoiceID: added.ID}
+	if err := f.db.Create(&link).Error; err != nil {
+		t.Fatal(err)
+	}
+	breaking := models.Story{Title: t.Name(), VoiceID: &added.ID, Status: models.StoryStatusActive, Weekdays: 127, IsBreaking: true,
+		StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now()),
+		Recordings: []models.StoryRecording{{VoiceID: added.ID, AudioFile: "stored_0.wav"}}}
+	if err := f.db.Create(&breaking).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Unscoped().Delete(&breaking) })
+
+	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
+		t.Fatalf("Create() = %v, want a bulletin by the voice with a jingle", err)
+	}
+	jingle.MixPoint = nil
+	f.saveAsset(t, models.AssetScopeStationVoice, link.ID, jingle, "sine=frequency=200:duration=3")
+	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
+		t.Fatalf("Create() = %v, want a bulletin by the voice with a mix point", err)
+	}
 }
 
 // assertConfigConflict checks the conflict and that the bulletin alert,

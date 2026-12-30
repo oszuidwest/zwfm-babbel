@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/oszuidwest/zwfm-babbel/internal/apperrors"
+	"github.com/oszuidwest/zwfm-babbel/internal/models"
 	"github.com/oszuidwest/zwfm-babbel/internal/repository"
 	"github.com/oszuidwest/zwfm-babbel/internal/utils"
 	"github.com/oszuidwest/zwfm-babbel/pkg/logger"
@@ -20,12 +21,9 @@ import (
 type AudioConfig struct {
 	// TableName names the audio source the repository allows: stories or
 	// bulletins.
-	TableName  string
-	FilePrefix string
-	// FromOutput selects the bulletin output directory; the default is the
-	// processed-audio directory. These match the directories the audio
-	// pipeline writes to.
-	FromOutput bool
+	TableName string
+	// VoiceID is the voice of a story's recording.
+	VoiceID int64
 }
 
 // ServeAudio streams a stored WAV file for the route ID. It ignores query
@@ -39,7 +37,7 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 		return
 	}
 
-	filePath, err := h.audioRepo.GetFilePath(c.Request.Context(), config.TableName, id)
+	filename, err := h.audioRepo.GetFilePath(c.Request.Context(), config.TableName, id, config.VoiceID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			utils.ProblemNotFound(c, "Audio file")
@@ -50,10 +48,10 @@ func (h *Handlers) ServeAudio(c *gin.Context, config AudioConfig) {
 	}
 
 	baseDir := h.config.Audio.ProcessedPath
-	if config.FromOutput {
+	if config.TableName == "bulletins" {
 		baseDir = h.config.Audio.OutputPath
 	}
-	serveStoredAudio(c, config.TableName, id, filepath.Join(baseDir, filePath), fmt.Sprintf("%s_%d.wav", config.FilePrefix, id))
+	serveStoredAudio(c, config.TableName, id, filepath.Join(baseDir, filename), filename)
 }
 
 // serveStoredAudio streams the WAV file at audioPath, with Range support, as
@@ -127,21 +125,48 @@ func (w *rangeProblemWriter) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
-// UploadStoryAudio validates and converts an uploaded story file.
-// The story must exist and have or be given a voice before temporary upload
-// data is accepted.
+// GetStoryAudio serves the recording of a story by one voice.
+func (h *Handlers) GetStoryAudio(c *gin.Context) {
+	voiceID, ok := utils.IntParam(c, "voice_id")
+	if !ok {
+		return
+	}
+	h.ServeAudio(c, AudioConfig{TableName: "stories", VoiceID: voiceID})
+}
+
+// DeleteStoryAudio removes the recording of a story by one voice. The ETag is
+// the story's after it, for the client's next write.
+func (h *Handlers) DeleteStoryAudio(c *gin.Context) {
+	id, ok := utils.IDParam(c)
+	if !ok {
+		return
+	}
+	voiceID, ok := utils.IntParam(c, "voice_id")
+	if !ok {
+		return
+	}
+	revision, err := h.storySvc.DeleteRecording(c.Request.Context(), id, voiceID, actorUserID(c))
+	if err != nil {
+		handleServiceError(c, err, "Recording")
+		return
+	}
+	c.Header("ETag", models.StoryETag(revision))
+	utils.NoContent(c)
+}
+
+// UploadStoryAudio validates and converts one voice's recording of a story.
+// The story and voice must exist before temporary upload data is accepted.
 func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	id, ok := utils.IDParam(c)
 	if !ok {
 		return
 	}
 
-	voiceID, ok := optionalVoiceID(c)
+	voiceID, ok := utils.IntParam(c, "voice_id")
 	if !ok {
 		return
 	}
-	voice, err := h.storySvc.CheckAudioUpload(c.Request.Context(), id, voiceID)
-	if err != nil {
+	if _, _, err := h.storySvc.RecordingVoice(c.Request.Context(), id, &voiceID); err != nil {
 		handleServiceError(c, err, "Story")
 		return
 	}
@@ -152,7 +177,7 @@ func (h *Handlers) UploadStoryAudio(c *gin.Context) {
 	}
 	defer cleanup() //nolint:errcheck // removeTempFile logs a failure.
 
-	revision, err := h.storySvc.ProcessAudio(c.Request.Context(), id, tempPath, voice, actorUserID(c))
+	revision, err := h.storySvc.ProcessAudio(c.Request.Context(), id, tempPath, voiceID, actorUserID(c))
 	if err != nil {
 		handleServiceError(c, err, "Story")
 		return

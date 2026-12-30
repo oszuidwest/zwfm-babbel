@@ -114,7 +114,7 @@ func TestServeAudioLogsTruncatedFileAfterHeaders(t *testing.T) {
 				}
 			}}
 			logs := testutil.CaptureLogs(t, slog.LevelDebug)
-			h.ServeAudio(c, AudioConfig{TableName: "stories", FilePrefix: "story"})
+			h.ServeAudio(c, AudioConfig{TableName: "stories"})
 			var record map[string]any
 			if rec.Code >= 400 || json.Unmarshal(logs.Bytes(), &record) != nil || record["level"] != "ERROR" || record["resource"] != "stories" || record["path"] != path || record["id"] != float64(7) ||
 				!strings.Contains(record["error"].(string), io.ErrUnexpectedEOF.Error()) {
