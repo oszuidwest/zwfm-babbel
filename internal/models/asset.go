@@ -71,9 +71,9 @@ type Asset struct {
 	AudioURL string `gorm:"-" json:"audio_url"`
 }
 
-// AssetAudioURL returns the API URL of the audio of slot of an owner in scope.
-func AssetAudioURL(scope AssetScope, ownerID int64, slot string) string {
-	return fmt.Sprintf("%s/%d/assets/%s/audio", scope.Owner().Route, ownerID, slot)
+// SetAudioURL sets the API URL of the audio of an asset of the owner in scope.
+func (a *Asset) SetAudioURL(scope AssetScope, ownerID int64) {
+	a.AudioURL = fmt.Sprintf("%s/%d/assets/%s/audio", scope.Owner().Route, ownerID, a.Slot)
 }
 
 // RoundMillis rounds seconds to whole milliseconds, as the DECIMAL columns of

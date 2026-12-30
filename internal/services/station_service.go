@@ -103,8 +103,12 @@ func (s *StationService) GetFormat(ctx context.Context, id int64) (*models.Forma
 // must exist on the station, and required station-voice slots on every
 // station-voice a bulletin for it can select.
 func (s *StationService) SetFormat(ctx context.Context, id int64, format *models.Format) error {
-	if err := requireExists(ctx, s.repo.Exists, "Station", id); err != nil {
+	exists, err := s.Exists(ctx, id)
+	if err != nil {
 		return err
+	}
+	if !exists {
+		return apperrors.NotFoundWithID("Station", id)
 	}
 	if issues := validateFormat(format); len(issues) > 0 {
 		return &apperrors.ValidationError{Errors: issues}

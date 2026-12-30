@@ -23,21 +23,11 @@ import (
 // A client that sends the ETag it read in If-Match cannot overwrite a change
 // made since; a client without If-Match writes unconditionally.
 func TestStoryIfMatchIntegration(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
+	db := testutil.OpenIntegrationTx(t)
 	story := models.Story{Title: t.Name(), Text: "News", StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now())}
 	if err := db.Create(&story).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		for _, err := range []error{
-			db.Unscoped().Delete(&models.Story{}, story.ID).Error,
-			db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Delete(&models.AuditEvent{}).Error,
-		} {
-			if err != nil {
-				t.Errorf("cleanup: %v", err)
-			}
-		}
-	})
 	h := NewHandlers(HandlersDeps{StorySvc: services.NewStoryService(services.StoryServiceDeps{
 		StoryRepo: repository.NewStoryRepository(db), PronunciationInjector: &services.PronunciationInjector{}, TxManager: repository.NewTxManager(db),
 	})})

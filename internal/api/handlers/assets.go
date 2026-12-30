@@ -33,11 +33,6 @@ func assetParams(c *gin.Context) (int64, string, bool) {
 	return id, name, true
 }
 
-// withAudioURL sets the audio URL of asset of the owner id in scope.
-func withAudioURL(asset *models.Asset, scope models.AssetScope, id int64) {
-	asset.AudioURL = models.AssetAudioURL(scope, id, asset.Slot)
-}
-
 // ListAssets returns every asset of a station or station-voice.
 func (h *Handlers) ListAssets(c *gin.Context, scope models.AssetScope) {
 	id, ok := utils.IDParam(c)
@@ -50,7 +45,7 @@ func (h *Handlers) ListAssets(c *gin.Context, scope models.AssetScope) {
 		return
 	}
 	for i := range assets {
-		withAudioURL(&assets[i], scope, id)
+		assets[i].SetAudioURL(scope, id)
 	}
 	utils.Success(c, gin.H{"data": assets})
 }
@@ -66,7 +61,7 @@ func (h *Handlers) GetAsset(c *gin.Context, scope models.AssetScope) {
 		handleServiceError(c, err, "Asset")
 		return
 	}
-	withAudioURL(asset, scope, id)
+	asset.SetAudioURL(scope, id)
 	utils.Success(c, asset)
 }
 
@@ -99,7 +94,7 @@ func (h *Handlers) UploadAsset(c *gin.Context, scope models.AssetScope) {
 		handleServiceError(c, err, "Asset")
 		return
 	}
-	withAudioURL(asset, scope, id)
+	asset.SetAudioURL(scope, id)
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated

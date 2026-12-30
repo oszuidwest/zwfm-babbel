@@ -32,7 +32,8 @@ info:
     send that ETag in `If-Match` with `PUT`, `PATCH` or `DELETE
     /stories/{id}`. When the story has another revision, the write fails
     with 412 `story.modified` and changes nothing; read the story again and
-    decide. The check runs under the row lock of the write. Without
+    decide. An update of a deleted story fails with 410 `story.deleted`
+    instead. The check runs under the row lock of the write. Without
     `If-Match`, or with `If-Match: *`, a write is unconditional.
 
     ## Validation errors
@@ -1996,8 +1997,6 @@ paths:
         Audio file must be uploaded separately via POST /stories/{id}/audio/{voice_id}.
         A body that sets no field fails with 422 (`request`, `empty_update`);
         a `voice_id` that does not exist fails with 422 (`voice_id`, `not_found`).
-        With `If-Match`, the update fails with 412 (`story.modified`) when the
-        story changed since that ETag.
       tags:
         - Stories
       parameters:
@@ -2032,8 +2031,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
         '410':
           $ref: '#/components/responses/StoryDeleted'
         '412':
@@ -2117,9 +2114,7 @@ paths:
 
         `If-Match` applies to every form: the status change, the soft delete
         and the restore, where it names the revision of the deleted story,
-        as `GET /stories?trashed=only` lists it. When the story changed
-        since that ETag, the request fails with 412 (`story.modified`) and
-        nothing changes.
+        as `GET /stories?trashed=only` lists it.
       tags:
         - Stories
       parameters:
@@ -3640,7 +3635,8 @@ components:
       description: |
         The `ETag` of the story as the client read it, such as `"7"`. The
         write runs only while the story still has that revision; otherwise
-        it fails with 412 (`story.modified`) and changes nothing. A list of
+        it fails with 412 (`story.modified`), or 410 (`story.deleted`) for an
+        update of a deleted story, and changes nothing. A list of
         tags matches any of them. A weak tag (`W/"7"`) never matches. `*`, like
         no header, sets no condition. A value that is not `*` or a
         comma-separated list of quoted tags, an empty one included, fails
@@ -6024,7 +6020,7 @@ components:
                 title: "Conflict"
                 status: 409
                 detail: "Story references a resource that no longer exists"
-                instance: "/api/v1/stories"
+                instance: "/api/v1/stories/123/audio/2"
                 code: "story.reference_missing"
                 hint: "Reload the referenced resources and try again"
             no_stories:

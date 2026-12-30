@@ -261,19 +261,13 @@ func (s *StoryService) GetByID(ctx context.Context, id int64) (*models.Story, er
 	return story, nil
 }
 
-// GetByIDForWrite loads a story before writing, reporting deleted stories separately.
-func (s *StoryService) GetByIDForWrite(ctx context.Context, id int64) (*models.Story, error) {
-	story, err := s.storyRepo.GetByIDForWrite(ctx, id)
-	return story, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpQuery, err)
-}
-
 // RecordingVoice loads story id for new audio, and the voice that records it:
 // voiceID, or else the story's voice. An unknown voiceID is rejected as
 // Update does.
 func (s *StoryService) RecordingVoice(ctx context.Context, id int64, voiceID *int64) (*models.Story, *models.Voice, error) {
-	story, err := s.GetByIDForWrite(ctx, id)
+	story, err := s.storyRepo.GetByIDForWrite(ctx, id)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpQuery, err)
 	}
 	if voiceID != nil && (story.Voice == nil || story.Voice.ID != *voiceID) {
 		voice, err := s.voiceRepo.GetByID(ctx, *voiceID)
