@@ -465,32 +465,11 @@ func (s *BulletinService) GetLatest(
 func (s *BulletinService) selectStories(
 	ctx context.Context, station *models.Station, recordings []repository.BulletinStoryData, limit int, dir string,
 ) ([]repository.BulletinStoryData, error) {
-	stationID := station.ID
 	incomplete, err := s.incompleteVoices(ctx, station)
 	if err != nil {
 		return nil, err
 	}
-
-	stories, err := s.filterStoriesWithMissingAudio(pickReader(recordings, incomplete, limit), stationID, dir)
-	if err != nil {
-		return nil, err
-	}
-
-	regular := func(story repository.BulletinStoryData) bool { return !story.IsBreaking }
-	if len(stories) == limit && !slices.ContainsFunc(stories, regular) {
-		logger.Warn("All bulletin slots consumed by breaking stories; non-breaking stories excluded",
-			"slot_count", len(stories), "station_id", stationID)
-	}
-
-	if len(stories) > 0 {
-		storyIDs := make([]int64, len(stories))
-		for i, story := range stories {
-			storyIDs[i] = story.ID
-		}
-		logger.Debug("Story selection complete", "story_count", len(stories), "station_id", stationID, "story_ids", storyIDs)
-	}
-
-	return stories, nil
+	return s.filterStoriesWithMissingAudio(pickReader(recordings, incomplete, limit), station.ID, dir)
 }
 
 // reportUnreadBreaking raises the station's breaking alert for the breaking
