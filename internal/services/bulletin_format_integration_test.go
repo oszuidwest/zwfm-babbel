@@ -3,6 +3,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -92,6 +93,25 @@ func (f *formatFixture) setStoryBlocks(t *testing.T, n int) {
 	}
 }
 
+// addBreakingVoice links a second voice to the station and gives it a breaking
+// story that only that voice recorded.
+func (f *formatFixture) addBreakingVoice(t *testing.T) (models.StationVoice, models.Story) {
+	t.Helper()
+	voice := createNamedVoice(t, f.db, t.Name()+"/added")
+	link := models.StationVoice{StationID: f.stationID, VoiceID: voice.ID}
+	if err := f.db.Create(&link).Error; err != nil {
+		t.Fatal(err)
+	}
+	story := models.Story{Title: t.Name(), VoiceID: &voice.ID, Status: models.StoryStatusActive, Weekdays: 127, IsBreaking: true,
+		StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now()),
+		Recordings: []models.StoryRecording{{VoiceID: voice.ID, AudioFile: "stored_0.wav"}}}
+	if err := f.db.Create(&story).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Unscoped().Delete(&story) })
+	return link, story
+}
+
 func (f *formatFixture) bulletinCount(t *testing.T) int64 {
 	t.Helper()
 	var n int64
@@ -168,6 +188,36 @@ func TestBulletinService_MissingFileIsAShortage(t *testing.T) {
 	}
 	_, err := f.service.Create(t.Context(), f.stationID)
 	assertShortage(t, err, apperrors.CodeBulletinInsufficientStories, "1 playable stories for 2 story blocks")
+}
+
+// A bulletin without a breaking story that only another voice recorded raises
+// the breaking alert, until that voice reads. Only a stored bulletin counts.
+func TestBulletinService_AlertsBreakingStoryLeftOut(t *testing.T) {
+	f := newFormatFixture(t, 2)
+	f.setStoryBlocks(t, 2)
+	key := fmt.Sprintf("bulletin_breaking:%d", f.stationID)
+	_, breaking := f.addBreakingVoice(t)
+
+	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.alertKeys(), []string{key}) || !strings.Contains(f.alerts.events[0].Details, fmt.Sprintf("[%q]", breaking.Title)) {
+		t.Fatalf("alerts = %+v, want %s for story %q", f.alerts.events, key, breaking.Title)
+	}
+
+	// Both voices can fill one block, so the one with the breaking story reads.
+	f.setStoryBlocks(t, 1)
+	notStored := errors.New("not stored")
+	_, err := f.service.build(t.Context(), f.stationID, func(context.Context, int64) error { return notStored })
+	if !errors.Is(err, notStored) || len(f.alerts.events) != 1 || slices.Contains(f.alerts.resolved, key) {
+		t.Fatalf("build() = %v, alerts = %+v, resolved = %v; want no change without a stored bulletin", err, f.alerts.events, f.alerts.resolved)
+	}
+	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.alerts.events) != 1 || !slices.Contains(f.alerts.resolved, key) {
+		t.Fatalf("alerts = %+v, resolved = %v; want %s resolved", f.alerts.events, f.alerts.resolved, key)
+	}
 }
 
 func TestBulletinService_ZeroPlayableStories(t *testing.T) {
@@ -288,24 +338,13 @@ func TestBulletinService_VoiceThatCannotPlayTheFormatDoesNotRead(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	added := createNamedVoice(t, f.db, t.Name()+"/added")
-	link := models.StationVoice{StationID: f.stationID, VoiceID: added.ID}
-	if err := f.db.Create(&link).Error; err != nil {
-		t.Fatal(err)
-	}
-	breaking := models.Story{Title: t.Name(), VoiceID: &added.ID, Status: models.StoryStatusActive, Weekdays: 127, IsBreaking: true,
-		StartDate: models.Date(time.Now()), EndDate: models.Date(time.Now()),
-		Recordings: []models.StoryRecording{{VoiceID: added.ID, AudioFile: "stored_0.wav"}}}
-	if err := f.db.Create(&breaking).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { f.db.Unscoped().Delete(&breaking) })
+	added, _ := f.addBreakingVoice(t)
 
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatalf("Create() = %v, want a bulletin by the voice with a jingle", err)
 	}
 	jingle.MixPoint = nil
-	f.saveAsset(t, models.AssetScopeStationVoice, link.ID, jingle, "sine=frequency=200:duration=3")
+	f.saveAsset(t, models.AssetScopeStationVoice, added.ID, jingle, "sine=frequency=200:duration=3")
 	if _, err := f.service.Create(t.Context(), f.stationID); err != nil {
 		t.Fatalf("Create() = %v, want a bulletin by the voice with a mix point", err)
 	}

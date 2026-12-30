@@ -116,7 +116,7 @@ func (s *BulletinService) create(
 	return id, err
 }
 
-// build is create without the report, so a panic reports nothing: its
+// build is create without the outcome report, so a panic reports nothing: its
 // recovery logs it.
 func (s *BulletinService) build(
 	ctx context.Context,
@@ -141,7 +141,14 @@ func (s *BulletinService) build(
 	}
 	defer cleanup()
 
-	stories, err := s.selectStories(ctx, station, blocks, dir)
+	recordings, err := s.storyRepo.GetRecordingsForBulletin(ctx, stationID, time.Now())
+	if err != nil {
+		return 0, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
+	}
+	if len(recordings) == 0 { // There is no reader to pick.
+		return 0, apperrors.Shortage(0, blocks)
+	}
+	stories, err := s.selectStories(ctx, station, recordings, blocks, dir)
 	if err != nil {
 		return 0, err
 	}
@@ -170,13 +177,17 @@ func (s *BulletinService) build(
 		fileSize = fi.Size()
 	}
 
-	return s.saveBulletinToDatabase(ctx, saveBulletinParams{
+	id, err := s.saveBulletinToDatabase(ctx, saveBulletinParams{
 		StationID:    stationID,
 		BulletinPath: bulletinPath,
 		Duration:     totalDuration,
 		FileSize:     fileSize,
 		Stories:      stories,
 	}, finalize)
+	if err == nil {
+		s.reportUnreadBreaking(ctx, stationID, recordings, stories[0].StationVoiceID)
+	}
+	return id, err
 }
 
 // resolvePlan builds the plan of the station's format from the pinned
@@ -364,10 +375,17 @@ func shortageAlertKey(stationID int64) string {
 	return fmt.Sprintf("bulletin_shortage:%d", stationID)
 }
 
+// breakingAlertKey is the alert of a station whose bulletin leaves out a
+// breaking story that its reader did not record. A stored bulletin without
+// such a story resolves it.
+func breakingAlertKey(stationID int64) string {
+	return fmt.Sprintf("bulletin_breaking:%d", stationID)
+}
+
 // ForgetStation resolves the alerts of a deleted station, which no later
 // bulletin can resolve.
 func (s *BulletinService) ForgetStation(ctx context.Context, stationID int64) {
-	for _, key := range []string{bulletinAlertKey(stationID), formatAlertKey(stationID), shortageAlertKey(stationID)} {
+	for _, key := range []string{bulletinAlertKey(stationID), formatAlertKey(stationID), shortageAlertKey(stationID), breakingAlertKey(stationID)} {
 		s.alerts.Resolve(ctx, key, fmt.Sprintf("Station %d deleted", stationID), "")
 	}
 }
@@ -445,13 +463,9 @@ func (s *BulletinService) GetLatest(
 }
 
 func (s *BulletinService) selectStories(
-	ctx context.Context, station *models.Station, limit int, dir string,
+	ctx context.Context, station *models.Station, recordings []repository.BulletinStoryData, limit int, dir string,
 ) ([]repository.BulletinStoryData, error) {
 	stationID := station.ID
-	recordings, err := s.storyRepo.GetRecordingsForBulletin(ctx, stationID, time.Now())
-	if err != nil || len(recordings) == 0 { // Without recordings there is no reader to pick.
-		return nil, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
-	}
 	incomplete, err := s.incompleteVoices(ctx, station)
 	if err != nil {
 		return nil, err
@@ -477,6 +491,35 @@ func (s *BulletinService) selectStories(
 	}
 
 	return stories, nil
+}
+
+// reportUnreadBreaking raises the station's breaking alert for the breaking
+// stories in recordings that the reader of the bulletin did not record, or
+// resolves it.
+func (s *BulletinService) reportUnreadBreaking(
+	ctx context.Context, stationID int64, recordings []repository.BulletinStoryData, readerID int64,
+) {
+	unread := map[int64]string{}
+	for _, recording := range recordings {
+		if recording.IsBreaking {
+			unread[recording.ID] = recording.Title
+		}
+	}
+	for _, recording := range recordings {
+		if recording.StationVoiceID == readerID {
+			delete(unread, recording.ID)
+		}
+	}
+	if len(unread) == 0 {
+		s.alerts.Resolve(ctx, breakingAlertKey(stationID), fmt.Sprintf("Breaking story no longer left out for station %d", stationID), "")
+		return
+	}
+	s.alerts.Alert(ctx, notify.Event{
+		Key:     breakingAlertKey(stationID),
+		Summary: fmt.Sprintf("Breaking story left out for station %d", stationID),
+		Details: fmt.Sprintf("The newsreader of the latest bulletin did not record these breaking stories, but another newsreader of the station did: %q. "+
+			"Have every newsreader record them, so that it does not matter who reads.", slices.Sorted(maps.Values(unread))),
+	})
 }
 
 // incompleteVoices returns the station-voices for which the plan of the
