@@ -17,24 +17,18 @@ import (
 )
 
 func TestCleanAssetLeftovers(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
+	db := testutil.OpenIntegrationTx(t)
 	station := models.Station{Name: t.Name()}
 	voice := models.Voice{Name: t.Name()}
 	for _, row := range []any{&station, &voice} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { db.Delete(row) })
 	}
 	stationVoice := models.StationVoice{StationID: station.ID, VoiceID: voice.ID}
 	if err := db.Create(&stationVoice).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM station_voice_assets WHERE station_voice_id = ?", stationVoice.ID)
-		db.Delete(&stationVoice)
-	})
-	t.Cleanup(func() { db.Exec("DELETE FROM station_assets WHERE station_id = ?", station.ID) })
 	cfg := &config.Config{Audio: config.AudioConfig{ProcessedPath: t.TempDir()}}
 	dir := cfg.Audio.AssetsPath()
 	if err := os.Mkdir(dir, 0o750); err != nil {

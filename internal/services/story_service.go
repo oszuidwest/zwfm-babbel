@@ -150,12 +150,6 @@ func (s *StoryService) Create(ctx context.Context, req *CreateStoryRequest) (int
 		return 0, dateOrderError("end_date")
 	}
 
-	if req.VoiceID != nil {
-		if err := requireReference(ctx, s.voiceRepo.Exists, "Story", "voice_id", *req.VoiceID); err != nil {
-			return 0, err
-		}
-	}
-
 	data := &repository.StoryCreateData{
 		ActorUserID: req.ActorUserID,
 		Title:       req.Title,
@@ -172,6 +166,9 @@ func (s *StoryService) Create(ctx context.Context, req *CreateStoryRequest) (int
 	}
 
 	story, err := s.storyRepo.Create(ctx, data)
+	if errors.Is(err, repository.ErrForeignKeyViolation) {
+		return 0, unknownVoice(*req.VoiceID, err)
+	}
 	if err != nil {
 		return 0, apperrors.TranslateRepoError("Story", apperrors.OpCreate, err)
 	}
@@ -182,11 +179,6 @@ func (s *StoryService) Create(ctx context.Context, req *CreateStoryRequest) (int
 // Update applies a partial story update and validates the effective date range,
 // including the stored date when only one side of the range changes.
 func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryRequest) (*models.Story, error) {
-	// A missing or deleted story fails before the request's references.
-	if _, err := s.GetByIDForWrite(ctx, id); err != nil {
-		return nil, err
-	}
-
 	startDate, err := parseOptionalStoryDate("start_date", req.StartDate)
 	if err != nil {
 		return nil, err
@@ -195,12 +187,6 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 	endDate, err := parseOptionalStoryDate("end_date", req.EndDate)
 	if err != nil {
 		return nil, err
-	}
-
-	if req.VoiceID != nil {
-		if err := requireReference(ctx, s.voiceRepo.Exists, "Story", "voice_id", *req.VoiceID); err != nil {
-			return nil, err
-		}
 	}
 
 	updates := &repository.StoryUpdate{
@@ -226,9 +212,17 @@ func (s *StoryService) Update(ctx context.Context, id int64, req *UpdateStoryReq
 			}
 			return nil, dateOrderError("end_date")
 		}
+		if errors.Is(err, repository.ErrForeignKeyViolation) {
+			return nil, unknownVoice(*req.VoiceID, err)
+		}
 		return nil, apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpUpdate, err)
 	}
 	return story, nil
+}
+
+// unknownVoice is the error of a voice_id that the story's only foreign key refused.
+func unknownVoice(id int64, cause error) error {
+	return apperrors.InvalidWithCause("voice_id", apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", id), cause)
 }
 
 func dateOrderError(field string) error {
@@ -284,7 +278,7 @@ func (s *StoryService) RecordingVoice(ctx context.Context, id int64, voiceID *in
 	if voiceID != nil && (story.Voice == nil || story.Voice.ID != *voiceID) {
 		voice, err := s.voiceRepo.GetByID(ctx, *voiceID)
 		if errors.Is(err, repository.ErrNotFound) {
-			return nil, nil, apperrors.Invalid("voice_id", apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", *voiceID))
+			return nil, nil, unknownVoice(*voiceID, err)
 		}
 		return story, voice, apperrors.TranslateRepoError("Story", apperrors.OpQuery, err)
 	}
@@ -307,11 +301,7 @@ func (s *StoryService) Exists(ctx context.Context, id int64) (bool, error) {
 // SoftDelete hides a story without removing its row.
 func (s *StoryService) SoftDelete(ctx context.Context, id int64, actorUserID *int64, ifMatch []string) error {
 	err := s.storyRepo.SoftDelete(ctx, id, actorUserID, ifMatch)
-	if err != nil {
-		return apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpDelete, err)
-	}
-
-	return nil
+	return apperrors.TranslateRepoErrorWithID("Story", id, apperrors.OpDelete, err)
 }
 
 // Restore restores and updates a story atomically, including its audit events.
@@ -390,18 +380,17 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 	// preserves old audio. A failed rename rolls back both writes. A later
 	// commit failure leaves the new file published and may leave the database
 	// outcome unknown.
-	//
-	// A client disconnect after the rename must not roll back the row and
-	// audit event behind the live file.
-	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
-	defer cancel()
 	published := false
 	var revision int64
-	err = s.txManager.WithTransaction(publishCtx, func(txCtx context.Context) error {
+	err = inPublishTransaction(ctx, s.txManager, "Story", apperrors.OpUpdate, func(txCtx context.Context) error {
 		u.AudioFile, u.DurationSeconds = filepath.Base(finalPath), duration
 		var err error
-		if revision, err = s.storyRepo.SaveRecording(txCtx, storyID, u); err != nil {
-			return err
+		revision, err = s.storyRepo.SaveRecording(txCtx, storyID, u)
+		if errors.Is(err, repository.ErrDuplicateKey) {
+			return errStoryAudioExists
+		}
+		if err != nil {
+			return apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpUpdate, err)
 		}
 		if err := os.Rename(convertedPath, finalPath); err != nil {
 			return apperrors.Audio("Story", "finalize", err)
@@ -410,21 +399,12 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 		return nil
 	})
 	if err != nil {
-		// A failed rename is already an audio error. Anything else came from
-		// the transaction: begin, the row and audit writes, or commit.
-		if audioErr, ok := errors.AsType[*apperrors.AudioError](err); ok {
-			return 0, audioErr
-		}
-		if errors.Is(err, repository.ErrDuplicateKey) {
-			return 0, errStoryAudioExists
-		}
 		if published {
-			err = fmt.Errorf("story %d audio published to %s but commit failed: %w", storyID, finalPath, err)
 			// Publishing the audio again records it.
 			logger.Error("Story audio is live but its database record may be missing",
-				"story_id", storyID, "path", finalPath, "error", err)
+				"story_id", storyID, "path", finalPath, "error", errors.Unwrap(err))
 		}
-		return 0, apperrors.TranslateRepoErrorWithID("Story", storyID, apperrors.OpUpdate, err)
+		return 0, err
 	}
 	logger.Info("Processed audio for story", "story_id", storyID, "filename", finalPath, "duration_s", duration)
 	return revision, nil
@@ -436,11 +416,8 @@ func (s *StoryService) publishAudio(ctx context.Context, storyID int64, tempPath
 // one that a new recording just published. If the commit fails, the recording
 // stays listed without a file until the voice records again.
 func (s *StoryService) DeleteRecording(ctx context.Context, storyID, voiceID int64, actorUserID *int64) (int64, error) {
-	// As in publishAudio, a client disconnect must not undo the row behind the file.
-	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audioPublishTimeout)
-	defer cancel()
 	var revision int64
-	err := inTransaction(deleteCtx, s.txManager, "Recording", apperrors.OpDelete, func(txCtx context.Context) error {
+	err := inPublishTransaction(ctx, s.txManager, "Recording", apperrors.OpDelete, func(txCtx context.Context) error {
 		var file string
 		var err error
 		file, revision, err = s.storyRepo.DeleteRecording(txCtx, storyID, voiceID, actorUserID)

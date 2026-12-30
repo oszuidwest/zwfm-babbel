@@ -690,26 +690,14 @@ describe('Stories', () => {
   });
 
   describe('Audio Presence Filter', () => {
-    const testAudio = `/tmp/test_has_audio_filter_${process.pid}.wav`;
     // Unique prefix scopes every list query to this block's fixtures.
     const titlePrefix = `HasAudioFilter_${Date.now()}`;
     let withAudioId, withoutAudioId;
 
     beforeAll(async () => {
-      global.helpers.createTestAudioFile(testAudio, 1);
-
-      const withAudio = await createStoryWithDeps(`${titlePrefix} uploaded`, 'With audio', 'HasAudioVoice1');
-      const withoutAudio = await createStoryWithDeps(`${titlePrefix} empty`, 'Without audio', 'HasAudioVoice2');
-
-      const uploadResponse = await global.api.uploadFile(`/stories/${withAudio.id}/audio/${withAudio.voiceId}`, {}, testAudio, 'audio');
-      expect(uploadResponse.status).toBe(201);
-
-      withAudioId = withAudio.id;
-      withoutAudioId = withoutAudio.id;
-    });
-
-    afterAll(() => {
-      global.helpers.cleanupTempFile(testAudio);
+      const { id: voice_id } = await global.helpers.createVoice(global.resources, 'HasAudioVoice');
+      ({ id: withAudioId } = await global.helpers.createStoryWithAudio(global.resources, { title: `${titlePrefix} uploaded`, voice_id }));
+      ({ id: withoutAudioId } = await global.helpers.createStory(global.resources, { title: `${titlePrefix} empty`, voice_id }));
     });
 
     const listScopedIds = async (hasAudio) => {

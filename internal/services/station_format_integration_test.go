@@ -15,7 +15,7 @@ import (
 // A format write checks required slots on every station-voice of the
 // station.
 func TestStationService_SetFormat(t *testing.T) {
-	db := testutil.OpenIntegrationDB(t)
+	db := testutil.OpenIntegrationTx(t)
 	service := NewStationService(repository.NewStationRepository(db), repository.NewAssetRepository(db))
 	stationVoice := createStationVoiceFixture(t, db)
 	format := &models.Format{Version: 1, Elements: []models.FormatElement{

@@ -654,8 +654,7 @@ async function createContractContext() {
 
   const stationVoice = await global.helpers.createStationVoice(global.resources, station.id, voice.id);
 
-  const story = await global.helpers.createStory(global.resources, storyBody('Contract Story', voice.id));
-  await uploadFixture(`/stories/${story.id}/audio/${voice.id}`, 'audio');
+  const story = await global.helpers.createStoryWithAudio(global.resources, storyBody('Contract Story', voice.id));
 
   const bulletinResponse = await global.helpers.generateBulletin(station.id);
   expect(bulletinResponse.status).toBe(200);
@@ -672,17 +671,6 @@ async function createContractContext() {
     bulletin: bulletinResponse.data,
     user: { id: userResponse.data.id }
   };
-}
-
-async function uploadFixture(endpoint, fileFieldName) {
-  const audioPath = createWavFixture();
-  try {
-    const response = await global.api.uploadFile(endpoint, {}, audioPath, fileFieldName);
-    expect(response.status).toBe(201);
-    return response;
-  } finally {
-    cleanupFile(audioPath);
-  }
 }
 
 function storyBody(prefix, voiceId = null) {

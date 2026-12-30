@@ -311,19 +311,19 @@ func (s *BulletinService) saveBulletinToDatabase(
 
 	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
 		filename := filepath.Base(params.BulletinPath)
-		id, err := s.bulletinRepo.Create(txCtx, repository.CreateBulletinParams{
-			StationID:  params.StationID,
-			VoiceID:    params.Stories[0].VoiceID, // One voice reads them all.
-			Filename:   filename,
-			AudioFile:  filename,
-			Duration:   params.Duration,
-			FileSize:   params.FileSize,
-			StoryCount: len(params.Stories),
-		})
-		if err != nil {
+		bulletin := &models.Bulletin{
+			StationID:       params.StationID,
+			VoiceID:         &params.Stories[0].VoiceID, // One voice reads them all.
+			Filename:        filename,
+			AudioFile:       filename,
+			DurationSeconds: params.Duration,
+			FileSize:        params.FileSize,
+			StoryCount:      len(params.Stories),
+		}
+		if err := s.bulletinRepo.Create(txCtx, bulletin); err != nil {
 			return err
 		}
-		bulletinID = id
+		bulletinID = bulletin.ID
 
 		storyIDs := make([]int64, len(params.Stories))
 		for i, story := range params.Stories {

@@ -92,18 +92,18 @@ func createTestStation(t *testing.T, db *gorm.DB) models.Station {
 	return createNamedStation(t, db, t.Name())
 }
 
-// createNamedStation inserts a station with the given name and deletes it and
-// its assets on cleanup.
+// createNamedStation inserts a station with the given name and deletes it on
+// cleanup.
 func createNamedStation(t *testing.T, db *gorm.DB, name string) models.Station {
 	t.Helper()
 	station := models.Station{Name: name}
 	if err := db.Create(&station).Error; err != nil {
 		t.Fatal(err)
 	}
+	if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); inTx {
+		return station // The test rolls back the transaction.
+	}
 	t.Cleanup(func() {
-		if err := db.Exec("DELETE FROM station_assets WHERE station_id = ?", station.ID).Error; err != nil {
-			t.Errorf("delete station assets: %v", err)
-		}
 		if err := db.Delete(&station).Error; err != nil {
 			t.Errorf("delete station: %v", err)
 		}

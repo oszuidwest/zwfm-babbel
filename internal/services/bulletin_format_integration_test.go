@@ -40,16 +40,11 @@ type formatFixture struct {
 func newFormatFixture(t *testing.T, stories int) *formatFixture {
 	t.Helper()
 	ffmpegPath, ffprobePath := requireAudioTools(t)
-	db := testutil.OpenIntegrationDB(t)
+	db := testutil.OpenIntegrationTx(t)
 	cfg := &config.Config{Audio: config.AudioConfig{
 		FFmpegPath: ffmpegPath, FFprobePath: ffprobePath, ProcessedPath: t.TempDir(), OutputPath: t.TempDir(),
 	}}
 	stationVoice := createStationVoiceFixture(t, db)
-	t.Cleanup(func() {
-		if err := db.Unscoped().Where("voice_id = ?", stationVoice.VoiceID).Delete(&models.Story{}).Error; err != nil {
-			t.Errorf("delete stories: %v", err)
-		}
-	})
 	for i := range stories {
 		story := models.Story{Title: fmt.Sprintf("%s %d", t.Name(), i), Text: "Test", VoiceID: &stationVoice.VoiceID,
 			Status: models.StoryStatusActive, Weekdays: 127,
@@ -58,18 +53,11 @@ func newFormatFixture(t *testing.T, stories int) *formatFixture {
 		if err := db.Create(&story).Error; err != nil {
 			t.Fatal(err)
 		}
-		//nolint:gosec // Test fixture audio from the ffmpeg on PATH.
-		out, err := exec.CommandContext(t.Context(), ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1000:duration=1",
-			"-ar", "48000", "-ac", "1", "-y", filepath.Join(cfg.Audio.ProcessedPath, story.Recordings[0].AudioFile)).CombinedOutput()
-		if err != nil {
-			t.Fatalf("render story audio: %v: %s", err, out)
+		path := filepath.Join(cfg.Audio.ProcessedPath, story.Recordings[0].AudioFile)
+		if err := os.WriteFile(path, testutil.WAV(1, 48000, 48000), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() {
-		if err := db.Where("station_id = ?", stationVoice.StationID).Delete(&models.Bulletin{}).Error; err != nil {
-			t.Errorf("delete bulletins: %v", err)
-		}
-	})
 
 	stations := repository.NewStationRepository(db)
 	alerts := &capturingAlerter{}
@@ -108,7 +96,6 @@ func (f *formatFixture) addBreakingVoice(t *testing.T) (models.StationVoice, mod
 	if err := f.db.Create(&story).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { f.db.Unscoped().Delete(&story) })
 	return link, story
 }
 

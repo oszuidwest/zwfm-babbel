@@ -206,3 +206,30 @@ func TestStoryService_UpdateAnswersWithItsOwnRevision(t *testing.T) {
 		t.Fatalf("Update() = revision %v, %v; want %d", saved, err, story.Revision+1)
 	}
 }
+
+func TestStoryService_UnknownVoice(t *testing.T) {
+	db := testutil.OpenIntegrationTx(t)
+	live, deleted := createAudioIntegrationStory(t, db, nil), createAudioIntegrationStory(t, db, nil)
+	if err := db.Delete(&deleted).Error; err != nil {
+		t.Fatal(err)
+	}
+	service := &StoryService{storyRepo: repository.NewStoryRepository(db)}
+	unknown, today := int64(424242), time.Now().Format(time.DateOnly)
+
+	_, createErr := service.Create(t.Context(), &CreateStoryRequest{Title: t.Name(), VoiceID: &unknown, StartDate: today, EndDate: today})
+	_, updateErr := service.Update(t.Context(), live.ID, &UpdateStoryRequest{VoiceID: &unknown})
+	for name, err := range map[string]error{"Create": createErr, "Update": updateErr} {
+		if invalid, ok := errors.AsType[*apperrors.ValidationError](err); !ok || invalid.Errors[0].Field != "voice_id" || invalid.Errors[0].Code != apperrors.CodeNotFound {
+			t.Errorf("%s() with an unknown voice = %v, want voice_id not_found", name, err)
+		}
+	}
+	// A missing or deleted story wins from the unknown voice.
+	_, err := service.Update(t.Context(), deleted.ID, &UpdateStoryRequest{VoiceID: &unknown})
+	if _, ok := errors.AsType[*repository.StoryDeletedError](err); !ok {
+		t.Errorf("Update() of a deleted story = %v, want StoryDeletedError", err)
+	}
+	_, err = service.Update(t.Context(), deleted.ID+1000, &UpdateStoryRequest{VoiceID: &unknown})
+	if missing, ok := errors.AsType[*apperrors.NotFoundError](err); !ok || missing.Resource != "Story" {
+		t.Errorf("Update() of a missing story = %v, want Story not found", err)
+	}
+}

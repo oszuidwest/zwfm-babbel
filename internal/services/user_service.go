@@ -118,7 +118,7 @@ func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (*model
 
 	var emailValue *string
 	if req.Email != "" {
-		taken, err := s.repo.IsEmailTaken(ctx, req.Email, nil)
+		taken, err := s.repo.IsEmailTaken(ctx, req.Email, 0)
 		if err != nil {
 			return nil, apperrors.TranslateRepoError("User", apperrors.OpQuery, err)
 		}
@@ -163,7 +163,7 @@ func (s *UserService) applyEmailUpdate(
 		u.ClearEmail = true
 		return nil
 	}
-	taken, err := s.repo.IsEmailTaken(ctx, *email, &excludeID)
+	taken, err := s.repo.IsEmailTaken(ctx, *email, excludeID)
 	if err != nil {
 		return apperrors.TranslateRepoError("User", apperrors.OpQuery, err)
 	}

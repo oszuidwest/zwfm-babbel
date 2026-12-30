@@ -19,9 +19,6 @@ type Station struct {
 	Format    *Format   `gorm:"serializer:json" json:"-"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
-
-	StationVoices []StationVoice `gorm:"foreignKey:StationID" json:"-"`
-	Bulletins     []Bulletin     `gorm:"foreignKey:StationID" json:"-"`
 }
 
 // Story represents a news story with scheduling and its recordings.
@@ -102,9 +99,6 @@ type Voice struct {
 	ElevenLabsVoiceID *string   `gorm:"column:elevenlabs_voice_id;size:255" json:"elevenlabs_voice_id,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
-
-	Stories       []Story        `gorm:"foreignKey:VoiceID" json:"-"`
-	StationVoices []StationVoice `gorm:"foreignKey:VoiceID" json:"-"`
 }
 
 // StationVoice represents the many-to-many relationship between stations and voices.
@@ -183,9 +177,8 @@ type Bulletin struct {
 	Metadata     *datatypes.JSONMap `gorm:"type:json" json:"metadata,omitempty"`
 	CreatedAt    time.Time          `gorm:"index" json:"created_at"`
 
-	Station *Station        `gorm:"foreignKey:StationID" json:"-"`
-	Voice   *Voice          `gorm:"foreignKey:VoiceID" json:"-"`
-	Stories []BulletinStory `gorm:"foreignKey:BulletinID" json:"-"`
+	Station *Station `gorm:"foreignKey:StationID" json:"-"`
+	Voice   *Voice   `gorm:"foreignKey:VoiceID" json:"-"`
 
 	StationName string `gorm:"-" json:"station_name,omitempty"`
 	VoiceName   string `gorm:"-" json:"voice_name,omitempty"`
@@ -241,7 +234,4 @@ type BulletinStory struct {
 	StoryID    int64     `gorm:"not null;index;uniqueIndex:idx_bulletin_story" json:"story_id"`
 	StoryOrder int       `gorm:"not null;default:0" json:"story_order"`
 	CreatedAt  time.Time `json:"created_at"`
-
-	Bulletin *Bulletin `gorm:"foreignKey:BulletinID" json:"-"`
-	Story    *Story    `gorm:"foreignKey:StoryID" json:"-"`
 }

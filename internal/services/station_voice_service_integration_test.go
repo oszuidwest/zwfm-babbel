@@ -23,18 +23,17 @@ func createStationVoiceFixture(t *testing.T, db *gorm.DB) models.StationVoice {
 }
 
 // createNamedVoice inserts a voice with the given name and deletes it and its
-// station-voices, with their assets, on cleanup.
+// station-voices on cleanup.
 func createNamedVoice(t *testing.T, db *gorm.DB, name string) models.Voice {
 	t.Helper()
 	voice := models.Voice{Name: name}
 	if err := db.Create(&voice).Error; err != nil {
 		t.Fatal(err)
 	}
+	if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); inTx {
+		return voice // The test rolls back the transaction.
+	}
 	t.Cleanup(func() {
-		if err := db.Exec(`DELETE a FROM station_voice_assets a JOIN station_voices sv ON sv.id = a.station_voice_id
-			WHERE sv.voice_id = ?`, voice.ID).Error; err != nil {
-			t.Errorf("delete station-voice assets: %v", err)
-		}
 		if err := db.Where("voice_id = ?", voice.ID).Delete(&models.StationVoice{}).Error; err != nil {
 			t.Errorf("delete station-voices: %v", err)
 		}

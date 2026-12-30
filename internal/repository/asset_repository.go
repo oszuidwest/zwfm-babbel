@@ -26,24 +26,20 @@ func (r *AssetRepository) owned(ctx context.Context, scope models.AssetScope, ow
 
 // RequireOwner returns ErrNotFound when the owner is missing.
 func (r *AssetRepository) RequireOwner(ctx context.Context, scope models.AssetScope, ownerID int64) error {
-	return r.findOwner(ctx, scope, ownerID, "")
+	return ParseDBError(r.owner(ctx, scope, ownerID).Take(new(int64)).Error)
 }
 
 // LockOwner locks the owner row of ownerID in scope for update, so asset
 // writes of one owner run one after the other. It returns ErrNotFound for a
 // missing owner. The caller must use a transaction.
 func (r *AssetRepository) LockOwner(ctx context.Context, scope models.AssetScope, ownerID int64) error {
-	return r.findOwner(ctx, scope, ownerID, clause.LockingStrengthUpdate)
+	return ParseDBError(r.owner(ctx, scope, ownerID).
+		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Take(new(int64)).Error)
 }
 
-// findOwner returns ErrNotFound when the owner is missing, and locks its row
-// with strength unless that is empty.
-func (r *AssetRepository) findOwner(ctx context.Context, scope models.AssetScope, ownerID int64, strength string) error {
-	query := DBFromContext(ctx, r.db).WithContext(ctx).Table(scope.Owner().OwnerTable).Select("id").Where("id = ?", ownerID)
-	if strength != "" {
-		query = query.Clauses(clause.Locking{Strength: strength})
-	}
-	return ParseDBError(query.Take(new(int64)).Error)
+// owner returns a query on the ID of the owner row of ownerID in scope.
+func (r *AssetRepository) owner(ctx context.Context, scope models.AssetScope, ownerID int64) *gorm.DB {
+	return DBFromContext(ctx, r.db).WithContext(ctx).Table(scope.Owner().OwnerTable).Select("id").Where("id = ?", ownerID)
 }
 
 // List returns the assets of ownerID in scope, ordered by slot.
