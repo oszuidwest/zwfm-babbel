@@ -298,8 +298,8 @@ type StoryCreateRequest struct {
 	Text      string `json:"text" binding:"required,notblank"`
 	VoiceID   *int64 `json:"voice_id" binding:"omitempty,min=1"`
 	Status    string `json:"status" binding:"omitempty,oneof=draft active expired"`
-	StartDate string `json:"start_date" binding:"required,dateformat"`
-	EndDate   string `json:"end_date" binding:"required,dateformat"`
+	StartDate string `json:"start_date" binding:"required,datetime=2006-01-02"`
+	EndDate   string `json:"end_date" binding:"required,datetime=2006-01-02"`
 	// Weekdays is a models.Weekdays bitmask; 0 or omitted is stored as 127 (every day).
 	Weekdays int `json:"weekdays" binding:"gte=0,lte=127"`
 	// IsBreaking prioritizes the story for bulletin inclusion.
@@ -321,8 +321,8 @@ type StoryUpdateRequest struct {
 	Text      *string `json:"text" binding:"omitempty,notblank"`
 	VoiceID   *int64  `json:"voice_id" binding:"omitempty,min=1"`
 	Status    *string `json:"status" binding:"omitempty,oneof=draft active expired"`
-	StartDate *string `json:"start_date" binding:"omitempty,dateformat"`
-	EndDate   *string `json:"end_date" binding:"omitempty,dateformat"`
+	StartDate *string `json:"start_date" binding:"omitempty,datetime=2006-01-02"`
+	EndDate   *string `json:"end_date" binding:"omitempty,datetime=2006-01-02"`
 	// Weekdays is a models.Weekdays bitmask; 0 selects no days, omission leaves it unchanged.
 	Weekdays *int `json:"weekdays" binding:"omitempty,gte=0,lte=127"`
 	// IsBreaking prioritizes the story for bulletin inclusion.
@@ -576,7 +576,7 @@ func describeValidationError(e validator.FieldError) (code, message string) {
 		return apperrors.CodeInvalidFormat, "must be a valid email address"
 	case "alphanum":
 		return apperrors.CodeInvalidFormat, "can only contain letters and numbers"
-	case "dateformat":
+	case "datetime":
 		return apperrors.CodeInvalidFormat, "must be in YYYY-MM-DD format"
 	default:
 		return apperrors.CodeInvalidFormat, "failed validation (" + e.Tag() + ")"

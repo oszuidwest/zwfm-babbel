@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/gin-gonic/gin/binding"
@@ -32,10 +31,6 @@ func InitializeValidators() {
 		panic(fmt.Sprintf("Failed to register notblank validator: %v", err))
 	}
 
-	if err := v.RegisterValidation("dateformat", dateFormatValidator); err != nil {
-		panic(fmt.Sprintf("Failed to register dateformat validator: %v", err))
-	}
-
 	if err := v.RegisterValidation("maxbytes", maxBytesValidator); err != nil {
 		panic(fmt.Sprintf("Failed to register maxbytes validator: %v", err))
 	}
@@ -58,11 +53,4 @@ func isBlankRune(r rune) bool {
 func maxBytesValidator(fl validator.FieldLevel) bool {
 	limit, err := strconv.Atoi(fl.Param())
 	return err == nil && len(fl.Field().String()) <= limit
-}
-
-// dateFormatValidator validates date strings are in YYYY-MM-DD format. Absent
-// optional dates are skipped by omitempty, so a present empty string fails.
-func dateFormatValidator(fl validator.FieldLevel) bool {
-	_, err := time.ParseInLocation(time.DateOnly, fl.Field().String(), time.Local)
-	return err == nil
 }
