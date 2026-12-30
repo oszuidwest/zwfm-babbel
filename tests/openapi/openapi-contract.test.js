@@ -20,7 +20,7 @@ describe('OpenAPI Contract', () => {
     ctx = await createContractContext();
   });
 
-  afterAll(() => cleanupFile(CONTRACT_AUDIO));
+  afterAll(() => fs.rmSync(CONTRACT_AUDIO, { force: true }));
 
   test('when contract suite is loaded, then every OpenAPI operation is covered', () => {
     const documentedOperations = validator.getOperationKeys();
@@ -241,7 +241,7 @@ describe('OpenAPI Contract', () => {
           expect(response.status).toBe(304);
           return response;
         }, 'GET /api/v1/stories/{id}/audio/{voice_id} conditional request'),
-      uploadScenario('/api/v1/stories/{id}/audio/{voice_id}', storyAudioPath, 'audio', { audio: 'contract.wav' }),
+      uploadScenario('/api/v1/stories/{id}/audio/{voice_id}', storyAudioPath),
       scenario('POST', '/api/v1/stories/{id}/audio/{voice_id}', async () => {
           const oversizedPath = createOversizedWavFixture();
           try {
@@ -251,7 +251,7 @@ describe('OpenAPI Contract', () => {
             expect(response.data.type).toBe('https://babbel.api/problems/payload-too-large');
             return response;
           } finally {
-            cleanupFile(oversizedPath);
+            fs.rmSync(oversizedPath, { force: true });
           }
         }, 'POST /api/v1/stories/{id}/audio/{voice_id} oversized upload'),
       // The preceding upload leaves the contract story with audio. Enabled TTS
@@ -397,7 +397,7 @@ describe('OpenAPI Contract', () => {
           const endpoint = `/station-voices/${stationVoice.id}`;
           for (const slot of ['intro', 'jingle']) {
             const uploaded = await uploadCall('/api/v1/station-voices/{id}/assets/{slot}', `${endpoint}/assets/${slot}`,
-              'audio', { audio: 'contract.wav', kind: 'speech' }, { kind: 'speech' });
+              { kind: 'speech' });
             expect(uploaded.status).toBe(201);
           }
 
@@ -455,9 +455,9 @@ describe('OpenAPI Contract', () => {
     });
   }
 
-  function uploadScenario(operationPath, endpoint, fileFieldName, requestBody) {
+  function uploadScenario(operationPath, endpoint) {
     return scenario('POST', operationPath, async () => {
-      const response = await uploadCall(operationPath, resolve(endpoint), fileFieldName, requestBody);
+      const response = await uploadCall(operationPath, resolve(endpoint));
       expect(response.status).toBe(201);
       return response;
     });
@@ -468,8 +468,7 @@ describe('OpenAPI Contract', () => {
   function assetScenarios(base, owner) {
     const slot = 'contract_sound';
     const upload = async () => {
-      const response = await uploadCall(`${base}/{slot}`, `${owner()}/assets/${slot}`, 'audio',
-        { audio: 'contract.wav', kind: 'sound' }, { kind: 'sound' });
+      const response = await uploadCall(`${base}/{slot}`, `${owner()}/assets/${slot}`, { kind: 'sound' });
       expect([200, 201]).toContain(response.status);
       return response;
     };
@@ -617,11 +616,11 @@ describe('OpenAPI Contract', () => {
     return normalized;
   }
 
-  async function uploadCall(operationPath, endpoint, fileFieldName, requestBody, formFields = {}) {
+  async function uploadCall(operationPath, endpoint, formFields = {}) {
     validator.validateRequest({
       method: 'POST',
       operationPath,
-      body: requestBody,
+      body: { audio: path.basename(CONTRACT_AUDIO), ...formFields },
       mediaType: 'multipart/form-data'
     });
     validator.validateRequestParameters({
@@ -631,7 +630,7 @@ describe('OpenAPI Contract', () => {
       query: queryParamsFromEndpoint(endpoint)
     });
 
-    const response = await global.api.uploadFile(endpoint, formFields, CONTRACT_AUDIO, fileFieldName);
+    const response = await global.api.uploadFile(endpoint, formFields, CONTRACT_AUDIO, 'audio');
     validator.validateResponse({ method: 'POST', operationPath, response });
     return response;
   }
@@ -710,14 +709,4 @@ function createOversizedWavFixture() {
     fs.closeSync(fd);
   }
   return filePath;
-}
-
-function cleanupFile(filePath) {
-  try {
-    fs.unlinkSync(filePath);
-  } catch (error) {
-    if (error.code !== 'ENOENT') {
-      throw error;
-    }
-  }
 }

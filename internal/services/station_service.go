@@ -90,15 +90,6 @@ func (s *StationService) List(ctx context.Context, query *repository.ListQuery) 
 	return result, nil
 }
 
-// GetFormat returns a station's format, nil until one is set.
-func (s *StationService) GetFormat(ctx context.Context, id int64) (*models.Format, error) {
-	station, err := s.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return station.Format, nil
-}
-
 // SetFormat validates and stores a station's format whole. Required assets
 // must exist on the station, and required station-voice slots on every
 // station-voice a bulletin for it can select.

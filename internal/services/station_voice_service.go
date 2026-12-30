@@ -44,10 +44,10 @@ func NewStationVoiceService(deps StationVoiceServiceDeps) *StationVoiceService {
 // both parents. The unique key refuses a second station-voice for the same
 // pair.
 func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.StationVoice) error {
-	if err := requireReference(ctx, s.stationRepo.Exists, "StationVoice", "station_id", stationVoice.StationID); err != nil {
+	if err := requireStationVoiceParent(ctx, s.stationRepo.Exists, "station_id", stationVoice.StationID); err != nil {
 		return err
 	}
-	if err := requireReference(ctx, s.voiceRepo.Exists, "StationVoice", "voice_id", stationVoice.VoiceID); err != nil {
+	if err := requireStationVoiceParent(ctx, s.voiceRepo.Exists, "voice_id", stationVoice.VoiceID); err != nil {
 		return err
 	}
 
@@ -57,6 +57,19 @@ func (s *StationVoiceService) Create(ctx context.Context, stationVoice *models.S
 			fmt.Sprintf("%d/%d", stationVoice.StationID, stationVoice.VoiceID), err)
 	}
 	return apperrors.TranslateRepoError("StationVoice", apperrors.OpCreate, err)
+}
+
+// requireStationVoiceParent returns a 422 for field when the request body
+// references an id that does not exist.
+func requireStationVoiceParent(ctx context.Context, exists func(context.Context, int64) (bool, error), field string, id int64) error {
+	ok, err := exists(ctx, id)
+	if err != nil {
+		return apperrors.TranslateRepoError("StationVoice", apperrors.OpQuery, err)
+	}
+	if !ok {
+		return apperrors.Invalid(field, apperrors.CodeNotFound, fmt.Sprintf("no resource with id %d", id))
+	}
+	return nil
 }
 
 // GetByID loads a station-voice relationship and maps repository misses to a

@@ -419,17 +419,25 @@ func createAudioIntegrationStory(t *testing.T, db *gorm.DB, voiceID *int64) mode
 	if err := db.Create(&story).Error; err != nil {
 		t.Fatal(err)
 	}
+	cleanupIntegrationStory(t, db, story.ID)
+	return story
+}
+
+func cleanupIntegrationStory(t *testing.T, db *gorm.DB, id int64) {
+	t.Helper()
+	if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); inTx {
+		return // The test rolls back the transaction.
+	}
 	t.Cleanup(func() {
 		for _, err := range []error{
-			db.Unscoped().Delete(&models.Story{}, story.ID).Error,
-			db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, story.ID).Delete(&models.AuditEvent{}).Error,
+			db.Unscoped().Delete(&models.Story{}, id).Error,
+			db.Where("entity_type = ? AND entity_id = ?", models.AuditEntityStory, id).Delete(&models.AuditEvent{}).Error,
 		} {
 			if err != nil {
 				t.Errorf("cleanup: %v", err)
 			}
 		}
 	})
-	return story
 }
 
 // audioState is what a rejected or failed publication must leave unchanged.
