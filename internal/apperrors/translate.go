@@ -64,7 +64,7 @@ func TranslateRepoError(resource string, op Operation, err error) error {
 
 	case errors.Is(err, repository.ErrForeignKeyViolation):
 		if op == OpDelete {
-			return DependencyWithCause(resource, "related resources", err)
+			return DependencyWithCause(resource, "related resources", "Delete the related resources first", err)
 		}
 		// Services check references first, so a violation here means the
 		// referenced row disappeared concurrently.

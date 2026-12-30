@@ -156,7 +156,7 @@ func handleServiceError(c *gin.Context, err error, fallbackResource string) {
 		utils.ProblemExtended(c, http.StatusConflict,
 			dependency.Error(),
 			strings.ToLower(dependency.Resource)+".has_dependencies",
-			fmt.Sprintf("Delete or reassign the associated %s first", dependency.Dependency),
+			dependency.Hint,
 		)
 		return
 	}

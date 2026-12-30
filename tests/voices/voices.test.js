@@ -50,6 +50,7 @@ describe('Voices', () => {
       expect(deleteResponse.status).toBe(409);
       expect(deleteResponse.data.code).toBe('voice.has_dependencies');
       expect(deleteResponse.data.detail).toContain('stories, recordings or station_voices');
+      expect(deleteResponse.data.hint).toContain('Give its stories another voice');
     });
   });
 });

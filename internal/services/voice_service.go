@@ -88,7 +88,8 @@ func (s *VoiceService) Update(ctx context.Context, id int64, req *UpdateVoiceReq
 func (s *VoiceService) Delete(ctx context.Context, id int64) error {
 	err := s.repo.Delete(ctx, id)
 	if errors.Is(err, repository.ErrForeignKeyViolation) {
-		return apperrors.DependencyWithCause("Voice", "stories, recordings or station_voices", err)
+		return apperrors.DependencyWithCause("Voice", "stories, recordings or station_voices",
+			"Give its stories another voice, and delete its recordings and station-voices first. Restore a deleted story as a draft to change it", err)
 	}
 	return apperrors.TranslateRepoErrorWithID("Voice", id, apperrors.OpDelete, err)
 }

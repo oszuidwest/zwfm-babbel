@@ -64,7 +64,8 @@ func (s *StationService) Exists(ctx context.Context, id int64) (bool, error) {
 func (s *StationService) Delete(ctx context.Context, id int64) error {
 	err := s.repo.Delete(ctx, id)
 	if errors.Is(err, repository.ErrForeignKeyViolation) {
-		return apperrors.DependencyWithCause("Station", "assets, bulletins or station_voices", err)
+		return apperrors.DependencyWithCause("Station", "assets, bulletins or station_voices",
+			"A station with bulletins cannot be deleted. Without bulletins, delete its assets and station-voices first", err)
 	}
 	return apperrors.TranslateRepoErrorWithID("Station", id, apperrors.OpDelete, err)
 }

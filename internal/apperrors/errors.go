@@ -70,7 +70,9 @@ func DuplicateWithCause(resource, field, value string, cause error) *DuplicateEr
 type DependencyError struct {
 	Resource   string
 	Dependency string
-	cause      error
+	// Hint tells the client what it can do about the dependency.
+	Hint  string
+	cause error
 }
 
 // Error formats the dependency that blocks deletion.
@@ -82,8 +84,8 @@ func (e *DependencyError) Error() string {
 func (e *DependencyError) Unwrap() error { return e.cause }
 
 // DependencyWithCause creates a DependencyError with an underlying cause.
-func DependencyWithCause(resource, dependency string, cause error) *DependencyError {
-	return &DependencyError{Resource: resource, Dependency: dependency, cause: cause}
+func DependencyWithCause(resource, dependency, hint string, cause error) *DependencyError {
+	return &DependencyError{Resource: resource, Dependency: dependency, Hint: hint, cause: cause}
 }
 
 // Field-error codes identify why a request value was rejected. The list is
