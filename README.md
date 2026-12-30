@@ -241,20 +241,41 @@ Babbel 1.1 recorded no migrations. Update a database of Babbel 1.1 with Babbel 1
 
 Babbel 2.0 replaces the fixed jingle, intro and outro of a station-voice with formats and assets.
 
+- Going back to 1.x takes the database backup and a copy of `audio/processed` from the same moment, because deleting a recording in 2.0 also deletes a file that 1.x made. `cp -al audio/processed audio/processed-1.x` makes that copy with hard links, which take almost no disk space.
 - Voice names are unique in the database. Migration 4 adds the key and fails when two voices share a name. Stop Babbel 1.x, rename voices until `SELECT name, COUNT(*) FROM voices GROUP BY name HAVING COUNT(*) > 1` returns nothing, then start 2.0.
 - Each voice has its own recording of a story. The upgrade turns the audio of every story into a recording by the story's voice. Audio of a story without a voice is not in any bulletin and is not moved: assign a voice first to keep it.
 - In story responses, `recordings` replaces `audio_file`, `audio_url` and `duration_seconds`. The list filters and sort keys `audio_url` and `duration_seconds` are gone; filter with `has_audio` or `recorded_by`. Each recording has its own `audio_url`, `/stories/{id}/audio/{voice_id}` under `/api/v1`. Upload a recording there too: `/api/v1/stories/{id}/audio` is gone for `GET` and `POST`. The `voice_id` of a story is now only the default voice for text to speech: a change keeps the recordings, and an upload or TTS request for another voice adds a recording and does not change `voice_id`.
 - A bulletin has the `voice_id` and `voice_name` of the voice that read it. For a bulletin from before the upgrade, and after the voice was deleted, `voice_id` is null.
-- Formats are required. The upgrade creates none, so a station makes no bulletins until staff set its format. Until then, generation fails with `bulletin.no_format` and automation returns 409 when it has to generate. At startup the worker resumes queued and interrupted bulletin jobs, so resubmit any that fail with `bulletin.no_format` once the station has a format.
+- Formats are required. The upgrade creates none, so a station makes no bulletins until staff set its format. Until then, generation fails with `bulletin.no_format` and automation returns 409 when it has to generate. Test the new format with `max_age=0`, because automation can still serve a bulletin from before the upgrade. At startup the worker resumes queued and interrupted bulletin jobs, so resubmit any that fail with `bulletin.no_format` once the station has a format.
 - The number of `story` blocks replaces `max_stories_per_block`, which is gone from the station API. A format with five story blocks needs five playable stories that one voice recorded; Babbel 1.x mixed voices.
 - `pause_seconds` is gone from the station API too, and the upgrade drops it: note each station's pause first if you want to keep its spacing. A format places every pause, with a `gap` block or a positive `offset`; spoken blocks without one play back to back.
-- The upgrade imports the jingle, intro and outro of every station-voice as its assets `jingle`, `intro` and `outro`, with the mix point, loop and fade-out of the jingle, so nothing has to be uploaded again. Copy the old behaviour with a format that uses them: the intro and outro as `voice` blocks, the jingle as the bed and the station's old pause as the offset of every spoken block after the first. When an optional intro is missing, the first story still waits its offset.
+- The upgrade imports the jingle, intro and outro of every station-voice as its assets `jingle`, `intro` and `outro`, with the mix point, loop and fade-out of the jingle, so nothing has to be uploaded again. Copy the old behaviour with a format that uses them: the intro and outro as `voice` blocks, the jingle as the bed and the station's old pause as the offset of every spoken block after the first. With `loop` true, `end` `fade` and no `fade_seconds` the bed follows the loop and fade-out of each jingle. When an optional intro is missing, the first story still waits its offset.
+- The OAuth login starts with a `POST` to `/api/v1/auth/oauth`. A link to it, a `GET`, no longer works.
 - `DELETE /api/v1/stations/{id}` refuses a station that still has assets with 409 `station.has_dependencies`, as it already did for station-voices and bulletins. A station with bulletins cannot be deleted at all; otherwise remove its assets with `DELETE /api/v1/stations/{id}/assets/{slot}` and its station-voices first.
 - The routes `/api/v1/station-voices/{id}/audio`, `/intro` and `/outro` are gone, and so are the station-voice fields for their files, URLs and durations, `mix_point`, `bed_loop` and `bed_fade_out`, with their list filters and sort keys. A request that still sends a removed field gets 400 `unknown_field`.
 - `PUT /api/v1/station-voices/{id}` is gone: a station-voice keeps its station and voice, so its assets and audio URLs always belong to that pair. For another pair, create a station-voice and delete the old one.
 - `DELETE /api/v1/station-voices/{id}` refuses a station-voice that still has assets with 409 `stationvoice.has_dependencies`. Remove its assets first, or name its slots in `assets` (`?assets=intro,jingle`) to delete them with the station-voice in one step.
 
-The import runs at startup, before migration 5 drops the old columns. If a configured file is missing or a cue falls outside its recording, Babbel logs the station, voice and slot, keeps the old columns and starts without migration 5. Restore the file, upload the slot to `/api/v1/station-voices/{id}/assets/{slot}`, or delete the station-voice after removing all its assets, then restart. `-check-migrations` only reports that migration 5 is pending; the startup log names what holds it.
+This format sounds like Babbel 1.x on a station with four stories per bulletin, a pause of 1 second and only a jingle per voice:
+
+```json
+{
+  "version": 1,
+  "elements": [
+    { "id": "story1", "type": "story" },
+    { "id": "story2", "type": "story", "offset": 1 },
+    { "id": "story3", "type": "story", "offset": 1 },
+    { "id": "story4", "type": "story", "offset": 1 }
+  ],
+  "bed": {
+    "scope": "station_voice", "slot": "jingle", "required": false,
+    "first": "story1", "last": "story4",
+    "lead_in": { "cue": "mix_point" }, "loop": true, "end": "fade"
+  }
+}
+```
+
+The import runs at startup, before migration 5 drops the old columns. If a configured file is missing or a cue falls outside its recording, Babbel logs the station, voice and slot, keeps the old columns and starts without migration 5. Restore the file, upload the slot to `/api/v1/station-voices/{id}/assets/{slot}`, or delete the station-voice after removing all its assets, then restart. Until migration 5 has run, an imported slot that you delete comes back at the next start. `-check-migrations` only reports that migration 5 is pending; the startup log names what holds it.
 
 The old files, `station_<id>_voice_<id>_jingle.wav`, `_intro.wav` and `_outro.wav` in `audio/processed`, stay on disk, because Babbel 1.x needs them if you go back. Delete them yourself once `schema_migrations` records version 5 and you will not go back to 1.x. The imported assets keep working without them. An imported asset and its old file share the same data, so that disk space comes free only when both are gone.
 
